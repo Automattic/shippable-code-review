@@ -1,0 +1,92 @@
+import { parseDiff } from "../../web/src/parseDiff.ts";
+import { insertChangeset } from "./db/changeset-store.ts";
+import type { ChangesetResult } from "./worktrees.ts";
+
+// Reproduces the changeset id the client mints in
+// `web/src/worktreeChangeset.ts` so ids stay byte-identical once the server
+// takes over minting them.
+
+export interface ChangesetRequestOpts {
+  fromRef?: string;
+  toRef?: string;
+  includeDirty?: boolean;
+}
+
+export function deriveChangesetId(opts: {
+  fromRef?: string;
+  includeDirty?: boolean;
+  sha: string;
+}): string {
+  const { fromRef, includeDirty, sha } = opts;
+  if (fromRef) {
+    return `wt-range-${fromRef.slice(0, 7)}-${sha.slice(0, 7)}${includeDirty ? "-d" : ""}`;
+  }
+  return `wt-${sha.slice(0, 12)}`;
+}
+
+/**
+ * Parses `result.diff`, derives the changeset id, and persists a changeset +
+ * diff_files row for each parsed file. Always returns the derived id, even
+ * when nothing was written (empty diff). Throws on failure — the caller
+ * (the HTTP handler) owns the best-effort catch.
+ */
+export function persistIngestedChangeset(args: {
+  worktreePath: string;
+  requestOpts?: ChangesetRequestOpts;
+  parentChangesetId?: string | null;
+  result: ChangesetResult;
+}): string {
+  const { worktreePath, requestOpts, parentChangesetId, result } = args;
+
+  const id = deriveChangesetId({
+    fromRef: requestOpts?.fromRef,
+    includeDirty: requestOpts?.includeDirty,
+    sha: result.sha,
+  });
+
+  const cs = parseDiff(result.diff, { id });
+  if (cs.files.length === 0) return id;
+
+  const files = cs.files.map((file) => ({
+    path: file.path,
+    status: file.status,
+    file: {
+      language: file.language,
+      hunks: file.hunks.map((hunk) => ({
+        header: hunk.header,
+        oldStart: hunk.oldStart,
+        oldCount: hunk.oldCount,
+        newStart: hunk.newStart,
+        newCount: hunk.newCount,
+        lines: hunk.lines,
+      })),
+    },
+  }));
+
+  const source: Record<string, unknown> = {
+    workdir: worktreePath,
+    branch: result.branch,
+    identifier: result.sha,
+    dirty: result.state.dirty,
+  };
+  if (requestOpts?.fromRef) {
+    source.range = {
+      fromRef: requestOpts.fromRef,
+      toRef: requestOpts.toRef,
+      includeDirty: requestOpts.includeDirty,
+    };
+  }
+
+  insertChangeset(
+    {
+      id,
+      parentChangesetId: parentChangesetId ?? null,
+      sourceType: "worktree",
+      source,
+      ingestedAt: new Date().toISOString(),
+    },
+    files,
+  );
+
+  return id;
+}
