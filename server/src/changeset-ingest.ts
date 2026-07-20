@@ -1,5 +1,5 @@
 import { parseDiff } from "../../web/src/parseDiff.ts";
-import { insertChangeset } from "./db/changeset-store.ts";
+import { getChangeset, insertChangeset } from "./db/changeset-store.ts";
 import type { ChangesetResult } from "./worktrees.ts";
 
 // Reproduces the changeset id the client mints in
@@ -77,10 +77,21 @@ export function persistIngestedChangeset(args: {
     };
   }
 
+  // A parent link means "new revision of the same work" — drop it if the
+  // reviewed checkout switched branches between the parent's ingest and this
+  // one (e.g. someone ran `git checkout` between load and refresh). No
+  // parent row to compare against (bad id, or raced with the parent's own
+  // insert) isn't evidence of a switch, so it's stored verbatim.
+  const parent = parentChangesetId ? getChangeset(parentChangesetId) : undefined;
+  const linkedParentId =
+    parent && parent.source.branch !== result.branch
+      ? null
+      : (parentChangesetId ?? null);
+
   insertChangeset(
     {
       id,
-      parentChangesetId: parentChangesetId ?? null,
+      parentChangesetId: linkedParentId,
       sourceType: "worktree",
       source,
       ingestedAt: new Date().toISOString(),
