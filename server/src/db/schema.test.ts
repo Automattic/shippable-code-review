@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 4", () => {
-      expect(SCHEMA_HEAD).toBe(4);
+    it("is 5", () => {
+      expect(SCHEMA_HEAD).toBe(5);
     });
   });
 
@@ -261,6 +261,86 @@ describe("schema migrations", () => {
     });
   });
 
+  describe("schema v5 - changesets + diff_files", () => {
+    it("creates the changesets table on a fresh migration", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const rows = db.prepare("SELECT * FROM changesets LIMIT 0").all();
+      expect(rows).toEqual([]);
+    });
+
+    it("creates the diff_files table on a fresh migration", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const rows = db.prepare("SELECT * FROM diff_files LIMIT 0").all();
+      expect(rows).toEqual([]);
+    });
+
+    it("requires id/source_type/source_json/ingested_at but allows null parent_changeset_id", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      db.prepare(`
+        INSERT INTO changesets (id, parent_changeset_id, source_type, source_json, ingested_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run("wt-abc123", null, "worktree", "{}", "2026-01-01T00:00:00.000Z");
+
+      const row = db
+        .prepare("SELECT * FROM changesets WHERE id = ?")
+        .get("wt-abc123") as Record<string, unknown>;
+      expect(row).toMatchObject({
+        id: "wt-abc123",
+        parent_changeset_id: null,
+        source_type: "worktree",
+        source_json: "{}",
+        ingested_at: "2026-01-01T00:00:00.000Z",
+      });
+    });
+
+    it("makes (changeset_id, path) the diff_files primary key", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      db.prepare(`
+        INSERT INTO changesets (id, parent_changeset_id, source_type, source_json, ingested_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run("wt-abc123", null, "worktree", "{}", "2026-01-01T00:00:00.000Z");
+
+      const insert = db.prepare(
+        "INSERT OR IGNORE INTO diff_files (changeset_id, path, status, file_json) VALUES (?, ?, ?, ?)"
+      );
+      insert.run("wt-abc123", "src/a.ts", "modified", "{}");
+      const second = insert.run("wt-abc123", "src/a.ts", "added", "{}");
+      expect(second.changes).toBe(0);
+    });
+
+    it("round-trips diff_files rows keyed by (changeset_id, path)", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      db.prepare(`
+        INSERT INTO changesets (id, parent_changeset_id, source_type, source_json, ingested_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run("wt-abc123", null, "worktree", "{}", "2026-01-01T00:00:00.000Z");
+
+      db.prepare(
+        "INSERT INTO diff_files (changeset_id, path, status, file_json) VALUES (?, ?, ?, ?)"
+      ).run("wt-abc123", "src/a.ts", "modified", '{"language":"typescript"}');
+
+      const row = db
+        .prepare("SELECT * FROM diff_files WHERE changeset_id = ? AND path = ?")
+        .get("wt-abc123", "src/a.ts") as Record<string, unknown>;
+      expect(row).toMatchObject({
+        changeset_id: "wt-abc123",
+        path: "src/a.ts",
+        status: "modified",
+        file_json: '{"language":"typescript"}',
+      });
+    });
+  });
+
   describe("migrating from v2 preserves data", () => {
     it("migrates a hand-built v2 database to v4, keeping interaction rows and adding users + author_id", () => {
       db = openDb(":memory:");
@@ -307,7 +387,7 @@ describe("schema migrations", () => {
 
       runMigrations(db);
 
-      expect(getSchemaVersion(db)).toBe(4);
+      expect(getSchemaVersion(db)).toBe(SCHEMA_HEAD);
 
       const row = db
         .prepare("SELECT * FROM interactions WHERE id = ?")
@@ -317,6 +397,85 @@ describe("schema migrations", () => {
 
       const usersRows = db.prepare("SELECT * FROM users LIMIT 0").all();
       expect(usersRows).toEqual([]);
+    });
+  });
+
+  describe("migrating from v4 preserves data", () => {
+    it("migrates a v4 database to v5, keeping interaction + user rows and adding changesets + diff_files", () => {
+      db = openDb(":memory:");
+      // Hand-build a v4 database — simulates an install that stopped there
+      // before this change shipped.
+      db.exec(`
+        CREATE TABLE interactions (
+          id                 TEXT PRIMARY KEY,
+          thread_key         TEXT,
+          target             TEXT NOT NULL,
+          intent             TEXT NOT NULL,
+          author             TEXT NOT NULL,
+          author_role        TEXT NOT NULL,
+          body               TEXT NOT NULL,
+          created_at         TEXT NOT NULL,
+          changeset_id       TEXT,
+          worktree_path      TEXT,
+          agent_queue_status TEXT,
+          payload_json       TEXT NOT NULL,
+          author_id          TEXT
+        )
+      `);
+      db.exec("CREATE INDEX idx_interactions_changeset ON interactions (changeset_id)");
+      db.exec("CREATE INDEX idx_interactions_worktree ON interactions (worktree_path, agent_queue_status)");
+      db.exec(`
+        CREATE TABLE stat_dedup (
+          name        TEXT NOT NULL,
+          dedup_key   TEXT NOT NULL,
+          recorded_at TEXT NOT NULL,
+          PRIMARY KEY (name, dedup_key)
+        )
+      `);
+      db.exec(`
+        CREATE TABLE settings (
+          key   TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )
+      `);
+      db.exec(`
+        CREATE TABLE users (
+          id             TEXT PRIMARY KEY,
+          role           TEXT NOT NULL,
+          display_name   TEXT NOT NULL,
+          declared_json  TEXT,
+          observed_json  TEXT,
+          last_seen_at   TEXT NOT NULL
+        )
+      `);
+      db.exec("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT)");
+      db.exec("INSERT INTO schema_meta VALUES ('schema_version', '4')");
+
+      db.prepare(
+        "INSERT INTO interactions (id, target, intent, author, author_role, body, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      ).run("pre-existing", "line", "ask", "Dana", "user", "existing row", "2026-01-01T00:00:00.000Z", "{}");
+      db.prepare(
+        "INSERT INTO users (id, role, display_name, last_seen_at) VALUES (?, ?, ?, ?)"
+      ).run("u-pre", "human", "", "2026-01-01T00:00:00.000Z");
+
+      runMigrations(db);
+
+      expect(getSchemaVersion(db)).toBe(SCHEMA_HEAD);
+
+      const interactionRow = db
+        .prepare("SELECT * FROM interactions WHERE id = ?")
+        .get("pre-existing") as Record<string, unknown>;
+      expect(interactionRow.body).toBe("existing row");
+
+      const userRow = db
+        .prepare("SELECT * FROM users WHERE id = ?")
+        .get("u-pre") as Record<string, unknown>;
+      expect(userRow.display_name).toBe("");
+
+      const changesetRows = db.prepare("SELECT * FROM changesets LIMIT 0").all();
+      expect(changesetRows).toEqual([]);
+      const diffFileRows = db.prepare("SELECT * FROM diff_files LIMIT 0").all();
+      expect(diffFileRows).toEqual([]);
     });
   });
 });
