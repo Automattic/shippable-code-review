@@ -14,11 +14,12 @@ export interface ChangesetRequestOpts {
 
 export function deriveChangesetId(opts: {
   fromRef?: string;
+  toRef?: string;
   includeDirty?: boolean;
   sha: string;
 }): string {
-  const { fromRef, includeDirty, sha } = opts;
-  if (fromRef) {
+  const { fromRef, toRef, includeDirty, sha } = opts;
+  if (fromRef && toRef) {
     return `wt-range-${fromRef.slice(0, 7)}-${sha.slice(0, 7)}${includeDirty ? "-d" : ""}`;
   }
   return `wt-${sha.slice(0, 12)}`;
@@ -36,10 +37,12 @@ export function persistIngestedChangeset(args: {
   parentChangesetId?: string | null;
   result: ChangesetResult;
 }): string {
-  const { worktreePath, requestOpts, parentChangesetId, result } = args;
+  const { worktreePath, requestOpts, result } = args;
+  const parentChangesetId = args.parentChangesetId || null;
 
   const id = deriveChangesetId({
     fromRef: requestOpts?.fromRef,
+    toRef: requestOpts?.toRef,
     includeDirty: requestOpts?.includeDirty,
     sha: result.sha,
   });
@@ -69,7 +72,7 @@ export function persistIngestedChangeset(args: {
     identifier: result.sha,
     dirty: result.state.dirty,
   };
-  if (requestOpts?.fromRef) {
+  if (requestOpts?.fromRef && requestOpts.toRef) {
     source.range = {
       fromRef: requestOpts.fromRef,
       toRef: requestOpts.toRef,
@@ -84,9 +87,7 @@ export function persistIngestedChangeset(args: {
   // insert) isn't evidence of a switch, so it's stored verbatim.
   const parent = parentChangesetId ? getChangeset(parentChangesetId) : undefined;
   const linkedParentId =
-    parent && parent.source.branch !== result.branch
-      ? null
-      : (parentChangesetId ?? null);
+    parent && parent.source.branch !== result.branch ? null : parentChangesetId;
 
   insertChangeset(
     {

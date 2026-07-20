@@ -618,6 +618,7 @@ async function handleWorktreesChangeset(
       console.warn(`[server] /api/worktrees/changeset persist err: ${message}`);
       changesetId = deriveChangesetId({
         fromRef: requestOpts.fromRef,
+        toRef: requestOpts.toRef,
         includeDirty: requestOpts.includeDirty,
         sha: result.sha,
       });

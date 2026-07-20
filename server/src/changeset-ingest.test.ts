@@ -64,6 +64,7 @@ describe("deriveChangesetId", () => {
     expect(
       deriveChangesetId({
         fromRef: "0123456789abcdef",
+        toRef: "HEAD",
         sha: "abcdef0123456789",
       }),
     ).toBe("wt-range-0123456-abcdef0");
@@ -73,10 +74,20 @@ describe("deriveChangesetId", () => {
     expect(
       deriveChangesetId({
         fromRef: "0123456789abcdef",
+        toRef: "HEAD",
         sha: "abcdef0123456789",
         includeDirty: true,
       }),
     ).toBe("wt-range-0123456-abcdef0-d");
+  });
+
+  it("fromRef without toRef is not a range: wt-<sha12>", () => {
+    expect(
+      deriveChangesetId({
+        fromRef: "0123456789abcdef",
+        sha: "abcdef0123456789",
+      }),
+    ).toBe("wt-abcdef012345");
   });
 });
 
@@ -161,6 +172,29 @@ describe("persistIngestedChangeset", () => {
     });
   });
 
+  it("fromRef without toRef is not a range: derives wt-<sha12> and omits source_json.range", () => {
+    const result = makeResult({
+      diff: ADDED_FILE_DIFF,
+      sha: "cccccccccccc4444",
+      branch: "feature-x",
+    });
+
+    const id = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: { fromRef: "0123456789abcdef", includeDirty: true },
+      parentChangesetId: null,
+      result,
+    });
+
+    expect(id).toBe("wt-cccccccccccc");
+    expect(getChangeset(id)?.source).toEqual({
+      workdir: "/tmp/wt",
+      branch: "feature-x",
+      identifier: "cccccccccccc4444",
+      dirty: false,
+    });
+  });
+
   it("persists nothing for an empty diff but still returns the derived id", () => {
     const result = makeResult({ diff: "", sha: "dddddddddddd4444" });
 
@@ -174,6 +208,19 @@ describe("persistIngestedChangeset", () => {
     expect(id).toBe("wt-dddddddddddd");
     expect(getChangeset(id)).toBeUndefined();
     expect(listDiffFiles(id)).toEqual([]);
+  });
+
+  it("normalizes an empty-string parentChangesetId to null instead of storing ''", () => {
+    const result = makeResult({ diff: ADDED_FILE_DIFF, sha: "eeeeeeeeeeee6666" });
+
+    const id = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: "",
+      result,
+    });
+
+    expect(getChangeset(id)?.parentChangesetId).toBeNull();
   });
 
   it("stores the given parentChangesetId verbatim when no parent row exists to compare against (dangling parent)", () => {
