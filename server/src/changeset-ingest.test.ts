@@ -176,7 +176,7 @@ describe("persistIngestedChangeset", () => {
     expect(listDiffFiles(id)).toEqual([]);
   });
 
-  it("stores the given parentChangesetId", () => {
+  it("stores the given parentChangesetId verbatim when no parent row exists to compare against (dangling parent)", () => {
     const result = makeResult({ diff: ADDED_FILE_DIFF, sha: "eeeeeeeeeeee5555" });
 
     const id = persistIngestedChangeset({
@@ -187,6 +187,62 @@ describe("persistIngestedChangeset", () => {
     });
 
     expect(getChangeset(id)?.parentChangesetId).toBe("wt-some-parent");
+  });
+
+  it("links to the parent when the parent's stored branch matches the new branch", () => {
+    const parentResult = makeResult({
+      diff: ADDED_FILE_DIFF,
+      sha: "1111111111110000",
+      branch: "feature-x",
+    });
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: parentResult,
+    });
+
+    const childResult = makeResult({
+      diff: ADDED_FILE_DIFF,
+      sha: "2222222222220000",
+      branch: "feature-x",
+    });
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: childResult,
+    });
+
+    expect(getChangeset(childId)?.parentChangesetId).toBe(parentId);
+  });
+
+  it("drops the parent when the reviewed checkout switched branches since the parent was ingested", () => {
+    const parentResult = makeResult({
+      diff: ADDED_FILE_DIFF,
+      sha: "3333333333330000",
+      branch: "feature-x",
+    });
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: parentResult,
+    });
+
+    const childResult = makeResult({
+      diff: ADDED_FILE_DIFF,
+      sha: "4444444444440000",
+      branch: "main",
+    });
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: childResult,
+    });
+
+    expect(getChangeset(childId)?.parentChangesetId).toBeNull();
   });
 
   it("is idempotent on a second ingest of the same result", () => {

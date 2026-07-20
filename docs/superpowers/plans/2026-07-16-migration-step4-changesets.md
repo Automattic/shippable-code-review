@@ -265,11 +265,19 @@ export function listDiffFiles(changesetId: string): StoredDiffFile[];
       currently-open view pass the current `cs.id` as parent; loads that open a
       different slice/worktree don't. Document the classification in the PR
       description.
-- [ ] Branch-switch guard (2026-07-20 sign-off discussion): the parent chain means
-      "new revision of the same work". A refresh accepted after someone switched
-      branches in the reviewed checkout (main checkout included) must NOT link —
-      send `parentChangesetId` only when the new load's branch equals the old
-      changeset's `worktreeSource.branch`. Branch changed ⇒ new root, no parent.
+- [ ] Branch-switch guard (2026-07-20 sign-off discussion; placement amended
+      during implementation): the parent chain means "new revision of the same
+      work". A refresh accepted after someone switched branches in the reviewed
+      checkout (main checkout included) must NOT link. Client-side comparison
+      turned out unimplementable — the new branch is only knowable from the same
+      response that must carry the parent in its request (`/api/worktrees/state`
+      has no branch field), so the guard is enforced server-side in
+      `persistIngestedChangeset`: when the request names a parent whose stored
+      row exists and whose `source.branch` differs from the freshly resolved
+      `result.branch`, persist with a null parent (new root). A missing parent
+      row stays stored verbatim per Q-E1 (nothing to compare). The refresh flow
+      client-side always sends its current changeset id; the server decides
+      linkage.
 - [ ] Tests: mocked `postJson` asserts the body carries `parentChangesetId` when
       passed and omits it otherwise; the returned `changesetId` becomes `cs.id`;
       the branch-switch guard drops the parent when branches differ.
