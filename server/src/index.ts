@@ -50,6 +50,7 @@ import { GithubApiError } from "./github/api-client.ts";
 import { lookupPrForBranch } from "./github/branch-lookup.ts";
 import { assertGitDir } from "./worktree-validation.ts";
 import type { ChangeSet } from "../../web/src/types.ts";
+import { deriveChangesetId, persistIngestedChangeset } from "./changeset-ingest.ts";
 import type { DefinitionRequest } from "../../web/src/definitionTypes.ts";
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -545,6 +546,7 @@ async function handleWorktreesChangeset(
     fromRef?: unknown;
     toRef?: unknown;
     includeDirty?: unknown;
+    parentChangesetId?: unknown;
   };
   try {
     parsed = JSON.parse(body);
@@ -567,17 +569,28 @@ async function handleWorktreesChangeset(
       ? parsed.toRef
       : null;
   const includeDirty = parsed.includeDirty === true;
+  const expectedFieldsMessage =
+    "expected { path: string, ref?: string, dirty?: boolean, fromRef?: string, toRef?: string, includeDirty?: boolean, parentChangesetId?: string }";
   if (!wtPath) {
     writeCorsHeaders(res, origin);
     res.writeHead(400, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        error:
-          "expected { path: string, ref?: string, dirty?: boolean, fromRef?: string, toRef?: string, includeDirty?: boolean }",
-      }),
-    );
+    res.end(JSON.stringify({ error: expectedFieldsMessage }));
     return;
   }
+  if (
+    parsed.parentChangesetId !== undefined &&
+    (typeof parsed.parentChangesetId !== "string" ||
+      parsed.parentChangesetId.length > 200)
+  ) {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: expectedFieldsMessage }));
+    return;
+  }
+  const parentChangesetId =
+    typeof parsed.parentChangesetId === "string"
+      ? parsed.parentChangesetId
+      : null;
   try {
     // Routing precedence: range > dirty > single-ref > cumulative branch view.
     // Strict superset of the original contract — legacy callers (no fromRef/toRef)
@@ -590,9 +603,28 @@ async function handleWorktreesChangeset(
           : ref
             ? await worktrees.changesetFor(wtPath, ref)
             : await worktrees.branchChangeset(wtPath);
+    const requestOpts = { fromRef: fromRef ?? undefined, toRef: toRef ?? undefined, includeDirty };
+    let changesetId: string;
+    try {
+      changesetId = persistIngestedChangeset({
+        worktreePath: wtPath,
+        requestOpts,
+        parentChangesetId,
+        result,
+      });
+    } catch (persistErr) {
+      const message =
+        persistErr instanceof Error ? persistErr.message : String(persistErr);
+      console.warn(`[server] /api/worktrees/changeset persist err: ${message}`);
+      changesetId = deriveChangesetId({
+        fromRef: requestOpts.fromRef,
+        includeDirty: requestOpts.includeDirty,
+        sha: result.sha,
+      });
+    }
     writeCorsHeaders(res, origin);
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(result));
+    res.end(JSON.stringify({ ...result, changesetId }));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.warn(`[server] /api/worktrees/changeset err: ${message}`);
