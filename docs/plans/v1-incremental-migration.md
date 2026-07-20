@@ -58,6 +58,9 @@ One worktree/branch per step; normal PR to `main`.
    **Done 2026-07-15.**
 4. **Persist changesets** — `changesets` + `diff_files` written at ingest with
    the parent chain; per-request recompute stays as fallback until stable.
+   **Done 2026-07-20.** Server-minted `wt-*` ids returned at ingest; changesets
+   + diff_files persisted with the cross-branch parent guard; recompute still
+   the serving path.
 5. **Anchor cutover** *(expand/migrate/contract; depends on 1)* — dual-write
    `anchor_json` beside `threadKey` in `payload_json`; adapt the
    `interactions.ts`/`view.ts` boundary; thread via `resolveRootAnchor`; then
@@ -142,6 +145,31 @@ Unify, don't map. `users.role`'s `human | ai` is the vocabulary; the legacy
 `interactions.author_role` values remap in step 5's migration
 (`user → human`, `agent → ai`).
 
+## Decision — changeset id scheme (2026-07-20)
+
+Persisted ids keep the client's existing `wt-*` scheme (`wt-<sha12>` /
+`wt-range-…`), now minted server-side and returned in the response — not
+§1.3's `worktree:{workdir}@{identifier}` derivation. Changeset identity is how
+a reload re-finds its review: switching schemes orphans every prior review on
+next load — comments fetched under the new id miss the old rows, and
+localStorage read-lines/sign-offs reset. There's no natural "new reviews
+only" boundary without a remap or a dual-read bridge, and the cutover is
+cheaper after this step than during it: `source_json` preserves workdir,
+identifier, and range inputs for exactly this purpose, so old→new becomes a
+pure SQL pass over everything ingested post-step-4, plus a one-time client
+localStorage key remap. Pre-step-4 interaction rows mostly lack a workdir and
+are equally unmigratable now or later, so they stay unmigrated.
+
+Contract step, scheduled for step 5: extend `deriveChangesetId` to cover
+range/dirty forms, SQL-remap `changesets.id` and `interactions.changeset_id`
+from `source_json`, and ship the client localStorage key remap on first load.
+
+Also decided here: the branch-switch guard. A parent link means "new
+revision of the same work" — `persistIngestedChangeset` drops it at ingest
+when the named parent's stored branch differs from the fresh load's branch,
+even though the client always sends its current changeset id as the parent
+on refresh.
+
 ## Open questions (decide before step 5)
 
 - **`unack` remap.** No revocation intent exists in v1 (interactions are
@@ -172,6 +200,9 @@ Unify, don't map. `users.role`'s `human | ai` is the vocabulary; the legacy
   inserts a `users` row that's never referenced again. Unbounded by design in
   the expand phase; GC (or subprocess id persistence, §18) needs a home in
   step 6.
+- Changeset ingest runs web's `parseDiff`, whose regex code-graph pass is
+  computed and discarded per ingest — accepted (Q-I1), revisit only if
+  profiling complains.
 
 ## Data migration
 
