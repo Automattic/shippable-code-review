@@ -3,7 +3,7 @@ import type { SqliteDb } from "./adapter.ts";
 // The `interactions` table and a `schema_meta` version row. `runMigrations`
 // applies ordered forward steps from the stored version up to `SCHEMA_HEAD`.
 
-export const SCHEMA_HEAD = 4;
+export const SCHEMA_HEAD = 5;
 
 type Migration = (db: SqliteDb) => void;
 
@@ -76,6 +76,30 @@ const MIGRATIONS: Migration[] = [
   // index.
   (db) => {
     db.exec("ALTER TABLE interactions ADD COLUMN author_id TEXT");
+  },
+  // v4 → v5: durable changeset snapshots. One `changesets` row per worktree
+  // ingest (immutable, first write wins); `diff_files` holds one row per
+  // diffed file, keyed by (changeset_id, path) — no synthetic id. No FK on
+  // parent_changeset_id, consistent with every other table here.
+  (db) => {
+    db.exec(`
+      CREATE TABLE changesets (
+        id                   TEXT PRIMARY KEY,
+        parent_changeset_id  TEXT,
+        source_type          TEXT NOT NULL,
+        source_json          TEXT NOT NULL,
+        ingested_at          TEXT NOT NULL
+      )
+    `);
+    db.exec(`
+      CREATE TABLE diff_files (
+        changeset_id  TEXT NOT NULL,
+        path          TEXT NOT NULL,
+        status        TEXT NOT NULL,
+        file_json     TEXT NOT NULL,
+        PRIMARY KEY (changeset_id, path)
+      )
+    `);
   },
 ];
 
