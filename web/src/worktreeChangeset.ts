@@ -14,6 +14,7 @@ interface WorktreeChangesetResponse {
   fileContents?: Record<string, string>;
   state?: WorktreeState;
   commits?: ChangeSetCommit[];
+  changesetId: string;
 }
 
 /**
@@ -99,6 +100,7 @@ export type LoadOpts =
 export async function fetchWorktreeChangeset(
   wt: { path: string; branch: string | null },
   opts?: LoadOpts,
+  parentChangesetId?: string,
 ): Promise<ChangeSet> {
   const body: Record<string, unknown> = { path: wt.path };
   if (opts?.kind === "range") {
@@ -110,23 +112,15 @@ export async function fetchWorktreeChangeset(
   } else if (opts?.kind === "dirty") {
     body.dirty = true;
   }
+  if (parentChangesetId) body.parentChangesetId = parentChangesetId;
 
   const json = await postJson<WorktreeChangesetResponse>(
     "/api/worktrees/changeset",
     body,
   );
 
-  // Range loads use a deterministic id so two reviews of the same slice land
-  // on the same ChangeSet identity (matters for ReviewState persistence).
-  // The "to" portion uses the resolved sha so a `toRef === "HEAD"` pick produces
-  // `wt-range-<from>-<sha>` instead of the literal string `wt-range-<from>-HEAD`.
-  const id =
-    opts?.kind === "range"
-      ? `wt-range-${opts.fromRef.slice(0, 7)}-${json.sha.slice(0, 7)}${opts.includeDirty ? "-d" : ""}`
-      : `wt-${json.sha.slice(0, 12)}`;
-
   const cs = parseDiff(json.diff, {
-    id,
+    id: json.changesetId,
     title:
       json.subject || `${wt.branch ?? "detached"} @ ${json.sha.slice(0, 7)}`,
     author: json.author,
