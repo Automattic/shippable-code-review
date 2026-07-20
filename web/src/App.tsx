@@ -402,9 +402,14 @@ export default function App() {
         : src?.dirty
           ? { kind: "dirty" }
           : undefined;
+      // This is a refresh of the currently-open view, so it names its
+      // current changeset as parent; the server drops the link if the
+      // checkout switched branches since (branch-switch guard lives there —
+      // only the server knows the new branch before the response arrives).
       const newCs = await fetchWorktreeChangeset(
         { path: provenance.path, branch: provenance.branch },
         opts,
+        activeCs.id,
       );
       // RELOAD_CHANGESET (not LOAD_CHANGESET) so the anchoring pass runs:
       // existing replies re-anchor to the new diff or move into the
