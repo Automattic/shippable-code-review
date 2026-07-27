@@ -3,7 +3,7 @@ import type { SqliteDb } from "./adapter.ts";
 // The `interactions` table and a `schema_meta` version row. `runMigrations`
 // applies ordered forward steps from the stored version up to `SCHEMA_HEAD`.
 
-export const SCHEMA_HEAD = 5;
+export const SCHEMA_HEAD = 6;
 
 type Migration = (db: SqliteDb) => void;
 
@@ -98,6 +98,51 @@ const MIGRATIONS: Migration[] = [
         status        TEXT NOT NULL,
         file_json     TEXT NOT NULL,
         PRIMARY KEY (changeset_id, path)
+      )
+    `);
+  },
+  // v5 → v6: per-user review progress and prefs, migrated out of browser
+  // localStorage. read_lines/sign_offs/reviewed_changesets are all keyed by
+  // user_id first — progress is per-reviewer, not shared. reviewed_changesets
+  // includes review_token in its key because a changeset sign-off is scoped
+  // to the review token it was signed under. No FK clauses, no new indexes —
+  // consistent with every other table here.
+  (db) => {
+    db.exec(`
+      CREATE TABLE read_lines (
+        user_id      TEXT NOT NULL,
+        changeset_id TEXT NOT NULL,
+        path         TEXT NOT NULL,
+        ranges_json  TEXT NOT NULL,
+        updated_at   TEXT NOT NULL,
+        PRIMARY KEY (user_id, changeset_id, path)
+      )
+    `);
+    db.exec(`
+      CREATE TABLE sign_offs (
+        user_id      TEXT NOT NULL,
+        changeset_id TEXT NOT NULL,
+        path         TEXT NOT NULL,
+        signed_at    TEXT NOT NULL,
+        PRIMARY KEY (user_id, changeset_id, path)
+      )
+    `);
+    db.exec(`
+      CREATE TABLE reviewed_changesets (
+        user_id      TEXT NOT NULL,
+        changeset_id TEXT NOT NULL,
+        review_token TEXT NOT NULL,
+        signed_at    TEXT NOT NULL,
+        PRIMARY KEY (user_id, changeset_id, review_token)
+      )
+    `);
+    db.exec(`
+      CREATE TABLE prefs (
+        user_id      TEXT NOT NULL,
+        key          TEXT NOT NULL,
+        value_json   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL,
+        PRIMARY KEY (user_id, key)
       )
     `);
   },
