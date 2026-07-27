@@ -617,7 +617,7 @@ export interface StatusBarViewModel {
   filesDisplay: string;
   /**
    * Changeset-level sign-off cell. Null when the changeset has no stable
-   * review token (paste / upload / stub / fixture / legacy worktree without
+   * review token (paste / upload / legacy worktree without
    * captured state) — the StatusBar hides the cell in that case (D6).
    * Otherwise: "changeset ✓" when signed off at the current revision,
    * "changeset" when not.

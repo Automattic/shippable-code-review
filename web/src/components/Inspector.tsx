@@ -154,9 +154,8 @@ interface Props {
    */
   interactionsShownInline: boolean;
   /** When set, renders a ↗ button that pops the inspector into its own OS
-   *  window. Undefined hides the affordance — browser mode and the gallery
-   *  preview both rely on that to keep the chrome out of contexts where it
-   *  has nowhere to land. */
+   *  window. Undefined hides the affordance — browser mode relies on that
+   *  to keep the chrome out of contexts where it has nowhere to land. */
   onDetach?: () => void;
 }
 

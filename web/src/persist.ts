@@ -195,7 +195,7 @@ export function clearSession(): void {
 /**
  * Raw snapshot read without changeset validation. Used at boot to decide
  * which changeset to hydrate (the snapshot's cursor.changesetId tells us
- * what to look up in stubs/recents), before we have a changesets array
+ * what to look up in recents), before we have a changesets array
  * to pass to loadSession. Returns null if the storage entry is missing
  * or malformed.
  */

@@ -16,7 +16,7 @@ Within each worktree, agents can explore, run things, make commits, test new fea
 
 ## Layout
 
-- `web/` — React + Vite + TypeScript. The UI, the diff parser, the review state machine. Entry points: `/`, `/gallery.html` (screen catalog for design work), `/feature-docs.html`, `/detached.html`.
+- `web/` — React + Vite + TypeScript. The UI, the diff parser, the review state machine. Entry points: `/` and `/detached.html` (multi-window detached view).
 - `server/` — tiny Node HTTP server. Required in every shape; the web app probes `/api/health` at boot via `ServerHealthGate` and refuses to load without it. AI features (plan, streaming review) need an Anthropic key; everything else (worktrees, prompt library, rule-based plan) works without one. Compiled into the desktop sidecar via `bun build --compile`.
 - `src-tauri/` — Tauri 2 shell that wraps the web app + sidecar into a macOS `.dmg`.
 - `library/prompts/` — markdown prompts shipped with the product (`explain-this-hunk`, `security-review`, etc.).
@@ -56,7 +56,7 @@ We document in the repo, not in chat. If you propose something non-trivial, writ
 - `docs/ROADMAP.md` — what we're building, in rough order. 0.1.0 first, then 0.2.0, then "maybe."
 - `docs/plans/` — design plans for bigger features (worktrees ingest, AI plan, symbol navigation, auto-mode sandbox). These are living documents; update them as the design moves.
 - `docs/concepts/` — how individual subsystems work (review plan model, evidence model, theme tokens, etc.). Reach for these when you're about to touch one.
-- `docs/features/` — per-feature notes paired with `/feature-docs.html`.
+- `docs/features/` — per-feature notes.
 - `IDEA.md` — the original problem statement. Don't edit lightly.
 
 When you finish a chunk of work that changes how something is built or used, leave a paper trail in the right `docs/` folder. The `.meta/` folder is for personal/draft notes — read but don't depend on.

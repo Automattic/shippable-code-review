@@ -4,7 +4,7 @@ A snapshot of how the code is laid out, alongside `docs/overview.md`.
 
 ## Packages
 
-- `web/` — React + Vite, Node 22, TypeScript. HTML entry points: `/` (live app), `/gallery.html` (screen catalog driven by canned fixtures), `/feature-docs.html` (per-feature fixture viewer), `/detached.html` (multi-window detached view). The live app also accepts `?cs=<id>` to jump to a sample ChangeSet.
+- `web/` — React + Vite, Node 22, TypeScript. HTML entry points: `/` (live app) and `/detached.html` (multi-window detached view). The live app accepts `?cs=<id>` to re-open a changeset from recents (multi-window handoff).
 - `server/` — tiny Node http server, `tsx watch` in dev. **Required** in every deployment shape: hosts worktree ingest, the prompt library, the streaming review, and the AI plan. The web app refuses to load if `/api/health` doesn't respond.
 - `src-tauri/` — Tauri 2 shell. Wraps the web app for the desktop build. The server is compiled to a standalone binary via `bun build --compile` and bundled as a sidecar.
 - `library/prompts/` — markdown prompts (`explain-this-hunk`, `security-review`, `suggest-tests`, `summarise-for-pr`).
@@ -235,7 +235,7 @@ A `ChangeSet` can enter the app five ways:
 
 ## UI surfaces
 
-`web/src/components/`: DiffView, Sidebar, Inspector, InlineThreadStack, StatusBar, ReviewPlanView, GuidePrompt, ReplyThread, PromptPicker, PromptEditor, PromptRunsPanel, CodeRunner, CodeText, CopyButton, RichText, Reference, CredentialsPanel, SettingsModal, ServerHealthGate, GitHubTokenModal, LoadModal, HelpOverlay, ThemePicker, SyntaxBlock/Showcase, plus Gallery and Demo (internal — not part of the user-facing product).
+`web/src/components/`: DiffView, Sidebar, Inspector, InlineThreadStack, StatusBar, ReviewPlanView, GuidePrompt, ReplyThread, PromptPicker, PromptEditor, PromptRunsPanel, CodeRunner, CodeText, CopyButton, RichText, Reference, CredentialsPanel, SettingsModal, ServerHealthGate, GitHubTokenModal, LoadModal, HelpOverlay, ThemePicker, SyntaxBlock/Showcase.
 
 ## Other front-end modules
 
@@ -243,9 +243,8 @@ Beyond components, the load-bearing modules in `web/src/`:
 
 - `promptRun.ts` + `promptStore.ts` — prompt-run state machine and persistence; what `PromptRunsPanel` renders.
 - `symbols.ts` — symbol metadata attached to hunks; basis for the symbol-navigation work tracked in `docs/plans/plan-symbols.md`.
-- `feature-docs.tsx` — entry point for `/feature-docs.html`, paired with per-feature markdown under `docs/features/`.
 - `parseDiff.ts`, `highlight.ts`, `tokens.ts` — diff parsing and Shiki-based highlighting feeding `DiffView`.
-- `codeGraph.ts`, `codeGraphClient.ts` — regex graph builder used as the fallback path; the client wrapper that POSTs to `/api/code-graph` for the LSP-resolved version when a worktree is attached. Demo / paste-load callers stay on the regex path.
+- `codeGraph.ts`, `codeGraphClient.ts` — regex graph builder used as the fallback path; the client wrapper that POSTs to `/api/code-graph` for the LSP-resolved version when a worktree is attached. Paste-load callers stay on the regex path.
 - `persist.ts` — localStorage round-trip for review *progress* fields of `ReviewState` (cursor, readLines, reviewedFiles, dismissedGuides, drafts). Interactions are no longer stored here; they live in the server SQLite DB.
 
 ## Themes

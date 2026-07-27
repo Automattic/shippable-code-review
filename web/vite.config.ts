@@ -39,8 +39,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, 'index.html'),
-        gallery: resolve(__dirname, 'gallery.html'),
-        featureDocs: resolve(__dirname, 'feature-docs.html'),
         detached: resolve(__dirname, 'detached.html'),
       },
     },

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import "./App.css";
-import { findStub } from "./fixtures";
 import { initialState, reducer } from "./state";
 import { Welcome } from "./components/Welcome";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
@@ -48,8 +47,6 @@ import { reportStat } from "./reportStat";
 
 interface BootSeed {
   changesets: ChangeSet[];
-  /** Pre-seeded interactions for this changeset (stub fixtures only). */
-  interactions: Record<string, Interaction[]>;
   /** Whether to overlay the persisted snapshot onto initialState. */
   applyPersisted: boolean;
   /** What put us here — used to upsert into recents on boot. Null = welcome. */
@@ -65,22 +62,12 @@ function resolveBoot(): BootSeed {
   const params = new URLSearchParams(window.location.search);
   const wanted = params.get("cs") ?? params.get("c");
   if (wanted) {
-    const stub = findStub(wanted);
-    if (stub) {
-      return {
-        changesets: [stub.changeset],
-        interactions: { ...stub.interactions },
-        applyPersisted: false,
-        source: { kind: "stub", code: stub.code },
-      };
-    }
     // "Open in new window" routes here: the spawning window pushes the
     // changeset to recents and the new window picks it up by id.
     const recent = loadRecents().find((r) => r.id === wanted);
     if (recent && isResumableChangeset(recent.changeset)) {
       return {
         changesets: [recent.changeset],
-        interactions: {},
         applyPersisted: true,
         source: recent.source,
       };
@@ -92,31 +79,16 @@ function resolveBoot(): BootSeed {
     const csId = peeked.cursor.changesetId;
     const recent = loadRecents().find((r) => r.id === csId);
     if (recent && isResumableChangeset(recent.changeset)) {
-      // Stubs carry ingest-derived interactions (AI notes) in fixture code —
-      // not in the DB. Seed them inline so the inspector renders on boot
-      // before the per-changeset DB fetch completes.
-      const stub = findStub(csId);
       return {
         changesets: [recent.changeset],
-        interactions: stub ? { ...stub.interactions } : {},
         applyPersisted: true,
         source: recent.source,
-      };
-    }
-    const stub = findStub(csId);
-    if (stub && isResumableChangeset(stub.changeset)) {
-      return {
-        changesets: [stub.changeset],
-        interactions: { ...stub.interactions },
-        applyPersisted: true,
-        source: { kind: "stub", code: stub.code },
       };
     }
   }
 
   return {
     changesets: [],
-    interactions: {},
     applyPersisted: false,
     source: null,
   };
@@ -171,7 +143,7 @@ export default function App() {
       : { state: null, drafts: {} as Record<string, string> },
   );
   const [state, dispatch] = useReducer(reducer, boot, (b) => {
-    const initial = initialState(b.changesets, b.interactions);
+    const initial = initialState(b.changesets);
     const persisted = hydrated.state;
     if (!persisted) return initial;
     // Boot starts with ingest-derived interactions only; persisted interactions
@@ -234,7 +206,7 @@ export default function App() {
     }
     // Loads coming through this path (paste, URL, PR, worktree) carry no
     // ingest-derived AI annotations today — `interactions` is whatever
-    // user-authored / stub-seeded state the caller threads in.
+    // user-authored state the caller threads in.
     dispatch({
       type: "LOAD_CHANGESET",
       changeset: cs,
@@ -256,7 +228,7 @@ export default function App() {
   // ── Live reload ───────────────────────────────────────────────────────
   // Provenance (path + branch + sha + dirtyHash baseline) lives on the
   // active changeset's worktreeSource. We derive it for the polling hook +
-  // banner; null for non-worktree loads (paste/url/upload/stub).
+  // banner; null for non-worktree loads (paste/url/upload).
   const activeCs =
     state.changesets.find((c) => c.id === state.cursor.changesetId) ?? null;
 
