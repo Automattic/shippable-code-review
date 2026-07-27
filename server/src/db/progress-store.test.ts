@@ -1,0 +1,314 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { getDb, initDb, resetForTests } from "./index.ts";
+import {
+  copyForwardProgress,
+  getProgress,
+  replaceReadLines,
+  setChangesetSignOff,
+  setFileSignOff,
+} from "./progress-store.ts";
+
+beforeEach(async () => {
+  await initDb({ SHIPPABLE_DB_PATH: ":memory:" });
+});
+
+afterEach(() => {
+  resetForTests();
+});
+
+describe("getProgress", () => {
+  it("returns empty readLines, fileSignOffs, reviewedTokens for an unknown user/changeset", () => {
+    expect(getProgress("u1", "wt-abc123")).toEqual({
+      readLines: [],
+      fileSignOffs: [],
+      reviewedTokens: [],
+    });
+  });
+});
+
+describe("replaceReadLines", () => {
+  it("round-trips new and old ranges for a file", () => {
+    replaceReadLines("u1", "wt-abc123", [
+      { path: "src/a.ts", newRanges: [[1, 5], [10, 12]], oldRanges: [[2, 4]] },
+    ]);
+
+    expect(getProgress("u1", "wt-abc123")).toEqual({
+      readLines: [
+        { path: "src/a.ts", newRanges: [[1, 5], [10, 12]], oldRanges: [[2, 4]] },
+      ],
+      fileSignOffs: [],
+      reviewedTokens: [],
+    });
+  });
+
+  it("stamps updated_at with the current time", () => {
+    const before = Date.now();
+    replaceReadLines("u1", "wt-abc123", [
+      { path: "src/a.ts", newRanges: [[1, 2]], oldRanges: [] },
+    ]);
+
+    const row = getDb()
+      .prepare("SELECT updated_at FROM read_lines WHERE user_id = ? AND changeset_id = ? AND path = ?")
+      .get("u1", "wt-abc123", "src/a.ts") as { updated_at: string };
+    expect(new Date(row.updated_at).getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it("overwrites a file's row on a later call — INSERT OR REPLACE, not accumulate", () => {
+    replaceReadLines("u1", "wt-abc123", [
+      { path: "src/a.ts", newRanges: [[1, 2]], oldRanges: [] },
+    ]);
+    replaceReadLines("u1", "wt-abc123", [
+      { path: "src/a.ts", newRanges: [[1, 2], [5, 8]], oldRanges: [] },
+    ]);
+
+    expect(getProgress("u1", "wt-abc123").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[1, 2], [5, 8]], oldRanges: [] },
+    ]);
+  });
+
+  it("deletes the row instead of storing it when both new and old ranges are empty", () => {
+    replaceReadLines("u1", "wt-abc123", [
+      { path: "src/a.ts", newRanges: [[1, 2]], oldRanges: [] },
+    ]);
+    replaceReadLines("u1", "wt-abc123", [
+      { path: "src/a.ts", newRanges: [], oldRanges: [] },
+    ]);
+
+    expect(getProgress("u1", "wt-abc123").readLines).toEqual([]);
+  });
+
+  it("clearing an already-empty file is a no-op, not an error", () => {
+    expect(() =>
+      replaceReadLines("u1", "wt-abc123", [
+        { path: "src/never-touched.ts", newRanges: [], oldRanges: [] },
+      ]),
+    ).not.toThrow();
+    expect(getProgress("u1", "wt-abc123").readLines).toEqual([]);
+  });
+
+  it("writes multiple files in one call, independently", () => {
+    replaceReadLines("u1", "wt-abc123", [
+      { path: "src/a.ts", newRanges: [[1, 2]], oldRanges: [] },
+      { path: "src/b.ts", newRanges: [], oldRanges: [[3, 4]] },
+    ]);
+
+    const readLines = getProgress("u1", "wt-abc123").readLines;
+    expect(readLines).toHaveLength(2);
+    expect(readLines).toEqual(
+      expect.arrayContaining([
+        { path: "src/a.ts", newRanges: [[1, 2]], oldRanges: [] },
+        { path: "src/b.ts", newRanges: [], oldRanges: [[3, 4]] },
+      ]),
+    );
+  });
+
+  it("keeps read lines isolated per user", () => {
+    replaceReadLines("u1", "wt-abc123", [
+      { path: "src/a.ts", newRanges: [[1, 2]], oldRanges: [] },
+    ]);
+    replaceReadLines("u2", "wt-abc123", [
+      { path: "src/a.ts", newRanges: [[9, 9]], oldRanges: [] },
+    ]);
+
+    expect(getProgress("u1", "wt-abc123").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[1, 2]], oldRanges: [] },
+    ]);
+    expect(getProgress("u2", "wt-abc123").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[9, 9]], oldRanges: [] },
+    ]);
+  });
+});
+
+describe("setFileSignOff", () => {
+  it("signs off a file", () => {
+    setFileSignOff("u1", "wt-abc123", "src/a.ts", true, "2026-01-01T00:00:00.000Z");
+    expect(getProgress("u1", "wt-abc123").fileSignOffs).toEqual(["src/a.ts"]);
+  });
+
+  it("un-signs a file by deleting its row", () => {
+    setFileSignOff("u1", "wt-abc123", "src/a.ts", true, "2026-01-01T00:00:00.000Z");
+    setFileSignOff("u1", "wt-abc123", "src/a.ts", false);
+    expect(getProgress("u1", "wt-abc123").fileSignOffs).toEqual([]);
+  });
+
+  it("is idempotent — signing off twice leaves a single row", () => {
+    setFileSignOff("u1", "wt-abc123", "src/a.ts", true, "2026-01-01T00:00:00.000Z");
+    setFileSignOff("u1", "wt-abc123", "src/a.ts", true, "2026-01-02T00:00:00.000Z");
+    expect(getProgress("u1", "wt-abc123").fileSignOffs).toEqual(["src/a.ts"]);
+  });
+
+  it("un-signing a file that was never signed off is a no-op, not an error", () => {
+    expect(() =>
+      setFileSignOff("u1", "wt-abc123", "src/never-signed.ts", false),
+    ).not.toThrow();
+    expect(getProgress("u1", "wt-abc123").fileSignOffs).toEqual([]);
+  });
+
+  it("keeps sign-offs isolated per user", () => {
+    setFileSignOff("u1", "wt-abc123", "src/a.ts", true, "2026-01-01T00:00:00.000Z");
+    expect(getProgress("u2", "wt-abc123").fileSignOffs).toEqual([]);
+  });
+});
+
+describe("setChangesetSignOff", () => {
+  it("signs off a changeset for a given review token", () => {
+    setChangesetSignOff("u1", "wt-abc123", "tok-1", true, "2026-01-01T00:00:00.000Z");
+    expect(getProgress("u1", "wt-abc123").reviewedTokens).toEqual(["tok-1"]);
+  });
+
+  it("toggling off deletes only that token's row, leaving other tokens signed off", () => {
+    setChangesetSignOff("u1", "wt-abc123", "tok-1", true, "2026-01-01T00:00:00.000Z");
+    setChangesetSignOff("u1", "wt-abc123", "tok-2", true, "2026-01-01T00:00:00.000Z");
+    setChangesetSignOff("u1", "wt-abc123", "tok-1", false);
+
+    expect(getProgress("u1", "wt-abc123").reviewedTokens).toEqual(["tok-2"]);
+  });
+
+  it("is idempotent — signing off the same token twice leaves one row", () => {
+    setChangesetSignOff("u1", "wt-abc123", "tok-1", true, "2026-01-01T00:00:00.000Z");
+    setChangesetSignOff("u1", "wt-abc123", "tok-1", true, "2026-01-02T00:00:00.000Z");
+    expect(getProgress("u1", "wt-abc123").reviewedTokens).toEqual(["tok-1"]);
+  });
+
+  it("un-signing a token that was never signed off is a no-op, not an error", () => {
+    expect(() =>
+      setChangesetSignOff("u1", "wt-abc123", "tok-never", false),
+    ).not.toThrow();
+    expect(getProgress("u1", "wt-abc123").reviewedTokens).toEqual([]);
+  });
+});
+
+describe("copyForwardProgress", () => {
+  it("copies read_lines and sign_offs for named paths from source to child", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+      { path: "src/b.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+    setFileSignOff("u1", "wt-source", "src/a.ts", true, "2026-01-01T00:00:00.000Z");
+
+    getDb().transaction(() => {
+      copyForwardProgress("wt-child", "wt-source", ["src/a.ts"]);
+    });
+
+    const childProgress = getProgress("u1", "wt-child");
+    expect(childProgress.readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+    expect(childProgress.fileSignOffs).toEqual(["src/a.ts"]);
+  });
+
+  it("only copies the named paths, not the whole source changeset", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+      { path: "src/b.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+
+    getDb().transaction(() => {
+      copyForwardProgress("wt-child", "wt-source", ["src/a.ts"]);
+    });
+
+    expect(getProgress("u1", "wt-child").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+  });
+
+  it("only copies rows that exist — a named path with no progress copies nothing for it", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+
+    getDb().transaction(() => {
+      copyForwardProgress("wt-child", "wt-source", ["src/a.ts", "src/never-touched.ts"]);
+    });
+
+    expect(getProgress("u1", "wt-child").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+  });
+
+  it("copies rows for all users, not just one", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+    replaceReadLines("u2", "wt-source", [
+      { path: "src/a.ts", newRanges: [[9, 9]], oldRanges: [] },
+    ]);
+
+    getDb().transaction(() => {
+      copyForwardProgress("wt-child", "wt-source", ["src/a.ts"]);
+    });
+
+    expect(getProgress("u1", "wt-child").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+    expect(getProgress("u2", "wt-child").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[9, 9]], oldRanges: [] },
+    ]);
+  });
+
+  it("preserves the source ranges_json/updated_at/signed_at values verbatim", () => {
+    getDb()
+      .prepare(
+        "INSERT INTO read_lines (user_id, changeset_id, path, ranges_json, updated_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run("u1", "wt-source", "src/a.ts", '{"new":[[1,5]],"old":[]}', "2026-01-01T00:00:00.000Z");
+    getDb()
+      .prepare(
+        "INSERT INTO sign_offs (user_id, changeset_id, path, signed_at) VALUES (?, ?, ?, ?)",
+      )
+      .run("u1", "wt-source", "src/a.ts", "2026-01-01T12:00:00.000Z");
+
+    getDb().transaction(() => {
+      copyForwardProgress("wt-child", "wt-source", ["src/a.ts"]);
+    });
+
+    const readLineRow = getDb()
+      .prepare("SELECT * FROM read_lines WHERE user_id = ? AND changeset_id = ? AND path = ?")
+      .get("u1", "wt-child", "src/a.ts") as Record<string, unknown>;
+    expect(readLineRow.updated_at).toBe("2026-01-01T00:00:00.000Z");
+
+    const signOffRow = getDb()
+      .prepare("SELECT * FROM sign_offs WHERE user_id = ? AND changeset_id = ? AND path = ?")
+      .get("u1", "wt-child", "src/a.ts") as Record<string, unknown>;
+    expect(signOffRow.signed_at).toBe("2026-01-01T12:00:00.000Z");
+  });
+
+  it("never touches reviewed_changesets", () => {
+    setChangesetSignOff("u1", "wt-source", "tok-1", true, "2026-01-01T00:00:00.000Z");
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+
+    getDb().transaction(() => {
+      copyForwardProgress("wt-child", "wt-source", ["src/a.ts"]);
+    });
+
+    expect(getProgress("u1", "wt-child").reviewedTokens).toEqual([]);
+  });
+
+  it("is callable inside an existing transaction without opening a nested one", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+
+    expect(() =>
+      getDb().transaction(() => {
+        copyForwardProgress("wt-child", "wt-source", ["src/a.ts"]);
+      }),
+    ).not.toThrow();
+  });
+
+  it("does nothing when paths is empty", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+
+    expect(() =>
+      getDb().transaction(() => {
+        copyForwardProgress("wt-child", "wt-source", []);
+      }),
+    ).not.toThrow();
+    expect(getProgress("u1", "wt-child").readLines).toEqual([]);
+  });
+});

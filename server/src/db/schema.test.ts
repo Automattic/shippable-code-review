@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 5", () => {
-      expect(SCHEMA_HEAD).toBe(5);
+    it("is 6", () => {
+      expect(SCHEMA_HEAD).toBe(6);
     });
   });
 
@@ -400,6 +400,112 @@ describe("schema migrations", () => {
     });
   });
 
+  describe("schema v6 - progress + prefs tables", () => {
+    it("creates the read_lines table on a fresh migration", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const rows = db.prepare("SELECT * FROM read_lines LIMIT 0").all();
+      expect(rows).toEqual([]);
+    });
+
+    it("creates the sign_offs table on a fresh migration", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const rows = db.prepare("SELECT * FROM sign_offs LIMIT 0").all();
+      expect(rows).toEqual([]);
+    });
+
+    it("creates the reviewed_changesets table on a fresh migration", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const rows = db.prepare("SELECT * FROM reviewed_changesets LIMIT 0").all();
+      expect(rows).toEqual([]);
+    });
+
+    it("creates the prefs table on a fresh migration", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const rows = db.prepare("SELECT * FROM prefs LIMIT 0").all();
+      expect(rows).toEqual([]);
+    });
+
+    it("makes (user_id, changeset_id, path) the read_lines primary key", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const insert = db.prepare(
+        "INSERT OR IGNORE INTO read_lines (user_id, changeset_id, path, ranges_json, updated_at) VALUES (?, ?, ?, ?, ?)"
+      );
+      insert.run("u1", "wt-abc123", "src/a.ts", '{"new":[],"old":[]}', "2026-01-01T00:00:00.000Z");
+      const second = insert.run("u1", "wt-abc123", "src/a.ts", '{"new":[[1,2]],"old":[]}', "2026-01-02T00:00:00.000Z");
+      expect(second.changes).toBe(0);
+    });
+
+    it("round-trips a read_lines row", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      db.prepare(
+        "INSERT INTO read_lines (user_id, changeset_id, path, ranges_json, updated_at) VALUES (?, ?, ?, ?, ?)"
+      ).run("u1", "wt-abc123", "src/a.ts", '{"new":[[1,5]],"old":[]}', "2026-01-01T00:00:00.000Z");
+
+      const row = db
+        .prepare("SELECT * FROM read_lines WHERE user_id = ? AND changeset_id = ? AND path = ?")
+        .get("u1", "wt-abc123", "src/a.ts") as Record<string, unknown>;
+      expect(row).toMatchObject({
+        user_id: "u1",
+        changeset_id: "wt-abc123",
+        path: "src/a.ts",
+        ranges_json: '{"new":[[1,5]],"old":[]}',
+        updated_at: "2026-01-01T00:00:00.000Z",
+      });
+    });
+
+    it("makes (user_id, changeset_id, path) the sign_offs primary key", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const insert = db.prepare(
+        "INSERT OR IGNORE INTO sign_offs (user_id, changeset_id, path, signed_at) VALUES (?, ?, ?, ?)"
+      );
+      insert.run("u1", "wt-abc123", "src/a.ts", "2026-01-01T00:00:00.000Z");
+      const second = insert.run("u1", "wt-abc123", "src/a.ts", "2026-01-02T00:00:00.000Z");
+      expect(second.changes).toBe(0);
+    });
+
+    it("makes (user_id, changeset_id, review_token) the reviewed_changesets primary key", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const insert = db.prepare(
+        "INSERT OR IGNORE INTO reviewed_changesets (user_id, changeset_id, review_token, signed_at) VALUES (?, ?, ?, ?)"
+      );
+      insert.run("u1", "wt-abc123", "tok-1", "2026-01-01T00:00:00.000Z");
+      const second = insert.run("u1", "wt-abc123", "tok-1", "2026-01-02T00:00:00.000Z");
+      expect(second.changes).toBe(0);
+
+      // A different token for the same user/changeset is a distinct row.
+      const third = insert.run("u1", "wt-abc123", "tok-2", "2026-01-02T00:00:00.000Z");
+      expect(third.changes).toBe(1);
+    });
+
+    it("makes (user_id, key) the prefs primary key", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const insert = db.prepare(
+        "INSERT OR IGNORE INTO prefs (user_id, key, value_json, updated_at) VALUES (?, ?, ?, ?)"
+      );
+      insert.run("u1", "theme", '"dark"', "2026-01-01T00:00:00.000Z");
+      const second = insert.run("u1", "theme", '"light"', "2026-01-02T00:00:00.000Z");
+      expect(second.changes).toBe(0);
+    });
+  });
+
   describe("migrating from v4 preserves data", () => {
     it("migrates a v4 database to v5, keeping interaction + user rows and adding changesets + diff_files", () => {
       db = openDb(":memory:");
@@ -476,6 +582,108 @@ describe("schema migrations", () => {
       expect(changesetRows).toEqual([]);
       const diffFileRows = db.prepare("SELECT * FROM diff_files LIMIT 0").all();
       expect(diffFileRows).toEqual([]);
+    });
+  });
+
+  describe("migrating from v5 preserves data", () => {
+    it("migrates a v5 database to v6, keeping changeset rows and adding read_lines + sign_offs + reviewed_changesets + prefs", () => {
+      db = openDb(":memory:");
+      // Hand-build a v5 database — simulates an install that stopped there
+      // before this change shipped.
+      db.exec(`
+        CREATE TABLE interactions (
+          id                 TEXT PRIMARY KEY,
+          thread_key         TEXT,
+          target             TEXT NOT NULL,
+          intent             TEXT NOT NULL,
+          author             TEXT NOT NULL,
+          author_role        TEXT NOT NULL,
+          body               TEXT NOT NULL,
+          created_at         TEXT NOT NULL,
+          changeset_id       TEXT,
+          worktree_path      TEXT,
+          agent_queue_status TEXT,
+          payload_json       TEXT NOT NULL,
+          author_id          TEXT
+        )
+      `);
+      db.exec("CREATE INDEX idx_interactions_changeset ON interactions (changeset_id)");
+      db.exec("CREATE INDEX idx_interactions_worktree ON interactions (worktree_path, agent_queue_status)");
+      db.exec(`
+        CREATE TABLE stat_dedup (
+          name        TEXT NOT NULL,
+          dedup_key   TEXT NOT NULL,
+          recorded_at TEXT NOT NULL,
+          PRIMARY KEY (name, dedup_key)
+        )
+      `);
+      db.exec(`
+        CREATE TABLE settings (
+          key   TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )
+      `);
+      db.exec(`
+        CREATE TABLE users (
+          id             TEXT PRIMARY KEY,
+          role           TEXT NOT NULL,
+          display_name   TEXT NOT NULL,
+          declared_json  TEXT,
+          observed_json  TEXT,
+          last_seen_at   TEXT NOT NULL
+        )
+      `);
+      db.exec(`
+        CREATE TABLE changesets (
+          id                   TEXT PRIMARY KEY,
+          parent_changeset_id  TEXT,
+          source_type          TEXT NOT NULL,
+          source_json          TEXT NOT NULL,
+          ingested_at          TEXT NOT NULL
+        )
+      `);
+      db.exec(`
+        CREATE TABLE diff_files (
+          changeset_id  TEXT NOT NULL,
+          path          TEXT NOT NULL,
+          status        TEXT NOT NULL,
+          file_json     TEXT NOT NULL,
+          PRIMARY KEY (changeset_id, path)
+        )
+      `);
+      db.exec("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT)");
+      db.exec("INSERT INTO schema_meta VALUES ('schema_version', '5')");
+
+      db.prepare(`
+        INSERT INTO changesets (id, parent_changeset_id, source_type, source_json, ingested_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run("wt-pre", null, "worktree", "{}", "2026-01-01T00:00:00.000Z");
+      db.prepare(
+        "INSERT INTO diff_files (changeset_id, path, status, file_json) VALUES (?, ?, ?, ?)"
+      ).run("wt-pre", "src/a.ts", "modified", "{}");
+
+      runMigrations(db);
+
+      expect(getSchemaVersion(db)).toBe(SCHEMA_HEAD);
+
+      const changesetRow = db
+        .prepare("SELECT * FROM changesets WHERE id = ?")
+        .get("wt-pre") as Record<string, unknown>;
+      expect(changesetRow.source_json).toBe("{}");
+
+      const diffFileRow = db
+        .prepare("SELECT * FROM diff_files WHERE changeset_id = ? AND path = ?")
+        .get("wt-pre", "src/a.ts") as Record<string, unknown>;
+      expect(diffFileRow.status).toBe("modified");
+
+      const readLineRows = db.prepare("SELECT * FROM read_lines LIMIT 0").all();
+      expect(readLineRows).toEqual([]);
+      const signOffRows = db.prepare("SELECT * FROM sign_offs LIMIT 0").all();
+      expect(signOffRows).toEqual([]);
+      const reviewedChangesetRows = db.prepare("SELECT * FROM reviewed_changesets LIMIT 0").all();
+      expect(reviewedChangesetRows).toEqual([]);
+      const prefsRows = db.prepare("SELECT * FROM prefs LIMIT 0").all();
+      expect(prefsRows).toEqual([]);
     });
   });
 });
