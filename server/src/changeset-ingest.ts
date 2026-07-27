@@ -1,5 +1,11 @@
 import { parseDiff } from "../../web/src/parseDiff.ts";
-import { getChangeset, insertChangeset } from "./db/changeset-store.ts";
+import {
+  findLatestChangesetByWorkdirAndBranch,
+  getChangeset,
+  insertChangeset,
+  listDiffFileJson,
+} from "./db/changeset-store.ts";
+import { copyForwardProgress } from "./db/progress-store.ts";
 import type { ChangesetResult } from "./worktrees.ts";
 
 // Reproduces the changeset id the client mints in
@@ -89,6 +95,23 @@ export function persistIngestedChangeset(args: {
   const linkedParentId =
     parent && parent.source.branch !== result.branch ? null : parentChangesetId;
 
+  // Carry-forward source: the surviving parent link, else (fresh load, or a
+  // parent the branch-switch guard just dropped) the latest prior changeset
+  // for this workdir+branch. This is carry-forward only — it never changes
+  // linkedParentId, which insertChangeset stores as the real parent link. A
+  // detached-HEAD checkout (result.branch === null) has no fallback: two
+  // nulls don't mean "same branch".
+  const carrySourceId =
+    linkedParentId ??
+    (result.branch
+      ? (findLatestChangesetByWorkdirAndBranch(worktreePath, result.branch)?.id ?? null)
+      : null);
+
+  const sourceId = carrySourceId; // re-bind so the closure below narrows to `string`
+  const onInserted = sourceId
+    ? () => copyForwardProgress(id, sourceId, unchangedPaths(files, sourceId))
+    : undefined;
+
   insertChangeset(
     {
       id,
@@ -98,7 +121,26 @@ export function persistIngestedChangeset(args: {
       ingestedAt: new Date().toISOString(),
     },
     files,
+    onInserted,
   );
 
   return id;
+}
+
+/** Paths whose file_json is byte-identical between the child's about-to-be-inserted
+ * files and `sourceId`'s stored files — comparison is against a serialization
+ * of the exact object insertChangeset will stringify, and the source's raw
+ * stored TEXT (not a JSON.parse/re-stringify round-trip), so neither side can
+ * drift from key-order differences into a false "changed".
+ */
+function unchangedPaths(
+  files: Array<{ path: string; status: string; file: Record<string, unknown> }>,
+  sourceId: string,
+): string[] {
+  const sourceByPath = new Map(
+    listDiffFileJson(sourceId).map((f) => [f.path, f.fileJson]),
+  );
+  return files
+    .filter((f) => sourceByPath.get(f.path) === JSON.stringify(f.file))
+    .map((f) => f.path);
 }
