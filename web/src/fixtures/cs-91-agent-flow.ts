@@ -1,8 +1,7 @@
 import type { ChangeSet, DetachedInteraction, Interaction } from "../types";
 import { blockCommentKey, userCommentKey } from "../types";
 
-// Powers the "agent integration" segment of the demo reel — see the
-// trailing frames in `web/src/components/Demo.tsx`. A tight server-side
+// Powers the "agent integration" gallery fixtures. A tight server-side
 // change that gives us three sensible reviewer comments to anchor the
 // queue → fetch → reply lifecycle: a line comment, a reply-to-AI-note,
 // and a block comment over a deletion run. The diff is intentionally
@@ -56,9 +55,8 @@ export const CS_91: ChangeSet = {
       ],
     },
     // Note: `interactions` and `detachedInteractions` for cs-91 are
-    // exposed below as separate exports — fixtures consumers (Demo,
-    // gallery) seed them via the LOAD_CHANGESET action's optional
-    // interactions arg.
+    // exposed below as separate exports — the gallery seeds them via
+    // the LOAD_CHANGESET action's optional interactions arg.
     {
       id: "cs-91/server/src/index.ts",
       path: "server/src/index.ts",

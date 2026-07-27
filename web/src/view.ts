@@ -1014,8 +1014,8 @@ export interface BuildInspectorViewModelArgs {
   /**
    * AI per-line / per-hunk + teammate signals, built by
    * `selectIngestSignals(state)`. Defaults to empty when callers haven't
-   * threaded a state through (transitional — tests and a couple of demo
-   * harnesses still pass {}).
+   * threaded a state through (transitional — tests and a couple of
+   * fixture harnesses still pass {}).
    */
   signals?: IngestSignals;
   /**
