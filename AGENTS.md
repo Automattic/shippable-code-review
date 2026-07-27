@@ -16,7 +16,7 @@ Within each worktree, agents can explore, run things, make commits, test new fea
 
 ## Layout
 
-- `web/` — React + Vite + TypeScript. The UI, the diff parser, the review state machine. Four entry points: `/`, `/gallery.html` (screen catalog for design work), `/demo.html`, `/feature-docs.html`.
+- `web/` — React + Vite + TypeScript. The UI, the diff parser, the review state machine. Entry points: `/`, `/gallery.html` (screen catalog for design work), `/feature-docs.html`, `/detached.html`.
 - `server/` — tiny Node HTTP server. Required in every shape; the web app probes `/api/health` at boot via `ServerHealthGate` and refuses to load without it. AI features (plan, streaming review) need an Anthropic key; everything else (worktrees, prompt library, rule-based plan) works without one. Compiled into the desktop sidecar via `bun build --compile`.
 - `src-tauri/` — Tauri 2 shell that wraps the web app + sidecar into a macOS `.dmg`.
 - `library/prompts/` — markdown prompts shipped with the product (`explain-this-hunk`, `security-review`, etc.).

@@ -14,8 +14,8 @@ interface ErrorResponse {
  * Fetch the LSP-resolved diff-scoped graph for a worktree-attached
  * changeset. Best-effort: a network or server failure resolves to `null`
  * so the caller can fall back to the regex graph parseDiff already
- * produced. Demo / paste-load callers don't have a worktree and don't
- * call this — they keep the regex graph as-is.
+ * produced. Paste-load callers don't have a worktree and don't call
+ * this — they keep the regex graph as-is.
  */
 export async function fetchDiffCodeGraph(
   workspacePath: string,

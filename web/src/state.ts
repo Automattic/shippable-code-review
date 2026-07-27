@@ -1781,9 +1781,9 @@ export function mergeInteractionMaps(
 
 /**
  * Append local-user ack Interactions for the given `${hunkId}:${lineIdx}`
- * note keys, merged into the given map. Used by gallery fixtures and
- * Demo seeds to flip specific notes into the acked state without
- * round-tripping through the reducer.
+ * note keys, merged into the given map. Used by gallery fixtures to
+ * flip specific notes into the acked state without round-tripping
+ * through the reducer.
  */
 export function ackedNotesToInteractions(
   acked: ReadonlySet<string>,
