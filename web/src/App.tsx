@@ -43,6 +43,7 @@ import { useWorktreeLiveReload } from "./useWorktreeLiveReload";
 import { fetchWorktreeChangeset, type LoadOpts } from "./worktreeChangeset";
 import { fetchInteractions } from "./interactionClient";
 import { useInteractionSync } from "./useInteractionSync";
+import { useProgressSync } from "./useProgressSync";
 import { reportStat } from "./reportStat";
 
 interface BootSeed {
@@ -325,12 +326,19 @@ export default function App() {
   // Mirror local user-authored interaction mutations back to the DB. The
   // wrapped dispatch is what the review UI uses; App's own LOAD_CHANGESET /
   // RELOAD_CHANGESET dispatches pass through it untouched.
-  const syncedDispatch = useInteractionSync(
+  const interactionSyncedDispatch = useInteractionSync(
     state,
     dispatch,
     activeCsId,
     activeCs?.worktreeSource?.worktreePath ?? null,
   );
+  // Mirror review-progress gestures (file/changeset sign-off, debounced
+  // read-line ranges) to the DB. Composes with the interaction wrapper above
+  // — each only intercepts its own action types and passes everything else
+  // through, so a single gesture reaches the real reducer dispatch exactly
+  // once regardless of nesting order.
+  const progressSync = useProgressSync(state, interactionSyncedDispatch, activeCsId);
+  const syncedDispatch = progressSync.dispatch;
   const provenance: WorktreeProvenance | null = useMemo(() => {
     const src = activeCs?.worktreeSource;
     if (!src || !src.state) return null;
@@ -398,6 +406,11 @@ export default function App() {
         : src?.dirty
           ? { kind: "dirty" }
           : undefined;
+      // Flush pending read-line writes for the changeset we're about to
+      // refresh away from, BEFORE the fetch below — server-side carry-forward
+      // at ingest reads this changeset's progress rows, so a debounce still
+      // in flight would ingest stale data.
+      await progressSync.flush();
       // This is a refresh of the currently-open view, so it names its
       // current changeset as parent; the server drops the link if the
       // checkout switched branches since (branch-switch guard lives there —
