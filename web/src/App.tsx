@@ -51,6 +51,9 @@ interface BootSeed {
   applyPersisted: boolean;
   /** What put us here — used to upsert into recents on boot. Null = welcome. */
   source: RecentSource | null;
+  /** A ?cs=<id> that matched nothing in recents — welcome boots with a toast
+   *  instead of silently resuming something the URL didn't ask for. */
+  unresolvedCsParam: string | null;
 }
 
 /**
@@ -70,8 +73,17 @@ function resolveBoot(): BootSeed {
         changesets: [recent.changeset],
         applyPersisted: true,
         source: recent.source,
+        unresolvedCsParam: null,
       };
     }
+    // The URL asked for a specific changeset we can't produce — land on
+    // welcome and say so rather than resuming an unrelated session.
+    return {
+      changesets: [],
+      applyPersisted: false,
+      source: null,
+      unresolvedCsParam: wanted,
+    };
   }
 
   const peeked = peekSession();
@@ -83,6 +95,7 @@ function resolveBoot(): BootSeed {
         changesets: [recent.changeset],
         applyPersisted: true,
         source: recent.source,
+        unresolvedCsParam: null,
       };
     }
   }
@@ -91,6 +104,7 @@ function resolveBoot(): BootSeed {
     changesets: [],
     applyPersisted: false,
     source: null,
+    unresolvedCsParam: null,
   };
 }
 
@@ -176,6 +190,16 @@ export default function App() {
   // Cross-component toast bus — lets Welcome / LoadModal / multiWindow
   // surface a notification without prop-drilling. App owns the state.
   useEffect(() => onToastEvent(setToast), []);
+  // A ?cs=<id> that resolved to nothing: say so, and strip the param so a
+  // manual reload doesn't re-toast.
+  useEffect(() => {
+    if (!boot.unresolvedCsParam) return;
+    setToast("Couldn't find that changeset — it may have expired from recents");
+    const url = new URL(window.location.href);
+    url.searchParams.delete("cs");
+    url.searchParams.delete("c");
+    window.history.replaceState(null, "", url);
+  }, [boot.unresolvedCsParam]);
 
   // Debounced persist of state + drafts. The reducer guards against
   // non-LOAD actions when changesets is empty, so saving the welcome
