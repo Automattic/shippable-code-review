@@ -6,7 +6,6 @@ import "./LoadModal.css";
 import { useEffect, useRef, useState } from "react";
 import type { ChangeSet, DetachedInteraction, Interaction } from "../types";
 import { parseDiff } from "../parseDiff";
-import { STUBS } from "../fixtures";
 import type { RecentEntry, RecentSource } from "../recents";
 import { removeRecent } from "../recents";
 import { useWorktreeLoader } from "../useWorktreeLoader";
@@ -31,7 +30,7 @@ import { fetchConsent, grantConsent, type Consent } from "../statsConsent";
 
 interface Props {
   recents: RecentEntry[];
-  /** The reviewer picked something (recent, stub, or freshly parsed). */
+  /** The reviewer picked something (recent or freshly parsed). */
   onLoad: (
     cs: ChangeSet,
     interactions: Record<string, Interaction[]>,
@@ -583,27 +582,6 @@ export function Welcome({ recents, onLoad, onRecentsChange }: Props) {
 
         {err && <div className="welcome__err">{err}</div>}
 
-        {STUBS.length > 0 && (
-          <section className="welcome__samples">
-            <span className="welcome__samples-label">
-              Or explore with a built-in sample:
-            </span>
-            {STUBS.map((s) => (
-              <button
-                key={s.code}
-                type="button"
-                className="welcome__sample"
-                onClick={() =>
-                  deliver(s.changeset, s.interactions, { kind: "stub", code: s.code })
-                }
-                title={s.changeset.title}
-              >
-                {s.code} · {s.changeset.title}
-              </button>
-            ))}
-          </section>
-        )}
-
         <footer className="welcome__footer">
           <button
             type="button"
@@ -681,8 +659,6 @@ function sourceLabel(s: RecentSource): string {
       return "pasted";
     case "worktree":
       return s.branch ?? s.path;
-    case "stub":
-      return `sample ${s.code}`;
     case "pr":
       try {
         return new URL(s.prUrl).pathname.replace(/^\//, "");

@@ -21,7 +21,6 @@ export type RecentSource =
   | { kind: "file"; filename: string }
   | { kind: "paste" }
   | { kind: "worktree"; path: string; branch: string | null }
-  | { kind: "stub"; code: string }
   | { kind: "pr"; prUrl: string };
 
 export interface RecentEntry {
@@ -107,6 +106,11 @@ function isPersistedRecents(x: unknown): x is PersistedRecents {
   return o.v === 1 && Array.isArray(o.entries);
 }
 
+// Stored entries can carry source kinds this build no longer supports
+// (e.g. the removed dev-stub loads) — filtering here drops them on read
+// instead of resurfacing a dead entry on the welcome screen.
+const SOURCE_KINDS = new Set(["url", "file", "paste", "worktree", "pr"]);
+
 function isRecentEntry(x: unknown): x is RecentEntry {
   if (!x || typeof x !== "object") return false;
   const o = x as Record<string, unknown>;
@@ -117,6 +121,7 @@ function isRecentEntry(x: unknown): x is RecentEntry {
     !!o.changeset &&
     typeof o.changeset === "object" &&
     !!o.source &&
-    typeof o.source === "object"
+    typeof o.source === "object" &&
+    SOURCE_KINDS.has((o.source as { kind?: unknown }).kind as string)
   );
 }

@@ -12,9 +12,8 @@ interface Props {
   runs: PromptRunView[];
   onCloseRun: (id: string) => void;
   /** When set, renders a ↗ button that pops this panel into its own OS
-   *  window. Undefined hides the affordance — browser mode and the gallery
-   *  preview both rely on that to keep the chrome out of contexts where it
-   *  has nowhere to land. */
+   *  window. Undefined hides the affordance — browser mode relies on that
+   *  to keep the chrome out of contexts where it has nowhere to land. */
   onDetach?: () => void;
   onQuizSubmit?: (questionId: string, answer: string) => void;
   onQuizDismiss?: () => void;

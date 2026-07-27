@@ -315,37 +315,6 @@
   cursor: not-allowed;
 }
 
-/* ── Dev samples ───────────────────────────────────────────────────── */
-
-.welcome__samples {
-  margin-top: auto;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  color: var(--fg-mute);
-  font-size: 12px;
-}
-.welcome__samples-label {
-  color: var(--fg-dim);
-}
-.welcome__sample {
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 2px;
-  padding: 2px 8px;
-  font: inherit;
-  font-size: 11px;
-  color: var(--fg-dim);
-  cursor: pointer;
-}
-.welcome__sample:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
 .welcome__err {
   padding: 6px 10px;
   color: var(--red);

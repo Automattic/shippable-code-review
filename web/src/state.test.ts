@@ -202,8 +202,7 @@ import {
 } from "./types";
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
-// Tiny hand-built ChangeSets keep these tests isolated from the gallery
-// fixtures (which exist for design work, not behavior tests).
+// Tiny hand-built ChangeSets keep these tests self-contained.
 
 function makeLines(n: number, kind: DiffLine["kind"] = "context"): DiffLine[] {
   return Array.from({ length: n }, (_, i) => {

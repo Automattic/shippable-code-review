@@ -246,7 +246,7 @@ export type Action =
       // `reviewedChangesets[changesetId]` (no-op if already present). Off:
       // remove only that token's entry — every other entry on the list
       // (prior revisions) is preserved (W6, D4). No-op when the token is null
-      // (paste / upload / stub / fixture — D6).
+      // (paste / upload — D6).
       type: "TOGGLE_CHANGESET_REVIEWED";
       changesetId: string;
     }
@@ -414,11 +414,10 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
         cursor: nextCursor,
         selection: null,
         readLines: addLine(state.readLines, nextCursor.hunkId, nextCursor.lineIdx),
-        // Merge incoming interactions per thread: start from current state
-        // (user-authored + stub AI notes), then append any entries from the
-        // incoming map that aren't already present by id. This lets a DB
-        // fetch re-hydrate user interactions on a stub-seeded thread without
-        // losing the AI note, while also preserving any locally-authored
+        // Merge incoming interactions per thread: start from current state,
+        // then append any entries from the incoming map that aren't already
+        // present by id. This lets a DB fetch re-hydrate user interactions
+        // on an already-seeded thread while preserving any locally-authored
         // entries that appeared mid-session.
         interactions: action.interactions
           ? mergeInteractionMaps(state.interactions, action.interactions)
@@ -1671,7 +1670,7 @@ export function reviewedFilesCount(
  *   - worktree-backed: `wt:<sha>:<dirtyHash | ->` from `worktreeSource.state`
  *   - PR-only:         `pr:<baseSha>:<headSha>` from `prSource`
  *   - overlay:         worktree wins; the displayed diff is the worktree's
- *   - paste/upload/stub/fixture/legacy-worktree-without-state: `null`
+ *   - paste/upload/legacy-worktree-without-state: `null`
  */
 export function getChangesetReviewToken(cs: ChangeSet): string | null {
   const wt = cs.worktreeSource;
@@ -1781,9 +1780,9 @@ export function mergeInteractionMaps(
 
 /**
  * Append local-user ack Interactions for the given `${hunkId}:${lineIdx}`
- * note keys, merged into the given map. Used by gallery fixtures to
- * flip specific notes into the acked state without round-tripping
- * through the reducer.
+ * note keys, merged into the given map. Test scaffolding: flips
+ * specific notes into the acked state without round-tripping through
+ * the reducer.
  */
 export function ackedNotesToInteractions(
   acked: ReadonlySet<string>,

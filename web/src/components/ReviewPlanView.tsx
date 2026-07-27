@@ -19,13 +19,13 @@ import { MarkdownView } from "./MarkdownView";
 
 interface Props {
   plan: ReviewPlan;
-  /** Called when the reviewer chooses an entry point. Optional for gallery use. */
+  /** Called when the reviewer chooses an entry point. */
   onJumpToEntry?: (entry: EntryPoint) => void;
   /** Called when any evidence reference is clicked (file, hunk, symbol). */
   onNavigate?: (ev: EvidenceRef) => void;
   /** "idle" before any AI request has run; "loading" while in flight;
    *  "ready" once the AI plan has replaced the rule-based one;
-   *  "fallback" if the request errored. Omit for the gallery / rule-only
+   *  "fallback" if the request errored. Omit for the rule-only
    *  rendering path. */
   status?: "idle" | "loading" | "ready" | "fallback";
   /** Error message to surface when status === "fallback". */

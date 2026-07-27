@@ -8,7 +8,7 @@ A code review tool that walks you through a diff. Built for the case where you j
 - Move through the diff with the keyboard. The cursor tracks every line you've passed over, and a gutter rail shows what you've actually read. Files get a single explicit "I'm done with this one" gesture.
 - AI notes show up inline on the lines they're about. You can ack them, reply to them, or hand them to the runner — for JS/TS and PHP hunks, you can execute the snippet in the browser and verify the note's claim in one click.
 - A prompt library ships with the app (`explain this hunk`, `security review`, `suggest tests`, `summarise for PR`). You pick one, run it on a hunk, and the result streams back. Prompts are editable.
-- Reviews persist across reloads. There's a screen catalog (`/gallery.html`) for design work and a `?cs=<id>` shortcut for jumping to fixtures.
+- Reviews persist across reloads.
 
 ## Where it runs
 

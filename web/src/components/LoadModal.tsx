@@ -85,8 +85,8 @@ export function LoadModal({ onLoad, onClose }: Props) {
     onLoad: (cs: ChangeSet, source: RecentSource, target) => {
       if (target === "new-window") {
         // The spawning window writes the changeset into recents so the
-        // new window can hydrate by id (resolveBoot reads recents when
-        // ?cs=<id> doesn't match a stub). openChangesetInWindow handles
+        // new window can hydrate by id (resolveBoot resolves ?cs=<id>
+        // from recents). openChangesetInWindow handles
         // the focus-existing / open-new branch and toasts on conflict.
         pushRecent(cs, source);
         void openChangesetInWindow(cs.id);
