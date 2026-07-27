@@ -29,6 +29,14 @@ import {
   handleInteractionsUnenqueue,
   handleInteractionsDelete,
 } from "./db/interaction-endpoints.ts";
+import {
+  handleProgressGet,
+  handleProgressReadLines,
+  handleProgressFileSignOff,
+  handleProgressChangesetSignOff,
+  handlePrefsGet,
+  handlePrefsSet,
+} from "./progress-endpoints.ts";
 import { initDb, getDbStatus } from "./db/index.ts";
 import { upsertUser } from "./db/user-store.ts";
 import { identityFrom, attachRequestIdentity, getRequestIdentity } from "./identity.ts";
@@ -190,6 +198,24 @@ export function createApp(): Server {
     }
     if (req.method === "DELETE" && (req.url === "/api/interactions" || req.url?.startsWith("/api/interactions?"))) {
       return await handleInteractionsDelete(req, res, origin);
+    }
+    if (req.method === "GET" && (req.url === "/api/progress" || req.url?.startsWith("/api/progress?"))) {
+      return await handleProgressGet(req, res, origin);
+    }
+    if (req.method === "POST" && req.url === "/api/progress/read-lines") {
+      return await handleProgressReadLines(req, res, origin);
+    }
+    if (req.method === "POST" && req.url === "/api/progress/file-sign-off") {
+      return await handleProgressFileSignOff(req, res, origin);
+    }
+    if (req.method === "POST" && req.url === "/api/progress/changeset-sign-off") {
+      return await handleProgressChangesetSignOff(req, res, origin);
+    }
+    if (req.method === "GET" && req.url === "/api/prefs") {
+      return await handlePrefsGet(req, res, origin);
+    }
+    if (req.method === "POST" && req.url === "/api/prefs") {
+      return await handlePrefsSet(req, res, origin);
     }
     if (req.method === "POST" && req.url === "/api/github/pr/load") {
       return await handleGithubPrLoad(req, res, origin);
