@@ -3,6 +3,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { initDb, resetForTests } from "./db/index.ts";
 import { getChangeset, listDiffFiles } from "./db/changeset-store.ts";
 import {
+  getProgress,
+  replaceReadLines,
+  setChangesetSignOff,
+  setFileSignOff,
+} from "./db/progress-store.ts";
+import {
   deriveChangesetId,
   persistIngestedChangeset,
 } from "./changeset-ingest.ts";
@@ -39,6 +45,37 @@ const ADDED_FILE_DIFF = [
   "+++ b/foo.ts",
   "@@ -0,0 +1,1 @@",
   "+hello",
+].join("\n");
+
+/** foo.ts identical to TWO_FILE_DIFF_V2's foo.ts; bar.ts differs. */
+const TWO_FILE_DIFF_V1 = [
+  "diff --git a/foo.ts b/foo.ts",
+  "new file mode 100644",
+  "--- /dev/null",
+  "+++ b/foo.ts",
+  "@@ -0,0 +1,1 @@",
+  "+hello",
+  "diff --git a/bar.ts b/bar.ts",
+  "new file mode 100644",
+  "--- /dev/null",
+  "+++ b/bar.ts",
+  "@@ -0,0 +1,1 @@",
+  "+world",
+].join("\n");
+
+const TWO_FILE_DIFF_V2 = [
+  "diff --git a/foo.ts b/foo.ts",
+  "new file mode 100644",
+  "--- /dev/null",
+  "+++ b/foo.ts",
+  "@@ -0,0 +1,1 @@",
+  "+hello",
+  "diff --git a/bar.ts b/bar.ts",
+  "new file mode 100644",
+  "--- /dev/null",
+  "+++ b/bar.ts",
+  "@@ -0,0 +1,1 @@",
+  "+world!!!",
 ].join("\n");
 
 describe("deriveChangesetId", () => {
@@ -311,5 +348,266 @@ describe("persistIngestedChangeset", () => {
     expect(second).toBe(first);
     expect(getChangeset(first)?.parentChangesetId).toBeNull();
     expect(listDiffFiles(first)).toHaveLength(1);
+  });
+});
+
+describe("persistIngestedChangeset: carry-forward at ingest", () => {
+  it("carries read_lines and sign_offs for a file whose file_json is unchanged, but not for a changed one, when linked via parent", () => {
+    const parentResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "1111111111112222",
+      branch: "feature-x",
+    });
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: parentResult,
+    });
+
+    replaceReadLines("u1", parentId, [
+      { path: "foo.ts", newRanges: [[1, 1]], oldRanges: [] },
+      { path: "bar.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+    setFileSignOff("u1", parentId, "foo.ts", true, "2026-01-01T00:00:00.000Z");
+    setFileSignOff("u1", parentId, "bar.ts", true, "2026-01-01T00:00:00.000Z");
+
+    const childResult = makeResult({
+      diff: TWO_FILE_DIFF_V2, // foo.ts unchanged; bar.ts's content differs
+      sha: "2222222222223333",
+      branch: "feature-x",
+    });
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: childResult,
+    });
+
+    const progress = getProgress("u1", childId);
+    expect(progress.readLines).toEqual([
+      { path: "foo.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+    expect(progress.fileSignOffs).toEqual(["foo.ts"]);
+  });
+
+  it("never carries reviewed_changesets, even when every file is unchanged", () => {
+    const parentResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "3333333333334444",
+      branch: "feature-x",
+    });
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: parentResult,
+    });
+    setChangesetSignOff("u1", parentId, "tok-1", true, "2026-01-01T00:00:00.000Z");
+
+    const childResult = makeResult({
+      diff: TWO_FILE_DIFF_V1, // identical diff: both files unchanged
+      sha: "4444444444445555",
+      branch: "feature-x",
+    });
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: childResult,
+    });
+
+    expect(getProgress("u1", childId).reviewedTokens).toEqual([]);
+  });
+
+  it("falls back to the latest changeset with matching workdir+branch when no parent is sent", () => {
+    const priorResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "5555555555556666",
+      branch: "feature-x",
+    });
+    const priorId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: priorResult,
+    });
+    replaceReadLines("u1", priorId, [
+      { path: "foo.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+
+    const freshResult = makeResult({
+      diff: TWO_FILE_DIFF_V2, // foo.ts unchanged vs priorResult
+      sha: "6666666666667777",
+      branch: "feature-x",
+    });
+    const freshId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null, // fresh load: request names no parent
+      result: freshResult,
+    });
+
+    expect(getProgress("u1", freshId).readLines).toEqual([
+      { path: "foo.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+  });
+
+  it("does not copy when no carry source can be resolved (no parent, no matching fallback)", () => {
+    const otherWorkdirResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "7777777777778888",
+      branch: "feature-x",
+    });
+    const otherId = persistIngestedChangeset({
+      worktreePath: "/tmp/other-wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: otherWorkdirResult,
+    });
+    replaceReadLines("u1", otherId, [
+      { path: "foo.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+
+    const freshResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "8888888888889999",
+      branch: "feature-x",
+    });
+    const freshId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt", // different workdir than otherId
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: freshResult,
+    });
+
+    expect(getProgress("u1", freshId)).toEqual({
+      readLines: [],
+      fileSignOffs: [],
+      reviewedTokens: [],
+    });
+  });
+
+  it("copies nothing on re-ingest of an existing id, even if the source gained new copyable progress since (first write wins)", () => {
+    const parentResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "9999999999990000",
+      branch: "feature-x",
+    });
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: parentResult,
+    });
+    setFileSignOff("u1", parentId, "foo.ts", true, "2026-01-01T00:00:00.000Z");
+
+    const childResult = makeResult({
+      diff: TWO_FILE_DIFF_V1, // identical to parent: both files unchanged
+      sha: "aaaa000000001111",
+      branch: "feature-x",
+    });
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: childResult,
+    });
+    expect(getProgress("u1", childId).fileSignOffs).toEqual(["foo.ts"]);
+
+    // New copyable progress lands on the parent after the child already
+    // carried forward once.
+    setFileSignOff("u1", parentId, "bar.ts", true, "2026-01-02T00:00:00.000Z");
+
+    const second = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: childResult,
+    });
+
+    expect(second).toBe(childId);
+    expect(getProgress("u1", childId).fileSignOffs).toEqual(["foo.ts"]);
+  });
+
+  it("falls through to the fallback source when the branch-switch guard drops the parent, if the fallback matches the new branch", () => {
+    const parentResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "b000000000001111",
+      branch: "feature-x",
+    });
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: parentResult,
+    });
+    setFileSignOff("u1", parentId, "foo.ts", true, "2026-01-01T00:00:00.000Z");
+
+    // A candidate already ingested on "main" — matches the branch the
+    // reviewed checkout has switched to, unlike the parent.
+    const mainResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "c000000000002222",
+      branch: "main",
+    });
+    const mainId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: mainResult,
+    });
+    setFileSignOff("u2", mainId, "foo.ts", true, "2026-01-01T00:00:00.000Z");
+
+    // Reviewed checkout switched from feature-x to main since parentId was
+    // ingested — the guard drops parentId as the child's parent link.
+    const childResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "d000000000003333",
+      branch: "main",
+    });
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: childResult,
+    });
+
+    expect(getChangeset(childId)?.parentChangesetId).toBeNull();
+    // Carried from mainId (the fallback), not from parentId.
+    expect(getProgress("u2", childId).fileSignOffs).toEqual(["foo.ts"]);
+    expect(getProgress("u1", childId).fileSignOffs).toEqual([]);
+  });
+
+  it("does not copy when the guard drops the parent and no fallback matches the new branch", () => {
+    const parentResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "e000000000004444",
+      branch: "feature-x",
+    });
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: parentResult,
+    });
+    setFileSignOff("u1", parentId, "foo.ts", true, "2026-01-01T00:00:00.000Z");
+
+    // Reviewed checkout switched to "main"; no prior changeset exists on
+    // "main" for this workdir, so there is no fallback candidate either.
+    const childResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "f000000000005555",
+      branch: "main",
+    });
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: childResult,
+    });
+
+    expect(getChangeset(childId)?.parentChangesetId).toBeNull();
+    expect(getProgress("u1", childId).fileSignOffs).toEqual([]);
   });
 });
