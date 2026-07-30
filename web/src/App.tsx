@@ -186,16 +186,20 @@ export default function App() {
   const [drafts, setDrafts] = useState<Record<string, string>>(
     () => hydrated.drafts,
   );
-  const [toast, setToast] = useState<string | null>(null);
+  // A ?cs=<id> that resolved to nothing seeds the boot toast directly —
+  // setState inside the effect below would trip react-hooks/set-state-in-effect.
+  const [toast, setToast] = useState<string | null>(() =>
+    boot.unresolvedCsParam
+      ? "Couldn't find that changeset — it may have expired from recents"
+      : null,
+  );
   const dismissToast = useCallback(() => setToast(null), []);
   // Cross-component toast bus — lets Welcome / LoadModal / multiWindow
   // surface a notification without prop-drilling. App owns the state.
   useEffect(() => onToastEvent(setToast), []);
-  // A ?cs=<id> that resolved to nothing: say so, and strip the param so a
-  // manual reload doesn't re-toast.
+  // Strip the unresolved param so a manual reload doesn't re-toast.
   useEffect(() => {
     if (!boot.unresolvedCsParam) return;
-    setToast("Couldn't find that changeset — it may have expired from recents");
     const url = new URL(window.location.href);
     url.searchParams.delete("cs");
     url.searchParams.delete("c");
