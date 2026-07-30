@@ -2,11 +2,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { GitHubTokenModal } from "./GitHubTokenModal";
+import { getPref, resetPrefsForTests, setPref } from "../prefs";
 import { within } from "@testing-library/dom";
 
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  resetPrefsForTests();
 });
 
 describe("GitHubTokenModal", () => {
@@ -195,16 +197,11 @@ describe("GitHubTokenModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /i trust git\.example\.com/i }));
 
     expect(screen.getByPlaceholderText("ghp_…")).toBeTruthy();
-    expect(window.localStorage.getItem("shippable:githubTrustedHosts:v1")).toBe(
-      JSON.stringify(["git.example.com"]),
-    );
+    expect(getPref("githubTrustedHosts")).toEqual(["git.example.com"]);
   });
 
   it("renders a PAT help link pointing to the GHE host after that host is trusted", () => {
-    window.localStorage.setItem(
-      "shippable:githubTrustedHosts:v1",
-      JSON.stringify(["git.example.com"]),
-    );
+    setPref("githubTrustedHosts", ["git.example.com"]);
 
     render(
       <GitHubTokenModal

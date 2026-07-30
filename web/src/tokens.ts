@@ -1,3 +1,4 @@
+import { getPref, setPref } from "./prefs";
 import { SHIKI_ADAPTED_THEMES } from "./shikiThemes";
 
 export interface ThemeDefinition {
@@ -168,7 +169,6 @@ export const THEMES: Record<string, ThemeDefinition> = {
 export type ThemeId = string;
 
 export const DEFAULT_THEME_ID: ThemeId = "dark";
-export const THEME_STORAGE_KEY = "shippable:theme";
 
 export const THEME_OPTIONS = Object.entries(THEMES).map(([id, theme]) => ({
   id,
@@ -181,22 +181,12 @@ export function isThemeId(value: string | null): value is ThemeId {
 }
 
 export function getStoredThemeId(): ThemeId {
-  if (typeof window === "undefined") return DEFAULT_THEME_ID;
-  try {
-    const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return isThemeId(raw) ? raw : DEFAULT_THEME_ID;
-  } catch {
-    return DEFAULT_THEME_ID;
-  }
+  const v = getPref("theme");
+  return typeof v === "string" && isThemeId(v) ? v : DEFAULT_THEME_ID;
 }
 
 export function persistThemeId(themeId: ThemeId): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, themeId);
-  } catch {
-    // Storage can fail in private browsing or embedded contexts.
-  }
+  setPref("theme", themeId);
 }
 
 export function applyThemeToRoot(el: HTMLElement, themeId: ThemeId): void {

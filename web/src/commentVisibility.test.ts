@@ -5,18 +5,19 @@ import {
   getStoredHideNonActiveComments,
   persistHideNonActiveComments,
 } from "./commentVisibility";
+import { resetPrefsForTests, setPref } from "./prefs";
 
 afterEach(() => {
-  localStorage.clear();
+  resetPrefsForTests();
 });
 
 describe("commentVisibility", () => {
-  it("getStoredHideNonActiveComments returns false (default) when storage is empty", () => {
+  it("getStoredHideNonActiveComments returns false (default) when nothing is stored", () => {
     expect(getStoredHideNonActiveComments()).toBe(false);
   });
 
-  it("getStoredHideNonActiveComments returns false (default) when storage holds garbage", () => {
-    localStorage.setItem("shippable:hide-non-active-comments", "invalid-value");
+  it("getStoredHideNonActiveComments returns false (default) when the pref holds a non-boolean", () => {
+    setPref("hide-non-active-comments", "invalid-value");
     expect(getStoredHideNonActiveComments()).toBe(false);
   });
 

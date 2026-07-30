@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Dispatch } from "react";
 import { ReviewWorkspace } from "./ReviewWorkspace";
+import { getPref, resetPrefsForTests, setPref } from "../prefs";
 import type { Action } from "../state";
 import type { ChangeSet, PrSource, ReviewState } from "../types";
 import { parseReplyKey } from "../types";
@@ -201,6 +202,7 @@ afterEach(() => {
   isTauriMock.mockReturnValue(false);
   keychainGetMock.mockResolvedValue(null);
   window.localStorage.clear();
+  resetPrefsForTests();
 });
 
 window.HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -607,13 +609,13 @@ describe("ReviewWorkspace — inspector visibility", () => {
   });
 
   it("renders the Inspector panel when showInspector is stored true", () => {
-    window.localStorage.setItem("shippable:show-inspector", "true");
+    setPref("show-inspector", true);
     renderPrWorkspace();
     expect(screen.queryByLabelText("inspector")).not.toBeNull();
   });
 
   it("omits the Inspector panel when showInspector is stored false", () => {
-    window.localStorage.setItem("shippable:show-inspector", "false");
+    setPref("show-inspector", false);
     renderPrWorkspace();
     expect(screen.queryByLabelText("inspector")).toBeNull();
   });
@@ -628,9 +630,7 @@ describe("ReviewWorkspace — inspector visibility", () => {
     expect(screen.queryByLabelText("inspector")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /inspector/i }));
     expect(screen.queryByLabelText("inspector")).toBeNull();
-    expect(window.localStorage.getItem("shippable:show-inspector")).toBe(
-      "false",
-    );
+    expect(getPref("show-inspector")).toBe(false);
   });
 
   it("pressing i hides the Inspector via the keybind", () => {
@@ -649,7 +649,7 @@ describe("ReviewWorkspace — inline comments", () => {
   });
 
   it("renders inline threads in the diff when inlineComments is stored true", () => {
-    window.localStorage.setItem("shippable:inline-comments", "true");
+    setPref("inline-comments", true);
     const { container } = renderPrWorkspace();
     expect(container.querySelector(".hunk__inline-threads")).not.toBeNull();
   });
@@ -665,14 +665,12 @@ describe("ReviewWorkspace — inline comments", () => {
     expect(container.querySelector(".hunk__inline-threads")).toBeNull();
     fireEvent.keyDown(window, { key: "I", shiftKey: true });
     expect(container.querySelector(".hunk__inline-threads")).not.toBeNull();
-    expect(window.localStorage.getItem("shippable:inline-comments")).toBe(
-      "true",
-    );
+    expect(getPref("inline-comments")).toBe(true);
   });
 
   it("inspector hidden and inline on are independent", () => {
-    window.localStorage.setItem("shippable:show-inspector", "false");
-    window.localStorage.setItem("shippable:inline-comments", "true");
+    setPref("show-inspector", false);
+    setPref("inline-comments", true);
     const { container } = renderPrWorkspace();
     expect(screen.queryByLabelText("inspector")).toBeNull();
     expect(container.querySelector(".hunk__inline-threads")).not.toBeNull();
@@ -683,18 +681,17 @@ describe("ReviewWorkspace — inspector receives interactionsShownInline", () =>
   beforeEach(() => {
     fetchDefinitionCapabilitiesMock.mockResolvedValue({ languages: [] });
     // Inspector is open by default; ensure it renders
-    window.localStorage.setItem("shippable:show-inspector", "true");
+    setPref("show-inspector", true);
   });
 
   it("passes interactionsShownInline=true to Inspector when inlineComments is on", () => {
-    window.localStorage.setItem("shippable:inline-comments", "true");
+    setPref("inline-comments", true);
     renderPrWorkspace();
     expect(screen.getByText("Comments are shown inline in the diff.")).toBeTruthy();
     expect(screen.queryByText("thread body")).toBeNull();
   });
 
   it("passes interactionsShownInline=false to Inspector when inlineComments is off", () => {
-    window.localStorage.removeItem("shippable:inline-comments");
     renderPrWorkspace();
     expect(screen.queryByText("Comments are shown inline in the diff.")).toBeNull();
     expect(screen.getByText("thread body")).toBeTruthy();
@@ -738,7 +735,7 @@ function userThreadKeys(state: ReviewState): string[] {
 describe("ReviewWorkspace — + comment mints a thread per click", () => {
   beforeEach(() => {
     fetchDefinitionCapabilitiesMock.mockResolvedValue({ languages: [] });
-    window.localStorage.setItem("shippable:inline-comments", "true");
+    setPref("inline-comments", true);
   });
 
   function submitComment(body: string) {

@@ -11,6 +11,7 @@
  */
 
 import { fileContentKey, hunkContentKey } from "./anchor";
+import { getPref, setPref } from "./prefs";
 import type { ChangeSet, Cursor, QuizState, ReviewState } from "./types";
 
 const STORAGE_KEY = "shippable:review:v2";
@@ -19,26 +20,18 @@ const LEGACY_STORAGE_KEY = "shippable:review:v1";
 /**
  * Per-worktree live-reload toggle. Keyed by absolute worktree path so
  * pausing on one tree doesn't pause others. Default-on for first encounter
- * (a missing key returns true). Stored in its own JSON object rather than
- * folded into the review snapshot — toggle state outlives any single review
- * and shouldn't get reset by `clearSession()`.
+ * (a missing key returns true). A prefs-cache entry rather than part of the
+ * review snapshot — toggle state outlives any single review and isn't reset
+ * by `clearSession()`.
  */
-const LIVE_RELOAD_TOGGLE_KEY = "shippable:liveReload:v1";
-
 function readLiveReloadMap(): Record<string, boolean> {
-  try {
-    const raw = localStorage.getItem(LIVE_RELOAD_TOGGLE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return {};
-    const out: Record<string, boolean> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "boolean") out[k] = v;
-    }
-    return out;
-  } catch {
-    return {};
+  const v = getPref("liveReload");
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out: Record<string, boolean> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof val === "boolean") out[k] = val;
   }
+  return out;
 }
 
 export function getLiveReloadEnabled(worktreePath: string): boolean {
@@ -50,13 +43,7 @@ export function setLiveReloadEnabled(
   worktreePath: string,
   enabled: boolean,
 ): void {
-  try {
-    const map = readLiveReloadMap();
-    map[worktreePath] = enabled;
-    localStorage.setItem(LIVE_RELOAD_TOGGLE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore — toggle persistence is a nice-to-have
-  }
+  setPref("liveReload", { ...readLiveReloadMap(), [worktreePath]: enabled });
 }
 
 // Head schema version is 9, stored at `shippable:review:v2`.

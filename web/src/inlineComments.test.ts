@@ -5,18 +5,19 @@ import {
   getStoredInlineComments,
   persistInlineComments,
 } from "./inlineComments";
+import { resetPrefsForTests, setPref } from "./prefs";
 
 afterEach(() => {
-  localStorage.clear();
+  resetPrefsForTests();
 });
 
 describe("inlineComments", () => {
-  it("getStoredInlineComments returns false (default) when storage is empty", () => {
+  it("getStoredInlineComments returns false (default) when nothing is stored", () => {
     expect(getStoredInlineComments()).toBe(false);
   });
 
-  it("getStoredInlineComments returns false (default) when storage holds garbage", () => {
-    localStorage.setItem("shippable:inline-comments", "invalid-value");
+  it("getStoredInlineComments returns false (default) when the pref holds a non-boolean", () => {
+    setPref("inline-comments", "invalid-value");
     expect(getStoredInlineComments()).toBe(false);
   });
 
