@@ -15,8 +15,8 @@
 //   everything else → pass through untouched.
 
 import { useCallback, useEffect, useRef } from "react";
-import { postChangesetSignOff, postFileSignOff, postReadLines } from "./progressClient";
-import { toFileRanges, type FileRanges } from "./readLineRanges";
+import { postChangesetSignOff, postFileSignOff, postReadLines, type ReadLineFile } from "./progressClient";
+import { fromFileRanges, toFileRanges, type FileRanges } from "./readLineRanges";
 import { getChangesetReviewToken } from "./state";
 import type { Action } from "./state";
 import type { ReviewState } from "./types";
@@ -55,6 +55,12 @@ export interface ProgressSync {
    *  data — see docs/plans for the migration-step2-progress carry-forward
    *  semantics. */
   flush: () => Promise<void>;
+  /** Adopt server-fetched read-line data as this changeset's flushed
+   *  baseline, replacing whatever was there. Call right before dispatching
+   *  APPLY_SERVER_PROGRESS with the same payload so the state change it
+   *  causes doesn't echo the server's own data back as a POST. Don't call
+   *  for the legacy-seed overlay — there the flush IS the persistence. */
+  seedBaseline: (changesetId: string, files: ReadLineFile[]) => void;
 }
 
 export function useProgressSync(
@@ -173,6 +179,20 @@ export function useProgressSync(
     if (stillDirty) scheduleFlush(csId, FLUSH_DEBOUNCE_MS);
   }, [clearTimer, flushChangeset, scheduleFlush]);
 
+  const seedBaseline = useCallback((csId: string, files: ReadLineFile[]) => {
+    // Normalize through the same projection the flusher uses: ranges the
+    // loaded diff can't represent would otherwise diff as dirty forever
+    // (and a flush would shrink the server's rows to the representable
+    // subset). If the changeset isn't loaded, store the payload as-is.
+    const cs = stateRef.current.changesets.find((c) => c.id === csId);
+    const byPath: Record<string, FileRanges> = {};
+    for (const f of files) byPath[f.path] = { newRanges: f.newRanges, oldRanges: f.oldRanges };
+    lastFlushedRef.current = {
+      ...lastFlushedRef.current,
+      [csId]: cs ? toFileRanges(fromFileRanges(byPath, cs), cs) : byPath,
+    };
+  }, []);
+
   const wrappedDispatch = useCallback(
     function progressSyncDispatch(action: Action): void {
       if (action.type === "TOGGLE_FILE_REVIEWED") {
@@ -219,5 +239,5 @@ export function useProgressSync(
     [dispatch],
   );
 
-  return { dispatch: wrappedDispatch, flush };
+  return { dispatch: wrappedDispatch, flush, seedBaseline };
 }

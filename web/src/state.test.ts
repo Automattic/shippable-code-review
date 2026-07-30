@@ -2035,6 +2035,161 @@ describe("TOGGLE_FILE_REVIEWED", () => {
   });
 });
 
+describe("APPLY_SERVER_PROGRESS", () => {
+  // Distinct line numbers per hunk — the default fixture's hunks all start
+  // at 1, which would make range→hunk projection ambiguous.
+  function contextAt(start: number, n: number): DiffLine[] {
+    return Array.from({ length: n }, (_, i) => ({
+      kind: "context" as const,
+      text: `l${start + i}`,
+      oldNo: start + i,
+      newNo: start + i,
+    }));
+  }
+  function progressChangeset(): ChangeSet {
+    const ha1: Hunk = {
+      id: "csA/fa#h1",
+      header: "@@ -10,3 +10,3 @@",
+      oldStart: 10,
+      oldCount: 3,
+      newStart: 10,
+      newCount: 3,
+      lines: contextAt(10, 3), // newNo 10..12
+    };
+    const ha2: Hunk = {
+      id: "csA/fa#h2",
+      header: "@@ -15,3 +21,2 @@",
+      oldStart: 15,
+      oldCount: 3,
+      newStart: 21,
+      newCount: 2,
+      lines: [
+        { kind: "del", text: "gone", oldNo: 15 },
+        { kind: "context", text: "kept", oldNo: 16, newNo: 21 },
+        { kind: "context", text: "kept2", oldNo: 17, newNo: 22 },
+      ],
+    };
+    const fb: Hunk = {
+      id: "csA/fb#h1",
+      header: "@@ -1,2 +1,2 @@",
+      oldStart: 1,
+      oldCount: 2,
+      newStart: 1,
+      newCount: 2,
+      lines: contextAt(1, 2),
+    };
+    return makeChangeset("csA", [
+      { id: "csA/fa", path: "src/a.ts", language: "ts", status: "modified", hunks: [ha1, ha2] },
+      { id: "csA/fb", path: "src/b.ts", language: "ts", status: "modified", hunks: [fb] },
+    ]);
+  }
+
+  function loaded(): ReviewState {
+    return reducer(initialState([defaultChangeset()]), {
+      type: "LOAD_CHANGESET",
+      changeset: progressChangeset(),
+    });
+  }
+
+  it("projects server ranges onto the changeset's hunks, both sides", () => {
+    const s1 = reducer(loaded(), {
+      type: "APPLY_SERVER_PROGRESS",
+      changesetId: "csA",
+      readLines: [{ path: "src/a.ts", newRanges: [[10, 11]], oldRanges: [[15, 15]] }],
+      fileSignOffs: [],
+      reviewedTokens: [],
+    });
+    expect(s1.readLines["csA/fa#h1"]).toEqual(new Set([0, 1]));
+    expect(s1.readLines["csA/fa#h2"]).toEqual(new Set([0]));
+    expect(s1.readLines["csA/fb#h1"]).toBeUndefined();
+  });
+
+  it("replaces the target changeset's slices and leaves other changesets alone", () => {
+    const withLocal: ReviewState = {
+      ...loaded(),
+      readLines: {
+        "csA/fa#h1": new Set([2]),
+        "cs1/f1#h1": new Set([0, 1]),
+      },
+      reviewedFiles: new Set(["csA/fa", "cs1/f2"]),
+      reviewedChangesets: { csA: ["stale-token"], cs1: ["cs1-token"] },
+    };
+    const s1 = reducer(withLocal, {
+      type: "APPLY_SERVER_PROGRESS",
+      changesetId: "csA",
+      readLines: [{ path: "src/b.ts", newRanges: [[1, 1]], oldRanges: [] }],
+      fileSignOffs: ["src/b.ts"],
+      reviewedTokens: ["fresh-token"],
+    });
+    // csA's slices are replaced wholesale…
+    expect(s1.readLines["csA/fa#h1"]).toBeUndefined();
+    expect(s1.readLines["csA/fb#h1"]).toEqual(new Set([0]));
+    expect(s1.reviewedFiles.has("csA/fa")).toBe(false);
+    expect(s1.reviewedFiles.has("csA/fb")).toBe(true);
+    expect(s1.reviewedChangesets["csA"]).toEqual(["fresh-token"]);
+    // …while cs1's survive untouched.
+    expect(s1.readLines["cs1/f1#h1"]).toEqual(new Set([0, 1]));
+    expect(s1.reviewedFiles.has("cs1/f2")).toBe(true);
+    expect(s1.reviewedChangesets["cs1"]).toEqual(["cs1-token"]);
+  });
+
+  it("an empty payload clears the changeset's slices (including its token list key)", () => {
+    const withLocal: ReviewState = {
+      ...loaded(),
+      readLines: { "csA/fa#h1": new Set([0]) },
+      reviewedFiles: new Set(["csA/fa"]),
+      reviewedChangesets: { csA: ["t1"] },
+    };
+    const s1 = reducer(withLocal, {
+      type: "APPLY_SERVER_PROGRESS",
+      changesetId: "csA",
+      readLines: [],
+      fileSignOffs: [],
+      reviewedTokens: [],
+    });
+    expect(s1.readLines["csA/fa#h1"]).toBeUndefined();
+    expect(s1.reviewedFiles.size).toBe(0);
+    expect("csA" in s1.reviewedChangesets).toBe(false);
+  });
+
+  it("ignores sign-off paths and ranges that don't resolve in the changeset", () => {
+    const s1 = reducer(loaded(), {
+      type: "APPLY_SERVER_PROGRESS",
+      changesetId: "csA",
+      readLines: [{ path: "no/such.ts", newRanges: [[1, 5]], oldRanges: [] }],
+      fileSignOffs: ["no/such.ts", "src/a.ts"],
+      reviewedTokens: [],
+    });
+    expect(Object.keys(s1.readLines)).not.toContain("no/such.ts");
+    expect(s1.reviewedFiles).toEqual(new Set(["csA/fa"]));
+  });
+
+  it("no-ops for a changeset that isn't loaded", () => {
+    const s = loaded();
+    const s1 = reducer(s, {
+      type: "APPLY_SERVER_PROGRESS",
+      changesetId: "cs-unknown",
+      readLines: [{ path: "src/a.ts", newRanges: [[10, 12]], oldRanges: [] }],
+      fileSignOffs: ["src/a.ts"],
+      reviewedTokens: ["t"],
+    });
+    expect(s1).toBe(s);
+  });
+
+  it("leaves cursor and selection untouched", () => {
+    const s = loaded();
+    const s1 = reducer(s, {
+      type: "APPLY_SERVER_PROGRESS",
+      changesetId: "csA",
+      readLines: [{ path: "src/a.ts", newRanges: [[10, 12]], oldRanges: [] }],
+      fileSignOffs: [],
+      reviewedTokens: [],
+    });
+    expect(s1.cursor).toEqual(s.cursor);
+    expect(s1.selection).toEqual(s.selection);
+  });
+});
+
 // ── Coverage helpers ───────────────────────────────────────────────────────
 
 describe("coverage helpers", () => {

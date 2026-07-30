@@ -2,11 +2,25 @@
 // plumbing here, same shape as interactionClient.ts. Server contracts are
 // binding (landed in Task 3): see server/src/progress-endpoints.ts.
 
-import { postJson } from "./apiClient";
+import { getJson, postJson } from "./apiClient";
 import type { FileRanges, Range } from "./readLineRanges";
 
 export interface ReadLineFile extends FileRanges {
   path: string;
+}
+
+/** GET /api/progress response — the current user's rows for one changeset. */
+export interface ProgressSnapshot {
+  readLines: ReadLineFile[];
+  fileSignOffs: string[];
+  reviewedTokens: string[];
+}
+
+/** Fetch the current user's progress for `changesetId`. */
+export async function getProgress(changesetId: string): Promise<ProgressSnapshot> {
+  return getJson<ProgressSnapshot>(
+    `/api/progress?changesetId=${encodeURIComponent(changesetId)}`,
+  );
 }
 
 /** Replace read-line ranges for every listed path. Both-empty ranges for a

@@ -2,27 +2,19 @@
  * persist.ts — single-key, schema-versioned localStorage persistence
  * for the review session. Hydrates on boot, debounced-saves on change.
  *
- * Why a single key (`shippable:review:v1`) and not a key-per-changeset:
- * the data already namespaces by hunkId / fileId (those embed the cs id),
- * so a single blob loads everything the user has touched. Cheap to clear
- * and trivial to inspect with devtools.
- *
- * Why not Zustand / React Query / etc: this is throwaway prototype glue.
- * Interactions have moved to the server DB; this module now persists ONLY
- * review progress (cursor, readLines, reviewedFiles, dismissedGuides, drafts).
+ * Review progress (read lines, sign-offs) lives in the server DB as of
+ * migration step 2 — this module persists only what stays client-side:
+ * cursor, drafts, dismissed guides, quiz. The old v8 blob (which carried
+ * progress) is kept read-only at its original key as the one-time server
+ * seed — see readLegacyProgress and docs/plans/v1-incremental-migration.md
+ * step 2 (Q-E5). Bridge + legacy key are removed in step 5.
  */
 
 import { fileContentKey, hunkContentKey } from "./anchor";
-import type {
-  ChangeSet,
-  Cursor,
-  DiffFile,
-  DiffLine,
-  QuizState,
-  ReviewState,
-} from "./types";
+import type { ChangeSet, Cursor, QuizState, ReviewState } from "./types";
 
-const STORAGE_KEY = "shippable:review:v1";
+const STORAGE_KEY = "shippable:review:v2";
+const LEGACY_STORAGE_KEY = "shippable:review:v1";
 
 /**
  * Per-worktree live-reload toggle. Keyed by absolute worktree path so
@@ -67,26 +59,29 @@ export function setLiveReloadEnabled(
   }
 }
 
-// Head schema version is 8. Snapshots whose `v` isn't exactly 8 are rejected
-// at load and the store boots empty. The prototype has no users to migrate.
-// v3 → v4: interactions and detachedInteractions removed (moved to SQLite).
-// v4 → v5: reviewedChangesets added (revision-scoped changeset sign-off,
-// see docs/concepts/review-state.md § Review tokens).
-// v5 → v6: quiz slice added (comprehension questions + answers + cooldown,
-// see docs/plans/comprehension-quiz.md).
-// v6 → v7: quiz dice + cooldown removed; `lastQuizAt` gone, `active.mode`
-// added. Deterministic surfacing on sign-off events.
-// v7 → v8: hunkKeys + fileKeys added — content keys that let read marks and
-// reviewed flags survive changeset-id churn (worktree dirty-hash reloads).
+// Head schema version is 9, stored at `shippable:review:v2`.
+// v8 → v9: readLines / hunkKeys / reviewedFiles / fileKeys /
+// reviewedChangesets removed — review progress moved to the server DB
+// (APPLY_SERVER_PROGRESS overlays it on changeset load). The v8 snapshot
+// stays untouched at the old key, read-only, as the one-time seed for
+// changesets the server has no progress for yet.
 
 /** What we actually serialize — Sets become arrays, ephemeral fields drop. */
 interface PersistedSnapshot {
+  v: 9;
+  cursor: Cursor;
+  dismissedGuides: string[];
+  drafts: Record<string, string>;
+  quiz: QuizState;
+}
+
+/** The read-only v8 shape at the legacy key. */
+interface LegacySnapshot {
   v: 8;
   cursor: Cursor;
   /** Set<number> → number[] per hunk id. */
   readLines: Record<string, number[]>;
-  /** hunkId → content key (anchor.ts hunkContentKey) for every readLines
-   *  entry resolvable in the saved changesets. Lets hydration follow
+  /** hunkId → content key (anchor.ts hunkContentKey) — lets hydration follow
    *  unchanged content to its new ids when the changeset id churns. */
   hunkKeys: Record<string, string>;
   reviewedFiles: string[];
@@ -104,13 +99,17 @@ interface PersistedSnapshot {
 export interface HydratedSession {
   state: {
     cursor: Cursor;
-    readLines: Record<string, Set<number>>;
-    reviewedFiles: Set<string>;
-    reviewedChangesets: Record<string, string[]>;
     dismissedGuides: Set<string>;
     quiz: QuizState;
   } | null;
   drafts: Record<string, string>;
+}
+
+/** Legacy progress resolved against the loaded changesets — the Q-E5 seed. */
+export interface LegacyProgress {
+  readLines: Record<string, Set<number>>;
+  reviewedFiles: Set<string>;
+  reviewedChangesets: Record<string, string[]>;
 }
 
 /**
@@ -121,51 +120,9 @@ export function buildSnapshot(
   state: ReviewState,
   drafts: Record<string, string>,
 ): PersistedSnapshot {
-  // Content keys for whatever the snapshot references and the loaded
-  // changesets can resolve. Entries pointing at changesets not currently
-  // loaded simply get no key — they can't re-key, same as before v8.
-  const hunkById = new Map<string, { path: string; lines: DiffLine[] }>();
-  const fileById = new Map<string, DiffFile>();
-  for (const cs of state.changesets) {
-    for (const f of cs.files) {
-      fileById.set(f.id, f);
-      for (const h of f.hunks) hunkById.set(h.id, { path: f.path, lines: h.lines });
-    }
-  }
-
-  const readLines: Record<string, number[]> = {};
-  const hunkKeys: Record<string, string> = {};
-  for (const [hunkId, set] of Object.entries(state.readLines)) {
-    if (set.size === 0) continue;
-    readLines[hunkId] = Array.from(set).sort((a, b) => a - b);
-    const hunk = hunkById.get(hunkId);
-    if (hunk) hunkKeys[hunkId] = hunkContentKey(hunk.path, hunk.lines);
-  }
-  const cursorHunk = hunkById.get(state.cursor.hunkId);
-  if (cursorHunk) {
-    hunkKeys[state.cursor.hunkId] = hunkContentKey(cursorHunk.path, cursorHunk.lines);
-  }
-
-  const reviewedFiles = Array.from(state.reviewedFiles).sort();
-  const fileKeys: Record<string, string> = {};
-  for (const fileId of reviewedFiles) {
-    const file = fileById.get(fileId);
-    if (file) fileKeys[fileId] = fileContentKey(file);
-  }
-
-  const reviewedChangesets: Record<string, string[]> = {};
-  for (const [csId, tokens] of Object.entries(state.reviewedChangesets)) {
-    if (tokens.length === 0) continue;
-    reviewedChangesets[csId] = [...tokens];
-  }
   return {
-    v: 8,
+    v: 9,
     cursor: state.cursor,
-    readLines,
-    hunkKeys,
-    reviewedFiles,
-    fileKeys,
-    reviewedChangesets,
     dismissedGuides: Array.from(state.dismissedGuides).sort(),
     drafts,
     quiz: state.quiz,
@@ -184,9 +141,13 @@ export function saveSession(
   }
 }
 
+/** Removes the snapshot AND the legacy blob — a deliberate reset must not
+ *  resurrect old progress through the seed bridge. (Server-side rows are
+ *  untouched; reset is a client-state affair.) */
 export function clearSession(): void {
   try {
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
     // ignore
   }
@@ -200,29 +161,36 @@ export function clearSession(): void {
  * or malformed.
  */
 export function peekSession(): PersistedSnapshot | null {
-  let raw: string | null;
-  try {
-    raw = localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
-  if (!raw) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
+  const parsed = readKey(STORAGE_KEY);
   return isPersistedSnapshot(parsed) ? parsed : null;
 }
 
 /**
- * Heuristic for "the user actually did something." Just visiting the app
- * triggers a debounced save of the seeded state (cursor on line 0, one
- * read line), so existence-of-snapshot alone isn't a useful signal — we
- * need to look at what's *in* it.
+ * Boot-resume probe for the first launch after the v8 → v9 upgrade: no v9
+ * snapshot exists yet, but the legacy blob shows an in-flight review. Returns
+ * its cursor so boot can resume that changeset; null when there's no legacy
+ * blob or it shows no real engagement.
+ */
+export function peekLegacyResume(): { cursor: Cursor } | null {
+  const parsed = readKey(LEGACY_STORAGE_KEY);
+  if (!isLegacySnapshot(parsed) || !legacyHasProgress(parsed)) return null;
+  return { cursor: parsed.cursor };
+}
+
+/**
+ * Heuristic for "the user actually did something." Progress now lives on the
+ * server, so the client-side signals are drafts and a moved cursor — enough
+ * to distinguish an in-flight review from a drive-by visit that only wrote
+ * the seeded snapshot.
  */
 export function hasProgress(s: PersistedSnapshot): boolean {
+  for (const v of Object.values(s.drafts)) {
+    if (v && v.trim()) return true;
+  }
+  return s.cursor.lineIdx > 0;
+}
+
+function legacyHasProgress(s: LegacySnapshot): boolean {
   if (s.reviewedFiles.length > 0) return true;
   for (const arr of Object.values(s.reviewedChangesets)) {
     if (arr.length > 0) return true;
@@ -233,56 +201,71 @@ export function hasProgress(s: PersistedSnapshot): boolean {
   for (const v of Object.values(s.drafts)) {
     if (v && v.trim()) return true;
   }
-  // Cursor moved beyond line 0 — user navigated the diff (e.g. jumped to a
-  // note with `n`). lineIdx = 0 is the default initial position; anything
-  // higher means deliberate engagement, even before a second line is read.
-  if (s.cursor.lineIdx > 0) return true;
-  return false;
+  return s.cursor.lineIdx > 0;
 }
 
 /**
  * Read + validate the persisted snapshot. Returns hydrated state shaped
  * to overlay onto initialState. Cursor is validated against the loaded
  * changesets — if the persisted file/hunk no longer exists, we fall back
- * to the default cursor (caller passes null).
+ * to the default cursor (caller passes null). When no v9 snapshot exists,
+ * the surviving slices hydrate from the legacy v8 blob so the first boot
+ * after the upgrade resumes where it left off.
  */
 export function loadSession(changesets: ChangeSet[]): HydratedSession {
   const empty: HydratedSession = { state: null, drafts: {} };
-  let raw: string | null;
-  try {
-    raw = localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return empty;
-  }
-  if (!raw) return empty;
+  const validHunkIds = collectHunkIds(changesets);
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return empty;
+  const parsed = readKey(STORAGE_KEY);
+  if (isPersistedSnapshot(parsed)) {
+    const cursor =
+      validateCursor(parsed.cursor, changesets) ?? defaultCursor(changesets);
+    if (!cursor) return empty;
+    return {
+      state: {
+        cursor,
+        dismissedGuides: new Set(parsed.dismissedGuides),
+        quiz: parsed.quiz,
+      },
+      drafts: filterDraftsByHunk(parsed.drafts, validHunkIds),
+    };
   }
-  if (!isPersistedSnapshot(parsed)) return empty;
-  const snapshot = parsed;
 
-  // Validate the cursor against current changesets — fixtures change
-  // between runs (or the user loaded an entirely different set). When the
-  // exact ids are gone (worktree reload churned the changeset id) but the
-  // cursor's hunk content survived, follow it to its new id.
-  const hunkKeyIndex = indexHunksByContentKey(changesets);
+  const legacy = readKey(LEGACY_STORAGE_KEY);
+  if (!isLegacySnapshot(legacy)) return empty;
+  // Legacy cursors predate server-minted ids churning under them — follow
+  // the cursor's hunk content to its new ids when the exact ids are gone.
   const cursor =
-    validateCursor(snapshot.cursor, changesets) ??
-    rekeyCursor(snapshot, hunkKeyIndex);
+    validateCursor(legacy.cursor, changesets) ??
+    rekeyCursor(legacy, indexHunksByContentKey(changesets)) ??
+    defaultCursor(changesets);
+  if (!cursor) return empty;
+  return {
+    state: {
+      cursor,
+      dismissedGuides: new Set(legacy.dismissedGuides),
+      quiz: legacy.quiz,
+    },
+    drafts: filterDraftsByHunk(legacy.drafts, validHunkIds),
+  };
+}
 
-  // Rehydrate Sets and Maps. Entries whose hunk/file ids don't exist in the
-  // current changesets re-key by content when the snapshot carries a content
-  // key that matches — ids churn with the changeset id on every worktree
-  // reload, and unchanged files shouldn't lose their marks. Anything that
-  // neither matches by id nor by content is dropped — stale data from older
-  // fixtures shouldn't poison the current session. (We don't drop them on
-  // save — user might switch back to the older changeset later.)
+/**
+ * Progress slices from the legacy v8 blob, resolved against the loaded
+ * changesets — direct id matches plus content-key re-keys, same rules the
+ * old hydration used. The seed bridge overlays this when the server has no
+ * progress for a changeset yet, and the normal write path persists it.
+ * Read-only: nothing ever writes the legacy key again.
+ */
+export function readLegacyProgress(
+  changesets: ChangeSet[],
+): LegacyProgress | null {
+  const snapshot = readKey(LEGACY_STORAGE_KEY);
+  if (!isLegacySnapshot(snapshot)) return null;
+
   const validHunkIds = collectHunkIds(changesets);
   const validFileIds = collectFileIds(changesets);
+  const hunkKeyIndex = indexHunksByContentKey(changesets);
 
   const readLines: Record<string, Set<number>> = {};
   for (const [hunkId, arr] of Object.entries(snapshot.readLines)) {
@@ -307,38 +290,34 @@ export function loadSession(changesets: ChangeSet[]): HydratedSession {
     if (rekeyed) reviewedFiles.add(rekeyed);
   }
 
-  // No valid persisted cursor and no usable fallback in the current
-  // changesets — return null state so the caller knows nothing to overlay.
-  // Hits the welcome boot (no changesets) AND the poisoned-recent path
-  // where the only changeset has no files / no hunks.
-  const resolvedCursor = cursor ?? defaultCursor(changesets);
-  if (!resolvedCursor) return empty;
-
-  // reviewedChangesets is keyed by changesetId, not by a structure that varies
-  // per load. Entries for changesets not currently loaded are kept so a future
-  // load of the same changeset (recents, re-open) re-reads sign-off without
-  // re-confirmation. Tokens are validated lazily — a stale token simply won't
-  // match the current revision's derived token.
+  // Keyed by changesetId — entries for changesets not currently loaded are
+  // kept; the caller slices per changeset. Stale tokens are harmless: they
+  // simply won't match the current revision's derived token.
   const reviewedChangesets: Record<string, string[]> = {};
   for (const [csId, tokens] of Object.entries(snapshot.reviewedChangesets)) {
     if (tokens.length === 0) continue;
     reviewedChangesets[csId] = [...tokens];
   }
 
-  return {
-    state: {
-      cursor: resolvedCursor,
-      readLines,
-      reviewedFiles,
-      reviewedChangesets,
-      dismissedGuides: new Set(snapshot.dismissedGuides),
-      quiz: snapshot.quiz,
-    },
-    drafts: filterDraftsByHunk(snapshot.drafts, validHunkIds),
-  };
+  return { readLines, reviewedFiles, reviewedChangesets };
 }
 
 // ─── helpers ────────────────────────────────────────────────────────────
+
+function readKey(key: string): unknown {
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
 
 /** Content-key → location of the first hunk with that content in the
  *  loaded changesets. Duplicate content keeps the first hit — a stale
@@ -395,7 +374,7 @@ function rekeyByContent(
 /** Follow the persisted cursor's hunk content to its new ids. Same-content
  *  hunks have the same line count, but clamp anyway — the key is a hash. */
 function rekeyCursor(
-  snapshot: PersistedSnapshot,
+  snapshot: LegacySnapshot,
   index: Map<string, HunkLocation>,
 ): Cursor | null {
   const hit = rekeyByContent(snapshot.cursor.hunkId, snapshot.hunkKeys, index);
@@ -411,6 +390,20 @@ function rekeyCursor(
 function isPersistedSnapshot(x: unknown): x is PersistedSnapshot {
   if (!x || typeof x !== "object") return false;
   const o = x as Record<string, unknown>;
+  return (
+    o.v === 9 &&
+    typeof o.cursor === "object" &&
+    o.cursor !== null &&
+    Array.isArray(o.dismissedGuides) &&
+    typeof o.drafts === "object" &&
+    o.drafts !== null &&
+    isQuizState(o.quiz)
+  );
+}
+
+function isLegacySnapshot(x: unknown): x is LegacySnapshot {
+  if (!x || typeof x !== "object") return false;
+  const o = x as Record<string, unknown>;
   if (
     o.v !== 8 ||
     typeof o.cursor !== "object" ||
@@ -421,7 +414,7 @@ function isPersistedSnapshot(x: unknown): x is PersistedSnapshot {
     typeof o.reviewedChangesets !== "object" || o.reviewedChangesets === null ||
     !Array.isArray(o.dismissedGuides) ||
     typeof o.drafts !== "object" ||
-    typeof o.quiz !== "object" || o.quiz === null
+    !isQuizState(o.quiz)
   ) {
     return false;
   }
@@ -429,7 +422,12 @@ function isPersistedSnapshot(x: unknown): x is PersistedSnapshot {
     if (!Array.isArray(tokens)) return false;
     for (const t of tokens) if (typeof t !== "string") return false;
   }
-  const q = o.quiz as Record<string, unknown>;
+  return true;
+}
+
+function isQuizState(x: unknown): x is QuizState {
+  if (!x || typeof x !== "object") return false;
+  const q = x as Record<string, unknown>;
   if (
     !q.questions || typeof q.questions !== "object" ||
     !q.answers || typeof q.answers !== "object" ||

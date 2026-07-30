@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { postReadLines, postFileSignOff, postChangesetSignOff } from "./progressClient";
+import { getProgress, postReadLines, postFileSignOff, postChangesetSignOff } from "./progressClient";
 import { ApiError } from "./apiClient";
 
 vi.mock("./apiUrl", () => ({
@@ -14,6 +14,30 @@ function makeFetch(ok: boolean, status: number, body: unknown) {
     json: () => Promise.resolve(body),
   });
 }
+
+describe("getProgress", () => {
+  it("GETs /api/progress with the changesetId query-encoded", async () => {
+    const snapshot = {
+      readLines: [{ path: "a.ts", newRanges: [[1, 3]], oldRanges: [] }],
+      fileSignOffs: ["a.ts"],
+      reviewedTokens: ["wt:sha:-"],
+    };
+    const stub = makeFetch(true, 200, snapshot);
+    vi.stubGlobal("fetch", stub);
+
+    const result = await getProgress("wt-abc/../weird");
+
+    expect(stub).toHaveBeenCalledOnce();
+    const [url] = stub.mock.calls[0] as [string];
+    expect(url).toBe("/api/progress?changesetId=wt-abc%2F..%2Fweird");
+    expect(result).toEqual(snapshot);
+  });
+
+  it("throws ApiError on a non-2xx response", async () => {
+    vi.stubGlobal("fetch", makeFetch(false, 400, { error: "identity required" }));
+    await expect(getProgress("cs-1")).rejects.toThrow(ApiError);
+  });
+});
 
 describe("postReadLines", () => {
   it("POSTs changesetId and files to /api/progress/read-lines", async () => {

@@ -37,6 +37,7 @@ import {
 import { enrichWithFileContent } from "./expandContext";
 import { newReviewerInteractionId } from "./interactions";
 import { pickNextForFile, pickNextForChangeset } from "./quiz";
+import { fromFileRanges, type FileRanges, type Range } from "./readLineRanges";
 
 /**
  * Wire shape returned by `GET /api/agent/replies` — one envelope serves
@@ -310,6 +311,20 @@ export type Action =
       prInteractions: Record<string, Interaction[]>;
       prDetached: DetachedInteraction[];
     }
+  | {
+      // Overlay server-fetched review progress for one loaded changeset,
+      // replacing that changeset's readLines / reviewedFiles /
+      // reviewedChangesets slices wholesale (the server is the source of
+      // truth). Other changesets' slices are untouched. Payload is the
+      // GET /api/progress wire shape; the reducer projects ranges onto the
+      // loaded diff via readLineRanges. Paths/ranges that don't resolve in
+      // the changeset are dropped.
+      type: "APPLY_SERVER_PROGRESS";
+      changesetId: string;
+      readLines: { path: string; newRanges: Range[]; oldRanges: Range[] }[];
+      fileSignOffs: string[];
+      reviewedTokens: string[];
+    }
   | { type: "STORE_QUESTIONS"; changesetId: string; questions: Question[] }
   | { type: "TRIGGER_QUIZ_FOR_FILE"; changesetId: string; fileId: string }
   | { type: "TRIGGER_QUIZ_FOR_CHANGESET"; changesetId: string }
@@ -552,6 +567,43 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       if (nextList.length === 0) delete nextMap[cs.id];
       else nextMap[cs.id] = nextList;
       return { ...state, reviewedChangesets: nextMap };
+    }
+    case "APPLY_SERVER_PROGRESS": {
+      const cs = state.changesets.find((c) => c.id === action.changesetId);
+      if (!cs) return state;
+
+      const fileRanges: Record<string, FileRanges> = {};
+      for (const f of action.readLines) {
+        fileRanges[f.path] = { newRanges: f.newRanges, oldRanges: f.oldRanges };
+      }
+      const projected = fromFileRanges(fileRanges, cs);
+
+      const csHunkIds = new Set<string>();
+      const idByPath = new Map<string, string>();
+      for (const f of cs.files) {
+        idByPath.set(f.path, f.id);
+        for (const h of f.hunks) csHunkIds.add(h.id);
+      }
+
+      const readLines: Record<string, Set<number>> = { ...projected };
+      for (const [hunkId, set] of Object.entries(state.readLines)) {
+        if (!csHunkIds.has(hunkId)) readLines[hunkId] = set;
+      }
+
+      const csFileIds = new Set(idByPath.values());
+      const reviewedFiles = new Set(
+        [...state.reviewedFiles].filter((id) => !csFileIds.has(id)),
+      );
+      for (const path of action.fileSignOffs) {
+        const fileId = idByPath.get(path);
+        if (fileId) reviewedFiles.add(fileId);
+      }
+
+      const reviewedChangesets = { ...state.reviewedChangesets };
+      if (action.reviewedTokens.length === 0) delete reviewedChangesets[cs.id];
+      else reviewedChangesets[cs.id] = [...action.reviewedTokens];
+
+      return { ...state, readLines, reviewedFiles, reviewedChangesets };
     }
     case "HYDRATE_FILE": {
       const csIdx = state.changesets.findIndex((c) => c.id === action.changesetId);

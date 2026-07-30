@@ -1,10 +1,22 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { buildSnapshot, loadSession, peekSession, saveSession } from "./persist";
+import {
+  buildSnapshot,
+  clearSession,
+  hasProgress,
+  loadSession,
+  peekLegacyResume,
+  peekSession,
+  readLegacyProgress,
+  saveSession,
+} from "./persist";
+import { hunkContentKey } from "./anchor";
 import { initialState } from "./state";
 import type { ChangeSet, DiffFile, DiffLine, Hunk, ReviewState } from "./types";
 
-const STORAGE_KEY = "shippable:review:v1";
+const STORAGE_KEY = "shippable:review:v2";
+// The v8 progress blob — read-only legacy, seeds the server once (Q-E5).
+const LEGACY_KEY = "shippable:review:v1";
 
 function makeLines(n: number): DiffLine[] {
   return Array.from({ length: n }, (_, i) => ({
@@ -41,134 +53,207 @@ function makeChangeset(): ChangeSet {
   };
 }
 
+const emptyQuiz = { questions: {}, answers: {}, active: null, asked: [] };
+
+/** A complete, valid legacy v8 blob with overridable slices. */
+function legacySnapshot(
+  over: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    v: 8,
+    cursor: { changesetId: "cs1", fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 0 },
+    readLines: {},
+    hunkKeys: {},
+    reviewedFiles: [],
+    fileKeys: {},
+    reviewedChangesets: {},
+    dismissedGuides: [],
+    drafts: {},
+    quiz: emptyQuiz,
+    ...over,
+  };
+}
+
+/** ChangeSet whose hunk/file ids embed csId, with real per-line text so
+ *  content keys are computable — the id-churn fixtures need both. */
+function csOf(csId: string, filesTexts: Record<string, string[]>): ChangeSet {
+  const files = Object.entries(filesTexts).map(([path, texts]) => ({
+    id: `${csId}/${path}`,
+    path,
+    language: "ts",
+    status: "modified" as const,
+    hunks: [
+      {
+        id: `${csId}/${path}#h1`,
+        header: "@@",
+        oldStart: 1,
+        oldCount: texts.length,
+        newStart: 1,
+        newCount: texts.length,
+        lines: texts.map((t, i) => ({
+          kind: "context" as const,
+          text: t,
+          oldNo: i + 1,
+          newNo: i + 1,
+        })),
+      },
+    ],
+  }));
+  return { ...makeChangeset(), id: csId, title: csId, files };
+}
+
 afterEach(() => {
   localStorage.clear();
 });
 
-describe("persist v5 — snapshot shape only contains progress fields", () => {
-  it("buildSnapshot serializes cursor, readLines, reviewedFiles, reviewedChangesets, dismissedGuides, drafts (no interactions)", () => {
+// ── v9 snapshot shape ──────────────────────────────────────────────────────
+
+describe("persist v9 — snapshot carries only client-side slices", () => {
+  it("buildSnapshot serializes cursor, dismissedGuides, drafts, quiz — no progress slices", () => {
     const cs = makeChangeset();
     const state = initialState([cs]);
     const snap = buildSnapshot(state, { "some:key": "draft text" });
 
-    expect(snap.v).toBe(8);
+    expect(snap.v).toBe(9);
     expect(snap.cursor).toEqual(state.cursor);
-    expect(snap.readLines).toBeDefined();
-    expect(snap.reviewedFiles).toBeDefined();
-    expect(snap.reviewedChangesets).toBeDefined();
     expect(snap.dismissedGuides).toBeDefined();
     expect(snap.drafts).toEqual({ "some:key": "draft text" });
-    // No interaction fields
-    expect("interactions" in snap).toBe(false);
-    expect("detachedInteractions" in snap).toBe(false);
+    expect(snap.quiz).toEqual(state.quiz);
+    // Progress moved to the server — no trace of it in the snapshot.
+    expect("readLines" in snap).toBe(false);
+    expect("hunkKeys" in snap).toBe(false);
+    expect("reviewedFiles" in snap).toBe(false);
+    expect("fileKeys" in snap).toBe(false);
+    expect("reviewedChangesets" in snap).toBe(false);
   });
 
-  it("round-trips cursor, readLines, reviewedFiles, dismissedGuides, drafts", () => {
+  it("round-trips cursor, dismissedGuides, drafts, quiz", () => {
     const cs = makeChangeset();
-    const state = {
+    const state: ReviewState = {
       ...initialState([cs]),
-      reviewedFiles: new Set(["cs1/f1"]),
       dismissedGuides: new Set(["guide-a"]),
-      readLines: { "cs1/f1#h1": new Set([0, 1, 2]) },
+      quiz: {
+        questions: {
+          cs1: [
+            {
+              id: "q-1",
+              type: "q1",
+              target: { kind: "file", path: "cs1/f1.ts" },
+              prompt: "what?",
+              claudeAnswer: "answer",
+            },
+          ],
+        },
+        answers: { "q-1": { answer: "my take", submittedAt: 123, selfEval: "got_it" } },
+        active: null,
+        asked: ["q-1"],
+      },
     };
     const draftKey = "note:cs1/f1#h1:0";
     saveSession(state, { [draftKey]: "my draft" });
 
     const hydrated = loadSession([cs]);
     expect(hydrated.state).not.toBeNull();
-    expect(hydrated.state!.reviewedFiles).toEqual(new Set(["cs1/f1"]));
+    expect(hydrated.state!.cursor).toEqual(state.cursor);
     expect(hydrated.state!.dismissedGuides).toEqual(new Set(["guide-a"]));
-    expect(hydrated.state!.readLines["cs1/f1#h1"]).toEqual(new Set([0, 1, 2]));
+    expect(hydrated.state!.quiz).toEqual(state.quiz);
     expect(hydrated.drafts).toEqual({ [draftKey]: "my draft" });
+    // No progress fields in the hydrated shape.
+    expect("readLines" in hydrated.state!).toBe(false);
+    expect("reviewedFiles" in hydrated.state!).toBe(false);
+    expect("reviewedChangesets" in hydrated.state!).toBe(false);
   });
 
-  it("hydrated state has no interactions or detachedInteractions fields", () => {
-    const cs = makeChangeset();
-    saveSession(initialState([cs]), {});
+  it("saveSession writes the v2 key and never touches the legacy blob", () => {
+    localStorage.setItem(LEGACY_KEY, JSON.stringify(legacySnapshot()));
+    const before = localStorage.getItem(LEGACY_KEY);
 
-    const hydrated = loadSession([cs]);
-    expect(hydrated.state).not.toBeNull();
-    expect("interactions" in hydrated.state!).toBe(false);
-    expect("detachedInteractions" in hydrated.state!).toBe(false);
+    saveSession(initialState([makeChangeset()]), {});
+
+    expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
+    expect(localStorage.getItem(LEGACY_KEY)).toBe(before);
   });
 });
 
-describe("persist v5 — fails closed on non-v5 snapshots", () => {
-  it("peekSession returns null for v < 5 (old v3 snapshot)", () => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        v: 3,
-        cursor: { changesetId: "cs", fileId: "f", hunkId: "h", lineIdx: 0 },
-        readLines: {},
-        reviewedFiles: [],
-        dismissedGuides: [],
-        interactions: {},
-        detachedInteractions: [],
-        drafts: {},
-      }),
-    );
+// ── hasProgress (reduced to surviving slices) ─────────────────────────────
+
+describe("persist v9 — hasProgress", () => {
+  it("is false for a freshly-seeded session", () => {
+    saveSession(initialState([makeChangeset()]), {});
+    const snap = peekSession();
+    expect(snap).not.toBeNull();
+    expect(hasProgress(snap!)).toBe(false);
+  });
+
+  it("is true when a draft has content", () => {
+    saveSession(initialState([makeChangeset()]), { "note:x:0": "wip" });
+    expect(hasProgress(peekSession()!)).toBe(true);
+  });
+
+  it("ignores whitespace-only drafts", () => {
+    saveSession(initialState([makeChangeset()]), { "note:x:0": "   " });
+    expect(hasProgress(peekSession()!)).toBe(false);
+  });
+
+  it("is true when the cursor moved beyond line 0", () => {
+    const state = initialState([makeChangeset()]);
+    saveSession({ ...state, cursor: { ...state.cursor, lineIdx: 2 } }, {});
+    expect(hasProgress(peekSession()!)).toBe(true);
+  });
+});
+
+// ── fails closed ──────────────────────────────────────────────────────────
+
+describe("persist v9 — fails closed on non-v9 snapshots at the v2 key", () => {
+  it("rejects a v8-shaped blob written to the v2 key", () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(legacySnapshot()));
     expect(peekSession()).toBeNull();
-  });
-
-  it("loadSession returns empty hydration for a v3 snapshot (old format rejected)", () => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        v: 3,
-        cursor: { changesetId: "cs1", fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 0 },
-        readLines: {},
-        reviewedFiles: [],
-        dismissedGuides: [],
-        interactions: {},
-        detachedInteractions: [],
-        drafts: {},
-      }),
-    );
     expect(loadSession([])).toEqual({ state: null, drafts: {} });
   });
 
-  it("loadSession returns empty hydration for a v4 snapshot (predates reviewedChangesets)", () => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        v: 4,
-        cursor: { changesetId: "cs", fileId: "f", hunkId: "h", lineIdx: 0 },
-        readLines: {},
-        reviewedFiles: [],
-        dismissedGuides: [],
-        drafts: {},
-      }),
-    );
-    expect(loadSession([])).toEqual({ state: null, drafts: {} });
-  });
-
-  it("loadSession returns empty hydration for v > 5", () => {
+  it("rejects v > 9", () => {
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
         v: 999,
         cursor: { changesetId: "cs", fileId: "f", hunkId: "h", lineIdx: 0 },
-        readLines: {},
-        reviewedFiles: [],
         dismissedGuides: [],
         drafts: {},
+        quiz: emptyQuiz,
       }),
     );
+    expect(peekSession()).toBeNull();
     expect(loadSession([])).toEqual({ state: null, drafts: {} });
   });
 
-  it("loadSession returns empty hydration for malformed JSON", () => {
+  it("rejects malformed JSON", () => {
     localStorage.setItem(STORAGE_KEY, "{ not json");
+    expect(peekSession()).toBeNull();
+    expect(loadSession([])).toEqual({ state: null, drafts: {} });
+  });
+
+  it("rejects a snapshot with a malformed quiz blob", () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        v: 9,
+        cursor: { changesetId: "cs", fileId: "f", hunkId: "h", lineIdx: 0 },
+        dismissedGuides: [],
+        drafts: {},
+        quiz: {},
+      }),
+    );
+    expect(peekSession()).toBeNull();
     expect(loadSession([])).toEqual({ state: null, drafts: {} });
   });
 });
 
-describe("persist v5 — hunk-validity filtering for drafts", () => {
+// ── drafts filtering ──────────────────────────────────────────────────────
+
+describe("persist v9 — hunk-validity filtering for drafts", () => {
   it("drops drafts whose hunkId no longer exists in the loaded changeset", () => {
     const cs = makeChangeset();
-    const state = initialState([cs]);
-    saveSession(state, {
+    saveSession(initialState([cs]), {
       "note:cs1/f1#h1:0": "keep me",
       "note:cs1/f1#deleted:0": "drop me",
     });
@@ -178,34 +263,19 @@ describe("persist v5 — hunk-validity filtering for drafts", () => {
   });
 });
 
-describe("persist v5 — empty / unusable changeset boot path", () => {
-  // Repro for the blank-screen crash: a clean worktree reload produced a
-  // ChangeSet with `files: []`, recents persisted it, the next boot rehydrated
-  // it, and defaultCursor crashed reading `files[0].hunks[0]`.
+// ── empty / unusable changeset boot path ──────────────────────────────────
+
+describe("persist v9 — empty / unusable changeset boot path", () => {
   it("returns empty hydration when the only changeset has no files", () => {
-    const emptyCs: ChangeSet = {
-      id: "wt-clean",
-      title: "empty changeset",
-      author: "tester",
-      branch: "head",
-      base: "base",
-      createdAt: "2026-05-13T00:00:00.000Z",
-      description: "",
-      files: [],
-    };
+    const emptyCs: ChangeSet = { ...makeChangeset(), id: "wt-clean", files: [] };
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
-        v: 8,
+        v: 9,
         cursor: { changesetId: "wt-clean", fileId: "x", hunkId: "y", lineIdx: 0 },
-        readLines: {},
-        hunkKeys: {},
-        reviewedFiles: [],
-        fileKeys: {},
-        reviewedChangesets: {},
         dismissedGuides: [],
         drafts: {},
-        quiz: { questions: {}, answers: {}, active: null, asked: [] },
+        quiz: emptyQuiz,
       }),
     );
 
@@ -216,23 +286,16 @@ describe("persist v5 — empty / unusable changeset boot path", () => {
   it("returns empty hydration when the only file has no hunks", () => {
     const cs: ChangeSet = {
       ...makeChangeset(),
-      files: [
-        { id: "cs1/f1", path: "cs1/f1.ts", language: "ts", status: "modified", hunks: [] },
-      ],
+      files: [{ id: "cs1/f1", path: "cs1/f1.ts", language: "ts", status: "modified", hunks: [] }],
     };
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
-        v: 8,
+        v: 9,
         cursor: { changesetId: "cs1", fileId: "cs1/f1", hunkId: "missing", lineIdx: 0 },
-        readLines: {},
-        hunkKeys: {},
-        reviewedFiles: [],
-        fileKeys: {},
-        reviewedChangesets: {},
         dismissedGuides: [],
         drafts: {},
-        quiz: { questions: {}, answers: {}, active: null, asked: [] },
+        quiz: emptyQuiz,
       }),
     );
 
@@ -240,11 +303,7 @@ describe("persist v5 — empty / unusable changeset boot path", () => {
     expect(loadSession([cs])).toEqual({ state: null, drafts: {} });
   });
 
-  it("falls back to the first hunk-bearing file when files[0] is hunkless and the persisted cursor is unresolvable", () => {
-    // Same shape as the boot crash: files[0] is a binary add, files[1]
-    // has real hunks. defaultCursor used to bail at `file.hunks[0]` and
-    // drop the entire session; it should seat the cursor on the next
-    // reviewable file instead.
+  it("falls back to the first hunk-bearing file when the persisted cursor is unresolvable", () => {
     const cs: ChangeSet = {
       ...makeChangeset(),
       files: [
@@ -255,16 +314,11 @@ describe("persist v5 — empty / unusable changeset boot path", () => {
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
-        v: 8,
+        v: 9,
         cursor: { changesetId: "cs1", fileId: "cs1/gone", hunkId: "gone", lineIdx: 0 },
-        readLines: {},
-        hunkKeys: {},
-        reviewedFiles: [],
-        fileKeys: {},
-        reviewedChangesets: {},
         dismissedGuides: [],
         drafts: {},
-        quiz: { questions: {}, answers: {}, active: null, asked: [] },
+        quiz: emptyQuiz,
       }),
     );
 
@@ -275,93 +329,50 @@ describe("persist v5 — empty / unusable changeset boot path", () => {
   });
 });
 
-describe("v:8 — read-state re-keys across changeset id churn", () => {
-  // Worktree edits churn the changeset id (dirty-hash based), which churns
-  // every file/hunk id. The snapshot stores a content key per read hunk /
-  // reviewed file so hydration can follow unchanged content to its new ids.
-  function csOf(csId: string, filesTexts: Record<string, string[]>): ChangeSet {
-    const files = Object.entries(filesTexts).map(([path, texts]) => ({
-      id: `${csId}/${path}`,
-      path,
-      language: "ts",
-      status: "modified" as const,
-      hunks: [
-        {
-          id: `${csId}/${path}#h1`,
-          header: "@@",
-          oldStart: 1,
-          oldCount: texts.length,
-          newStart: 1,
-          newCount: texts.length,
-          lines: texts.map((t, i) => ({
-            kind: "context" as const,
-            text: t,
-            oldNo: i + 1,
-            newNo: i + 1,
-          })),
-        },
-      ],
-    }));
-    return { ...makeChangeset(), id: csId, title: csId, files };
-  }
+// ── legacy v8 fallback for the surviving slices ───────────────────────────
+// First boot after the upgrade: no v9 snapshot yet, but a v8 blob exists.
+// Cursor / dismissals / drafts / quiz must carry so the in-flight review
+// resumes exactly where it was. (Progress slices go through
+// readLegacyProgress + the server seed instead.)
 
-  it("buildSnapshot records content keys for read hunks and reviewed files", () => {
-    const cs = csOf("wt-dirty:aaa", { "a.ts": ["a1", "a2", "a3"] });
-    const state = {
-      ...initialState([cs]),
-      readLines: { "wt-dirty:aaa/a.ts#h1": new Set([0, 1]) },
-      reviewedFiles: new Set(["wt-dirty:aaa/a.ts"]),
-    };
-    const snap = buildSnapshot(state, {});
-    expect(snap.v).toBe(8);
-    expect(snap.hunkKeys["wt-dirty:aaa/a.ts#h1"]).toMatch(/^[0-9a-f]{8}$/);
-    expect(snap.fileKeys["wt-dirty:aaa/a.ts"]).toMatch(/^[0-9a-f]{8}$/);
-  });
+describe("persist v9 — legacy v8 fallback", () => {
+  it("hydrates the surviving slices from the legacy blob when no v9 exists", () => {
+    const cs = makeChangeset();
+    localStorage.setItem(
+      LEGACY_KEY,
+      JSON.stringify(
+        legacySnapshot({
+          cursor: { changesetId: "cs1", fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 2 },
+          dismissedGuides: ["guide-a"],
+          drafts: { "note:cs1/f1#h1:0": "legacy draft" },
+        }),
+      ),
+    );
 
-  it("re-keys readLines and reviewedFiles onto same-content hunks under new ids", () => {
-    const csOld = csOf("wt-dirty:aaa", {
-      "a.ts": ["a1", "a2", "a3"],
-      "b.ts": ["b1", "b2", "b3"],
-    });
-    const state = {
-      ...initialState([csOld]),
-      readLines: {
-        "wt-dirty:aaa/a.ts#h1": new Set([0, 1, 2]),
-        "wt-dirty:aaa/b.ts#h1": new Set([0, 1, 2]),
-      },
-      reviewedFiles: new Set(["wt-dirty:aaa/a.ts", "wt-dirty:aaa/b.ts"]),
-    };
-    saveSession(state, {});
-
-    // New load after an edit to b.ts only — new changeset id, all ids churned.
-    const csNew = csOf("wt-dirty:bbb", {
-      "a.ts": ["a1", "a2", "a3"],
-      "b.ts": ["b1", "EDITED", "b3"],
-    });
-    const hydrated = loadSession([csNew]);
+    const hydrated = loadSession([cs]);
     expect(hydrated.state).not.toBeNull();
-    expect(hydrated.state!.readLines["wt-dirty:bbb/a.ts#h1"]).toEqual(
-      new Set([0, 1, 2]),
-    );
-    expect(hydrated.state!.readLines["wt-dirty:bbb/b.ts#h1"]).toBeUndefined();
-    expect(hydrated.state!.reviewedFiles).toEqual(
-      new Set(["wt-dirty:bbb/a.ts"]),
-    );
+    expect(hydrated.state!.cursor.lineIdx).toBe(2);
+    expect(hydrated.state!.dismissedGuides).toEqual(new Set(["guide-a"]));
+    expect(hydrated.drafts).toEqual({ "note:cs1/f1#h1:0": "legacy draft" });
   });
 
-  it("re-keys the cursor onto the new ids when its hunk content survives", () => {
+  it("re-keys the legacy cursor onto new ids when its hunk content survives", () => {
     const csOld = csOf("wt-dirty:aaa", { "a.ts": ["a1", "a2", "a3"] });
-    const state = {
-      ...initialState([csOld]),
-      cursor: {
-        changesetId: "wt-dirty:aaa",
-        fileId: "wt-dirty:aaa/a.ts",
-        hunkId: "wt-dirty:aaa/a.ts#h1",
-        lineIdx: 2,
-      },
-      readLines: { "wt-dirty:aaa/a.ts#h1": new Set([0, 1, 2]) },
-    };
-    saveSession(state, {});
+    const oldHunk = csOld.files[0].hunks[0];
+    localStorage.setItem(
+      LEGACY_KEY,
+      JSON.stringify(
+        legacySnapshot({
+          cursor: {
+            changesetId: "wt-dirty:aaa",
+            fileId: "wt-dirty:aaa/a.ts",
+            hunkId: "wt-dirty:aaa/a.ts#h1",
+            lineIdx: 2,
+          },
+          hunkKeys: { "wt-dirty:aaa/a.ts#h1": hunkContentKey("a.ts", oldHunk.lines) },
+        }),
+      ),
+    );
 
     const csNew = csOf("wt-dirty:bbb", { "a.ts": ["a1", "a2", "a3"] });
     const hydrated = loadSession([csNew]);
@@ -373,82 +384,117 @@ describe("v:8 — read-state re-keys across changeset id churn", () => {
     });
   });
 
-  it("still keeps entries whose ids match the loaded changeset directly", () => {
-    const cs = csOf("cs-same", { "a.ts": ["a1", "a2"] });
-    const state = {
-      ...initialState([cs]),
-      readLines: { "cs-same/a.ts#h1": new Set([0, 1]) },
-      reviewedFiles: new Set(["cs-same/a.ts"]),
-    };
-    saveSession(state, {});
+  it("is ignored once a v9 snapshot exists — v9 wins", () => {
+    const cs = makeChangeset();
+    localStorage.setItem(
+      LEGACY_KEY,
+      JSON.stringify(legacySnapshot({ drafts: { "note:cs1/f1#h1:0": "stale" } })),
+    );
+    saveSession(initialState([cs]), { "note:cs1/f1#h1:0": "current" });
+
     const hydrated = loadSession([cs]);
-    expect(hydrated.state!.readLines["cs-same/a.ts#h1"]).toEqual(new Set([0, 1]));
-    expect(hydrated.state!.reviewedFiles).toEqual(new Set(["cs-same/a.ts"]));
+    expect(hydrated.drafts).toEqual({ "note:cs1/f1#h1:0": "current" });
   });
 });
 
-describe("v:8 quiz persistence", () => {
-  it("round-trips the quiz slice", () => {
-    const cs: ChangeSet = {
-      id: "cs-1", title: "x", description: "", branch: "f", base: "main", author: "u",
-      createdAt: "2026-01-01T00:00:00Z",
-      files: [{
-        id: "cs-1/a.ts", path: "a.ts", language: "ts", status: "modified",
-        hunks: [{ id: "h-a-1", header: "@@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, lines: [] }],
-      }],
-    } as ChangeSet;
-    const state = initialState([cs], {});
-    const stateWithQuiz: ReviewState = {
-      ...state,
-      quiz: {
-        questions: {
-          "cs-1": [
-            { id: "q-1", type: "q1", target: { kind: "file", path: "a.ts" },
-              prompt: "what?", claudeAnswer: "answer" },
-          ],
-        },
-        answers: {
-          "q-1": { answer: "my take", submittedAt: 123, selfEval: "got_it" },
-        },
-        active: null,
-        asked: ["q-1"],
-      },
-    };
-    const snap = buildSnapshot(stateWithQuiz, {});
-    expect(snap.v).toBe(8);
-    const wire = JSON.parse(JSON.stringify(snap));
-    localStorage.setItem("shippable:review:v1", JSON.stringify(wire));
-    const hydrated = loadSession([cs]);
-    expect(hydrated.state).not.toBeNull();
-    expect(hydrated.state!.quiz).toEqual(stateWithQuiz.quiz);
-    localStorage.clear();
+// ── readLegacyProgress (the Q-E5 seed source) ─────────────────────────────
+
+describe("readLegacyProgress", () => {
+  it("returns null when there is no legacy blob", () => {
+    expect(readLegacyProgress([makeChangeset()])).toBeNull();
   });
 
-  it("boots empty when snapshot is v:6", () => {
+  it("returns progress slices resolved against the loaded changesets", () => {
     localStorage.setItem(
-      "shippable:review:v1",
-      JSON.stringify({ v: 6, cursor: {}, readLines: {}, reviewedFiles: [],
-        reviewedChangesets: {}, dismissedGuides: [], drafts: {},
-        quiz: { questions: {}, answers: {}, active: null, lastQuizAt: null, asked: [] } }),
+      LEGACY_KEY,
+      JSON.stringify(
+        legacySnapshot({
+          readLines: { "cs1/f1#h1": [0, 1] },
+          reviewedFiles: ["cs1/f1"],
+          reviewedChangesets: { cs1: ["wt:aaa:-"], "cs-elsewhere": ["tok"] },
+        }),
+      ),
     );
-    const hydrated = loadSession([]);
-    expect(hydrated.state).toBeNull();
-    localStorage.clear();
+
+    const legacy = readLegacyProgress([makeChangeset()]);
+    expect(legacy).not.toBeNull();
+    expect(legacy!.readLines["cs1/f1#h1"]).toEqual(new Set([0, 1]));
+    expect(legacy!.reviewedFiles).toEqual(new Set(["cs1/f1"]));
+    // Kept verbatim, including entries for changesets not currently loaded —
+    // the seed bridge slices per changeset itself.
+    expect(legacy!.reviewedChangesets).toEqual({
+      cs1: ["wt:aaa:-"],
+      "cs-elsewhere": ["tok"],
+    });
   });
 
-  it("rejects a snapshot with a malformed quiz blob", () => {
-    // A v:8 snapshot is otherwise valid but quiz is missing inner fields.
-    // The reducer would crash on first read of quiz.questions / quiz.asked,
-    // so isPersistedSnapshot must reject before we hand it back.
+  it("re-keys read lines and reviewed files onto same-content hunks under new ids", () => {
+    const csOld = csOf("wt-dirty:aaa", {
+      "a.ts": ["a1", "a2", "a3"],
+      "b.ts": ["b1", "b2", "b3"],
+    });
+    const keyOf = (path: string) =>
+      hunkContentKey(path, csOld.files.find((f) => f.path === path)!.hunks[0].lines);
     localStorage.setItem(
-      "shippable:review:v1",
-      JSON.stringify({
-        v: 8, cursor: {}, readLines: {}, hunkKeys: {}, reviewedFiles: [],
-        fileKeys: {}, reviewedChangesets: {}, dismissedGuides: [], drafts: {}, quiz: {},
-      }),
+      LEGACY_KEY,
+      JSON.stringify(
+        legacySnapshot({
+          readLines: {
+            "wt-dirty:aaa/a.ts#h1": [0, 1, 2],
+            "wt-dirty:aaa/b.ts#h1": [0, 1, 2],
+          },
+          hunkKeys: {
+            "wt-dirty:aaa/a.ts#h1": keyOf("a.ts"),
+            "wt-dirty:aaa/b.ts#h1": keyOf("b.ts"),
+          },
+        }),
+      ),
     );
-    const hydrated = loadSession([]);
-    expect(hydrated.state).toBeNull();
-    localStorage.clear();
+
+    // New load after an edit to b.ts only — all ids churned.
+    const csNew = csOf("wt-dirty:bbb", {
+      "a.ts": ["a1", "a2", "a3"],
+      "b.ts": ["b1", "EDITED", "b3"],
+    });
+    const legacy = readLegacyProgress([csNew]);
+    expect(legacy!.readLines["wt-dirty:bbb/a.ts#h1"]).toEqual(new Set([0, 1, 2]));
+    expect(legacy!.readLines["wt-dirty:bbb/b.ts#h1"]).toBeUndefined();
+  });
+});
+
+// ── peekLegacyResume ──────────────────────────────────────────────────────
+
+describe("peekLegacyResume", () => {
+  it("returns null with no legacy blob", () => {
+    expect(peekLegacyResume()).toBeNull();
+  });
+
+  it("returns null when the legacy blob shows no real engagement", () => {
+    localStorage.setItem(LEGACY_KEY, JSON.stringify(legacySnapshot()));
+    expect(peekLegacyResume()).toBeNull();
+  });
+
+  it("returns the legacy cursor when the blob shows progress", () => {
+    localStorage.setItem(
+      LEGACY_KEY,
+      JSON.stringify(legacySnapshot({ reviewedFiles: ["cs1/f1"] })),
+    );
+    expect(peekLegacyResume()).toEqual({
+      cursor: { changesetId: "cs1", fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 0 },
+    });
+  });
+});
+
+// ── clearSession ──────────────────────────────────────────────────────────
+
+describe("clearSession", () => {
+  it("removes the v9 snapshot AND the legacy blob (reset must not resurrect via the seed bridge)", () => {
+    saveSession(initialState([makeChangeset()]), {});
+    localStorage.setItem(LEGACY_KEY, JSON.stringify(legacySnapshot()));
+
+    clearSession();
+
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(LEGACY_KEY)).toBeNull();
   });
 });

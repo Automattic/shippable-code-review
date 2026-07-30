@@ -28,10 +28,14 @@ import {
   getLiveReloadEnabled,
   hasProgress,
   loadSession,
+  peekLegacyResume,
   peekSession,
+  readLegacyProgress,
   saveSession,
   setLiveReloadEnabled,
 } from "./persist";
+import { getProgress, postChangesetSignOff, postFileSignOff } from "./progressClient";
+import { toFileRanges } from "./readLineRanges";
 import {
   loadRecents,
   pushRecent,
@@ -87,10 +91,15 @@ function resolveBoot(): BootSeed {
     };
   }
 
+  // v9 snapshot first; the legacy v8 blob covers the first boot after the
+  // server-progress upgrade, when no v9 snapshot exists yet (Q-E5).
   const peeked = peekSession();
-  if (peeked && hasProgress(peeked)) {
-    const csId = peeked.cursor.changesetId;
-    const recent = loadRecents().find((r) => r.id === csId);
+  const resumeCsId =
+    peeked && hasProgress(peeked)
+      ? peeked.cursor.changesetId
+      : (peekLegacyResume()?.cursor.changesetId ?? null);
+  if (resumeCsId) {
+    const recent = loadRecents().find((r) => r.id === resumeCsId);
     if (recent && isResumableChangeset(recent.changeset)) {
       return {
         changesets: [recent.changeset],
@@ -161,14 +170,11 @@ export default function App() {
     const initial = initialState(b.changesets);
     const persisted = hydrated.state;
     if (!persisted) return initial;
-    // Boot starts with ingest-derived interactions only; persisted interactions
-    // now live in the server DB and are fetched per-changeset elsewhere.
+    // Boot overlays only the client-side slices; review progress lives in
+    // the server DB and arrives per-changeset via APPLY_SERVER_PROGRESS.
     return {
       ...initial,
       cursor: persisted.cursor,
-      readLines: persisted.readLines,
-      reviewedFiles: persisted.reviewedFiles,
-      reviewedChangesets: persisted.reviewedChangesets,
       dismissedGuides: persisted.dismissedGuides,
       quiz: persisted.quiz,
     };
@@ -343,6 +349,87 @@ export default function App() {
   // once regardless of nesting order.
   const progressSync = useProgressSync(state, interactionSyncedDispatch, activeCsId);
   const syncedDispatch = progressSync.dispatch;
+
+  // ── Per-changeset progress fetch ──────────────────────────────────────
+  // The server is the source of truth for review progress. Once per
+  // changeset the first time it becomes active: GET its progress and
+  // overlay it. Same shape and StrictMode reasoning as the interaction
+  // fetch above — "applied" guard, cancelled flag, deps on activeCsId only.
+  //
+  // When the server has nothing for this changeset, the one-time seed
+  // bridge (Q-E5) overlays whatever the legacy v8 snapshot resolves for it
+  // (including content-key re-keys across id churn) and pushes it through
+  // the normal write paths: read lines via the debounced flusher — the
+  // baseline is deliberately NOT seeded, so the flush sees them as dirty —
+  // and sign-offs via direct POSTs. Bridge + legacy blob go away in step 5.
+  const seedBaseline = progressSync.seedBaseline;
+  const progressAppliedCsIds = useRef(new Set<string>());
+  useEffect(() => {
+    if (!activeCsId || progressAppliedCsIds.current.has(activeCsId)) return;
+    let cancelled = false;
+    getProgress(activeCsId)
+      .then((snap) => {
+        if (cancelled) return;
+        progressAppliedCsIds.current.add(activeCsId);
+        const hasServerData =
+          snap.readLines.length > 0 ||
+          snap.fileSignOffs.length > 0 ||
+          snap.reviewedTokens.length > 0;
+        if (hasServerData) {
+          seedBaseline(activeCsId, snap.readLines);
+          dispatch({
+            type: "APPLY_SERVER_PROGRESS",
+            changesetId: activeCsId,
+            readLines: snap.readLines,
+            fileSignOffs: snap.fileSignOffs,
+            reviewedTokens: snap.reviewedTokens,
+          });
+          return;
+        }
+
+        const cs = changesetsRef.current.find((c) => c.id === activeCsId);
+        if (!cs) return;
+        const legacy = readLegacyProgress(changesetsRef.current);
+        if (!legacy) return;
+        const readLineFiles = Object.entries(toFileRanges(legacy.readLines, cs)).map(
+          ([path, ranges]) => ({ path, ...ranges }),
+        );
+        const fileSignOffs = cs.files
+          .filter((f) => legacy.reviewedFiles.has(f.id))
+          .map((f) => f.path);
+        const reviewedTokens = legacy.reviewedChangesets[cs.id] ?? [];
+        if (
+          readLineFiles.length === 0 &&
+          fileSignOffs.length === 0 &&
+          reviewedTokens.length === 0
+        ) {
+          return;
+        }
+        dispatch({
+          type: "APPLY_SERVER_PROGRESS",
+          changesetId: activeCsId,
+          readLines: readLineFiles,
+          fileSignOffs,
+          reviewedTokens,
+        });
+        for (const path of fileSignOffs) {
+          postFileSignOff(activeCsId, path, true).catch((err: unknown) => {
+            console.error("[shippable] legacy sign-off seed failed:", err);
+          });
+        }
+        for (const token of reviewedTokens) {
+          postChangesetSignOff(activeCsId, token, true).catch((err: unknown) => {
+            console.error("[shippable] legacy sign-off seed failed:", err);
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        console.error("[shippable] progress fetch failed:", err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCsId, seedBaseline]);
   const provenance: WorktreeProvenance | null = useMemo(() => {
     const src = activeCs?.worktreeSource;
     if (!src || !src.state) return null;
