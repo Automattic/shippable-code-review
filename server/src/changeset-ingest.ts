@@ -1,11 +1,16 @@
 import { parseDiff } from "../../web/src/parseDiff.ts";
+import { remapFileRanges } from "../../web/src/readLineRanges.ts";
+import type { DiffLine } from "../../web/src/types.ts";
 import {
   findLatestChangesetByWorkdirAndBranch,
   getChangeset,
   insertChangeset,
   listDiffFileJson,
 } from "./db/changeset-store.ts";
-import { copyForwardProgress } from "./db/progress-store.ts";
+import {
+  copyForwardProgress,
+  copyForwardShiftedFile,
+} from "./db/progress-store.ts";
 import type { ChangesetResult } from "./worktrees.ts";
 
 // Reproduces the changeset id the client mints in
@@ -109,7 +114,15 @@ export function persistIngestedChangeset(args: {
 
   const sourceId = carrySourceId; // re-bind so the closure below narrows to `string`
   const onInserted = sourceId
-    ? () => copyForwardProgress(id, sourceId, unchangedPaths(files, sourceId))
+    ? () => {
+        const plan = carryPlan(files, sourceId);
+        copyForwardProgress(id, sourceId, plan.verbatim);
+        for (const s of plan.shifted) {
+          copyForwardShiftedFile(id, sourceId, s.path, (ranges) =>
+            remapFileRanges(s.parentHunks, s.childHunks, ranges),
+          );
+        }
+      }
     : undefined;
 
   insertChangeset(
@@ -127,20 +140,67 @@ export function persistIngestedChangeset(args: {
   return id;
 }
 
-/** Paths whose file_json is byte-identical between the child's about-to-be-inserted
- * files and `sourceId`'s stored files — comparison is against a serialization
- * of the exact object insertChangeset will stringify, and the source's raw
- * stored TEXT (not a JSON.parse/re-stringify round-trip), so neither side can
- * drift from key-order differences into a false "changed".
+interface StoredFileJson {
+  hunks: Array<{ lines: DiffLine[] }>;
+}
+
+interface CarryPlan {
+  /** file_json byte-identical — rows copy verbatim. Compared against the
+   *  exact serialization insertChangeset stringifies and the source's raw
+   *  stored TEXT, so neither side can drift from key-order differences. */
+  verbatim: string[];
+  /** Same line content per (hunkIdx, lineIdx) but different positions — a
+   *  rebase shifting hunks. Sign-offs copy; read-line ranges remap. */
+  shifted: Array<{
+    path: string;
+    parentHunks: Array<{ lines: DiffLine[] }>;
+    childHunks: Array<{ lines: DiffLine[] }>;
+  }>;
+}
+
+/**
+ * Classifies the child's files against `sourceId`'s stored snapshot for
+ * carry-forward. The bar is CONTENT identity, not byte identity — the same
+ * `kind|text` rule the client's v8 content keys used, so a rebase that only
+ * moves line numbers doesn't reset review state. Files whose content
+ * changed carry nothing.
  */
-function unchangedPaths(
+function carryPlan(
   files: Array<{ path: string; status: string; file: Record<string, unknown> }>,
   sourceId: string,
-): string[] {
+): CarryPlan {
   const sourceByPath = new Map(
     listDiffFileJson(sourceId).map((f) => [f.path, f.fileJson]),
   );
-  return files
-    .filter((f) => sourceByPath.get(f.path) === JSON.stringify(f.file))
-    .map((f) => f.path);
+  const plan: CarryPlan = { verbatim: [], shifted: [] };
+  for (const f of files) {
+    const sourceJson = sourceByPath.get(f.path);
+    if (sourceJson === undefined) continue;
+    if (sourceJson === JSON.stringify(f.file)) {
+      plan.verbatim.push(f.path);
+      continue;
+    }
+    const parentHunks = (JSON.parse(sourceJson) as StoredFileJson).hunks;
+    const childHunks = (f.file as unknown as StoredFileJson).hunks;
+    if (sameLineContent(parentHunks, childHunks)) {
+      plan.shifted.push({ path: f.path, parentHunks, childHunks });
+    }
+  }
+  return plan;
+}
+
+function sameLineContent(
+  a: Array<{ lines: DiffLine[] }>,
+  b: Array<{ lines: DiffLine[] }>,
+): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((hunk, i) => {
+    const other = b[i].lines;
+    return (
+      hunk.lines.length === other.length &&
+      hunk.lines.every(
+        (line, k) => line.kind === other[k].kind && line.text === other[k].text,
+      )
+    );
+  });
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toFileRanges, fromFileRanges } from "./readLineRanges";
+import { toFileRanges, fromFileRanges, remapFileRanges } from "./readLineRanges";
 import type { ChangeSet, DiffLine } from "./types";
 
 // Fixture changeset: two files, three hunks total, mixing context/add/del
@@ -176,5 +176,74 @@ describe("round trip: toFileRanges → fromFileRanges is identity", () => {
       const reconstructed = fromFileRanges(projected, cs);
       expect(normalize(reconstructed)).toEqual(normalize(original));
     }
+  });
+});
+
+describe("remapFileRanges", () => {
+  // A rebase shifted the same content down by 10 lines. Content per
+  // (hunkIdx, lineIdx) is identical — only absolute numbers moved.
+  function parentHunks() {
+    return [
+      {
+        lines: [
+          { kind: "context", text: "ctx1", oldNo: 2, newNo: 2 },
+          { kind: "add", text: "added", newNo: 3 },
+          { kind: "context", text: "ctx2", oldNo: 3, newNo: 4 },
+          { kind: "del", text: "gone", oldNo: 5 },
+        ] as DiffLine[],
+      },
+    ];
+  }
+  function childHunks() {
+    return [
+      {
+        lines: [
+          { kind: "context", text: "ctx1", oldNo: 12, newNo: 12 },
+          { kind: "add", text: "added", newNo: 13 },
+          { kind: "context", text: "ctx2", oldNo: 13, newNo: 14 },
+          { kind: "del", text: "gone", oldNo: 15 },
+        ] as DiffLine[],
+      },
+    ];
+  }
+
+  it("shifts marks to the child's coordinates on both sides", () => {
+    const result = remapFileRanges(parentHunks(), childHunks(), {
+      newRanges: [[2, 3]],
+      oldRanges: [[5, 5]],
+    });
+    expect(result).toEqual({ newRanges: [[12, 13]], oldRanges: [[15, 15]] });
+  });
+
+  it("carries only the marked lines", () => {
+    const result = remapFileRanges(parentHunks(), childHunks(), {
+      newRanges: [[4, 4]], // only ctx2
+      oldRanges: [],
+    });
+    expect(result).toEqual({ newRanges: [[14, 14]], oldRanges: [] });
+  });
+
+  it("returns empty ranges when nothing marked projects onto the hunks", () => {
+    const result = remapFileRanges(parentHunks(), childHunks(), {
+      newRanges: [[100, 200]],
+      oldRanges: [],
+    });
+    expect(result).toEqual({ newRanges: [], oldRanges: [] });
+  });
+
+  it("maps hunks by index", () => {
+    const parent = [
+      { lines: [{ kind: "add", text: "a", newNo: 1 }] as DiffLine[] },
+      { lines: [{ kind: "add", text: "b", newNo: 9 }] as DiffLine[] },
+    ];
+    const child = [
+      { lines: [{ kind: "add", text: "a", newNo: 5 }] as DiffLine[] },
+      { lines: [{ kind: "add", text: "b", newNo: 20 }] as DiffLine[] },
+    ];
+    const result = remapFileRanges(parent, child, {
+      newRanges: [[9, 9]],
+      oldRanges: [],
+    });
+    expect(result).toEqual({ newRanges: [[20, 20]], oldRanges: [] });
   });
 });
