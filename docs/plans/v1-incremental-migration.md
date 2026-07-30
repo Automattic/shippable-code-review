@@ -58,7 +58,11 @@ One worktree/branch per step; normal PR to `main`.
    semantics; carry-forward is copy-at-ingest inside step 4's insert
    transaction (surviving parent link, else latest same-workdir+branch
    fallback), and **file sign-offs carry for byte-identical files — a §6
-   amendment** (changeset sign-off never carries); all nine durable
+   amendment** (changeset sign-off never carries); a same-id re-ingest
+   refreshes the stored diff_files snapshot — branch-view ids only churn
+   with HEAD, so mid-review edits would otherwise leave carry-forward
+   comparing against the first load (committing a fully-read file dropped
+   it to 0%); all nine durable
    localStorage prefs moved to per-user `prefs` rows with a one-time seed.
    localStorage contracted to snapshot v9 (`shippable:review:v2`); the v8
    blob stays read-only as the Q-E5 seed bridge until step 5.
