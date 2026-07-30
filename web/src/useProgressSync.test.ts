@@ -417,6 +417,99 @@ describe("useProgressSync — debounced read-line flush", () => {
   });
 });
 
+// ── seedBaseline ─────────────────────────────────────────────────────────
+// App seeds the baseline with the server's own GET payload right before
+// dispatching APPLY_SERVER_PROGRESS, so the flush that follows the state
+// change finds nothing dirty — server data must not echo back as a POST.
+
+describe("useProgressSync — seedBaseline", () => {
+  it("suppresses the flush echo of server-applied data", async () => {
+    const cs = makeChangeset();
+    const state = baseState(cs); // projection: a.ts newRanges [[1,1]]
+    const dispatch = vi.fn();
+    const { result } = renderHook(() => useProgressSync(state, dispatch, CS_ID));
+
+    act(() => {
+      result.current.seedBaseline(CS_ID, [
+        { path: "a.ts", newRanges: [[1, 1]], oldRanges: [] },
+      ]);
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(postReadLines).not.toHaveBeenCalled();
+  });
+
+  it("flushes only the delta on top of a seeded baseline", async () => {
+    const cs = makeChangeset();
+    const state = baseState(cs);
+    const dispatch = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ s }) => useProgressSync(s, dispatch, CS_ID),
+      { initialProps: { s: state } },
+    );
+
+    act(() => {
+      result.current.seedBaseline(CS_ID, [
+        { path: "a.ts", newRanges: [[1, 1]], oldRanges: [] },
+      ]);
+    });
+
+    const nextState = reducer(state, {
+      type: "MARK_LINES_READ",
+      hunkId: `${CS_ID}/b.ts#h1`,
+      loLineIdx: 0,
+      hiLineIdx: 0,
+    });
+    rerender({ s: nextState });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(postReadLines).toHaveBeenCalledExactlyOnceWith(CS_ID, [
+      { path: "b.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+  });
+
+  it("replaces any previous baseline when re-seeding after a fresh GET + apply", async () => {
+    const cs = makeChangeset();
+    const state = baseState(cs);
+    const dispatch = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ s }) => useProgressSync(s, dispatch, CS_ID),
+      { initialProps: { s: state } },
+    );
+
+    // First flush establishes a baseline for a.ts ([[1,1]]).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    postReadLines.mockClear();
+
+    // A fresh GET returns more data; App seeds then applies. Neither the
+    // old [[1,1]] baseline nor the new state may produce an echo POST.
+    const serverFiles = [{ path: "a.ts", newRanges: [[1, 4]] as [number, number][], oldRanges: [] }];
+    act(() => {
+      result.current.seedBaseline(CS_ID, serverFiles);
+    });
+    rerender({
+      s: reducer(state, {
+        type: "APPLY_SERVER_PROGRESS",
+        changesetId: CS_ID,
+        readLines: serverFiles,
+        fileSignOffs: [],
+        reviewedTokens: [],
+      }),
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(postReadLines).not.toHaveBeenCalled();
+  });
+});
+
 // ── composition with useInteractionSync ──────────────────────────────────
 // Simulates App.tsx's wiring: the interaction wrapper's returned dispatch is
 // fed as the "inner" dispatch to the progress wrapper. Any single gesture
