@@ -530,6 +530,58 @@ describe("persistIngestedChangeset: carry-forward at ingest", () => {
     expect(getProgress("u1", childId).fileSignOffs).toEqual(["foo.ts"]);
   });
 
+  it("re-ingest of an existing id refreshes its stored diff_files, so a later child carries against what the reviewer last saw", () => {
+    // First load of the branch view stores bar.ts at v1. Branch-view ids
+    // only churn when HEAD moves, so mid-review edits re-ingest the SAME id.
+    const firstResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "ab00000000006666",
+      branch: "feature-x",
+    });
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: firstResult,
+    });
+
+    // Live reload after an edit: same id, bar.ts now at v2. Without the
+    // refresh the stored snapshot stays frozen at v1 and the commit below
+    // compares the child against a diff the reviewer never signed off on.
+    persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: makeResult({
+        diff: TWO_FILE_DIFF_V2,
+        sha: "ab00000000006666",
+        branch: "feature-x",
+      }),
+    });
+
+    // The reviewer reads bar.ts as it now is (v2); the client flushes.
+    replaceReadLines("u1", parentId, [
+      { path: "bar.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+
+    // Commit → HEAD moves → new id; bar.ts content is still v2.
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: makeResult({
+        diff: TWO_FILE_DIFF_V2,
+        sha: "cd00000000007777",
+        branch: "feature-x",
+      }),
+    });
+
+    // bar.ts is byte-identical to what the reviewer last saw — it carries.
+    expect(getProgress("u1", childId).readLines).toEqual([
+      { path: "bar.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+  });
+
   it("falls through to the fallback source when the branch-switch guard drops the parent, if the fallback matches the new branch", () => {
     const parentResult = makeResult({
       diff: TWO_FILE_DIFF_V1,

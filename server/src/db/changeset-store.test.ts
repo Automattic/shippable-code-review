@@ -78,7 +78,7 @@ describe("insertChangeset", () => {
     ]);
   });
 
-  it("re-inserting the same id returns false and leaves the row and its files unchanged, even with a different parent", () => {
+  it("re-inserting the same id returns false and leaves the row unchanged, but refreshes its diff_files to the latest snapshot", () => {
     insertChangeset(
       {
         id: "wt-abc123",
@@ -109,8 +109,11 @@ describe("insertChangeset", () => {
       source: { workdir: "/tmp/wt", branch: "main", identifier: "abc123", dirty: false },
       ingestedAt: "2026-01-01T00:00:00.000Z",
     });
+    // Same id re-ingested means the reviewer's view moved under a stable id
+    // (mid-review edits) — the stored snapshot tracks the latest ingest so
+    // carry-forward compares against what was actually on screen.
     expect(listDiffFiles("wt-abc123")).toEqual([
-      { changesetId: "wt-abc123", path: "src/a.ts", status: "modified", file: { language: "typescript" } },
+      { changesetId: "wt-abc123", path: "src/b.ts", status: "added", file: { language: "typescript" } },
     ]);
   });
 });

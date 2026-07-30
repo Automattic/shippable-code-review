@@ -93,12 +93,25 @@ export function insertChangeset(
         JSON.stringify(cs.source),
         cs.ingestedAt,
       );
-    if (result.changes === 0) return false;
 
     const insertFile = db.prepare(
       `INSERT INTO diff_files (changeset_id, path, status, file_json)
        VALUES (?, ?, ?, ?)`,
     );
+
+    if (result.changes === 0) {
+      // Same id re-ingested — a branch-view id only churns when HEAD moves,
+      // so mid-review edits land here. Refresh the stored diff snapshot so a
+      // future carry-forward compares against what the reviewer last saw,
+      // not the first load. The changeset row and any progress rows (incl.
+      // first-write-wins carry copies) stay untouched.
+      db.prepare("DELETE FROM diff_files WHERE changeset_id = ?").run(cs.id);
+      for (const f of files) {
+        insertFile.run(cs.id, f.path, f.status, JSON.stringify(f.file));
+      }
+      return false;
+    }
+
     for (const f of files) {
       insertFile.run(cs.id, f.path, f.status, JSON.stringify(f.file));
     }
