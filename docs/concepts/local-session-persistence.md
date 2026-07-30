@@ -1,10 +1,20 @@
 # Local Session Persistence
 
 ## What it is
-The app’s local snapshot model for restoring review progress.
+The app’s local snapshot model for restoring the client-side slice of a
+review session.
 
 ## What it does
-- Serializes review state and drafts into one schema-versioned localStorage record.
-- Rehydrates Sets and filters stale ids when fixtures or loaded changesets change.
-- Preserves cursor, read marks, sign-offs, dismissed guides, and drafts across reloads. Interactions (comments, replies, acks) live in the server-owned SQLite DB and are fetched per-changeset, not from this snapshot.
+- Serializes cursor, drafts, dismissed guides, and quiz state into one
+  schema-versioned localStorage record (`shippable:review:v2`, snapshot v9).
+- Review progress (read lines, sign-offs) moved to the server DB in
+  migration step 2 and is fetched per-changeset, like interactions —
+  neither rides in this snapshot anymore. Durable prefs (theme, widths,
+  toggles) moved to server-side per-user storage in the same step
+  (`web/src/prefs.ts`).
+- The pre-step-2 v8 blob stays read-only at `shippable:review:v1` as a
+  one-time seed: when the server has no progress for a changeset, its
+  legacy marks (including content-key re-keys across id churn) are overlaid
+  and persisted through the normal write paths. Bridge and blob are removed
+  in migration step 5.
 - Stays intentionally local instead of pretending to be sync or collaboration.
