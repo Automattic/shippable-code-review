@@ -5,18 +5,19 @@ import {
   getStoredShowInspector,
   persistShowInspector,
 } from "./inspectorVisibility";
+import { resetPrefsForTests, setPref } from "./prefs";
 
 afterEach(() => {
-  localStorage.clear();
+  resetPrefsForTests();
 });
 
 describe("inspectorVisibility", () => {
-  it("getStoredShowInspector returns true (default) when storage is empty", () => {
+  it("getStoredShowInspector returns true (default) when nothing is stored", () => {
     expect(getStoredShowInspector()).toBe(true);
   });
 
-  it("getStoredShowInspector returns true (default) when storage holds garbage", () => {
-    localStorage.setItem("shippable:show-inspector", "invalid-value");
+  it("getStoredShowInspector returns true (default) when the pref holds a non-boolean", () => {
+    setPref("show-inspector", "invalid-value");
     expect(getStoredShowInspector()).toBe(true);
   });
 

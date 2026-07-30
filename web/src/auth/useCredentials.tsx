@@ -17,6 +17,7 @@ import {
   keychainRemove,
 } from "../keychain";
 import { readTrustedGithubHosts } from "../githubHostTrust";
+import { hydratePrefs } from "../prefs";
 import { keychainAccountFor, type Credential } from "./credential";
 
 const SKIP_KEY = "shippable:anthropic:skip";
@@ -80,6 +81,9 @@ export function CredentialsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const rehydrate = useCallback(async () => {
+    // Trusted GHE hosts live in the server-backed prefs cache now — hydrate
+    // before reading them or the candidate list misses every GHE entry.
+    await hydratePrefs();
     if (isTauri()) {
       const candidates: Credential[] = [
         { kind: "anthropic" },

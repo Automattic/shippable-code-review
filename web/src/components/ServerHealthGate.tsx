@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import "./ServerHealthGate.css";
 import { apiUrl, waitForSidecarReady } from "../apiUrl";
+import { hydratePrefs } from "../prefs";
 import { CopyButton } from "./CopyButton";
 import { CredentialsPanel } from "./CredentialsPanel";
 import { useCredentials } from "../auth/useCredentials";
@@ -67,6 +68,12 @@ export function ServerHealthGate({ children }: { children: ReactNode }) {
             setState("db-error");
             setError(body.db.error ?? "database unavailable");
           } else {
+            // Hydrate the prefs cache before letting children mount, so
+            // their first render reads real values (theme, widths, toggles)
+            // instead of flashing defaults. Resolves even on failure —
+            // prefs never block boot.
+            await hydratePrefs();
+            if (cancelled) return;
             setState("ready");
           }
         } else {

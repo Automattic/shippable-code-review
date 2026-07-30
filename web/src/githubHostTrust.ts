@@ -1,4 +1,4 @@
-const STORAGE_KEY = "shippable:githubTrustedHosts:v1";
+import { getPref, setPref } from "./prefs";
 
 function normalizeHost(host: string): string {
   return host.trim().toLowerCase();
@@ -16,17 +16,9 @@ export function githubApiBaseForHost(host: string): string {
 }
 
 export function readTrustedGithubHosts(): string[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (entry): entry is string => typeof entry === "string",
-    );
-  } catch {
-    return [];
-  }
+  const v = getPref("githubTrustedHosts");
+  if (!Array.isArray(v)) return [];
+  return v.filter((entry): entry is string => typeof entry === "string");
 }
 
 export function isGithubHostTrusted(host: string): boolean {
@@ -41,12 +33,8 @@ export function trustGithubHost(host: string): void {
   const normalized = normalizeHost(host);
   if (!normalized || normalized === "github.com") return;
 
-  try {
-    const hosts = readTrustedGithubHosts();
-    if (!hosts.includes(normalized)) hosts.push(normalized);
-    hosts.sort();
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(hosts));
-  } catch {
-    // Host trust is a UX guard, not a durable auth boundary.
-  }
+  const hosts = readTrustedGithubHosts();
+  if (!hosts.includes(normalized)) hosts.push(normalized);
+  hosts.sort();
+  setPref("githubTrustedHosts", hosts);
 }
