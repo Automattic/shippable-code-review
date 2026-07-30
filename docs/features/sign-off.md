@@ -14,7 +14,7 @@ those as the same thing would quietly overstate confidence.
 
 - Toggles the current file's entry in `reviewedFiles: Set<fileId>`.
 - Surfaces as a row tint and "reviewed" label in the [file sidebar](./file-sidebar.md), and as `reviewed N/M` in the footer.
-- Bound to the file's id. When the parent changeset reloads and produces new file ids, the server carries the sign-off forward for byte-identical files at ingest; entries for changed files don't carry.
+- Bound to the file's id. When the parent changeset reloads and produces new file ids, the server carries the sign-off forward at ingest for files whose diff *content* is unchanged — line-number shifts (a rebase) don't reset it; entries for content-changed files don't carry.
 
 ### Changeset sign-off — `Shift+S`
 
@@ -65,11 +65,14 @@ the client GETs `/api/progress` and overlays the rows
 (`APPLY_SERVER_PROGRESS`).
 
 Carry-forward runs server-side at ingest: a file sign-off copies to the
-child changeset when the file's diff is byte-identical (same mechanics as
-read lines — an untouched file you ticked yesterday stays ticked after a
-refresh). Changeset sign-off never carries; its token semantics already
-scope it to a revision. This amends spec §6's "nothing carries" for the
-file tier — recorded in `docs/plans/v1-incremental-migration.md` step 2.
+child changeset when the file's diff **content** is unchanged — the same
+`kind|text` bar the old client content keys used, so a rebase that only
+shifts line numbers keeps the tick (read-line ranges get remapped to the
+new coordinates the same way). An untouched file you ticked yesterday
+stays ticked after a refresh. Changeset sign-off never carries; its token
+semantics already scope it to a revision. This amends spec §6's "nothing
+carries" for the file tier — recorded in
+`docs/plans/v1-incremental-migration.md` step 2.
 
 Rows are per-user (`X-Shippable-User-Id`), which is what makes sign-off
 readable by future server-side consumers — the localStorage era ended

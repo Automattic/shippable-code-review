@@ -164,3 +164,55 @@ export function copyForwardProgress(
      WHERE changeset_id = ? AND path IN (${placeholders})`,
   ).run(childChangesetId, sourceChangesetId, ...paths);
 }
+
+/**
+ * Carry one file whose content matched but whose line numbers shifted (a
+ * rebase): sign_offs copy verbatim (per-path, position-free); each user's
+ * read_lines row is pushed through `remapRanges` into the child's
+ * coordinates. A row that remaps to nothing is skipped — "nothing read" has
+ * no row. Same transaction contract as copyForwardProgress.
+ */
+export function copyForwardShiftedFile(
+  childChangesetId: string,
+  sourceChangesetId: string,
+  path: string,
+  remapRanges: (ranges: {
+    newRanges: Range[];
+    oldRanges: Range[];
+  }) => { newRanges: Range[]; oldRanges: Range[] },
+): void {
+  const db = getDb();
+
+  db.prepare(
+    `INSERT OR REPLACE INTO sign_offs (user_id, changeset_id, path, signed_at)
+     SELECT user_id, ?, path, signed_at
+     FROM sign_offs
+     WHERE changeset_id = ? AND path = ?`,
+  ).run(childChangesetId, sourceChangesetId, path);
+
+  const rows = db
+    .prepare(
+      "SELECT user_id, ranges_json, updated_at FROM read_lines WHERE changeset_id = ? AND path = ?",
+    )
+    .all(sourceChangesetId, path) as Array<{
+    user_id: string;
+    ranges_json: string;
+    updated_at: string;
+  }>;
+  const insert = db.prepare(
+    `INSERT OR REPLACE INTO read_lines (user_id, changeset_id, path, ranges_json, updated_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  );
+  for (const row of rows) {
+    const stored = JSON.parse(row.ranges_json) as { new: Range[]; old: Range[] };
+    const remapped = remapRanges({ newRanges: stored.new, oldRanges: stored.old });
+    if (remapped.newRanges.length === 0 && remapped.oldRanges.length === 0) continue;
+    insert.run(
+      row.user_id,
+      childChangesetId,
+      path,
+      JSON.stringify({ new: remapped.newRanges, old: remapped.oldRanges }),
+      row.updated_at,
+    );
+  }
+}

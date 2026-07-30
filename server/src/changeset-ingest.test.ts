@@ -78,6 +78,30 @@ const TWO_FILE_DIFF_V2 = [
   "+world!!!",
 ].join("\n");
 
+/** Same content as SHIFTED_DIFF_CHILD, ten lines higher — a pure position
+ *  shift, as a rebase onto a moved base produces. */
+const SHIFTED_DIFF_PARENT = [
+  "diff --git a/baz.ts b/baz.ts",
+  "--- a/baz.ts",
+  "+++ b/baz.ts",
+  "@@ -2,3 +2,4 @@",
+  " ctx1",
+  "+added",
+  " ctx2",
+  " ctx3",
+].join("\n");
+
+const SHIFTED_DIFF_CHILD = [
+  "diff --git a/baz.ts b/baz.ts",
+  "--- a/baz.ts",
+  "+++ b/baz.ts",
+  "@@ -12,3 +12,4 @@",
+  " ctx1",
+  "+added",
+  " ctx2",
+  " ctx3",
+].join("\n");
+
 describe("deriveChangesetId", () => {
   it("branch view: wt-<sha12>", () => {
     expect(
@@ -528,6 +552,41 @@ describe("persistIngestedChangeset: carry-forward at ingest", () => {
 
     expect(second).toBe(childId);
     expect(getProgress("u1", childId).fileSignOffs).toEqual(["foo.ts"]);
+  });
+
+  it("a pure position shift (rebase) carries read lines remapped to the new coordinates and keeps the file sign-off", () => {
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: makeResult({
+        diff: SHIFTED_DIFF_PARENT,
+        sha: "ee00000000008888",
+        branch: "feature-x",
+      }),
+    });
+    // ctx1 (new 2) and the added line (new 3) read; baz.ts signed off.
+    replaceReadLines("u1", parentId, [
+      { path: "baz.ts", newRanges: [[2, 3]], oldRanges: [] },
+    ]);
+    setFileSignOff("u1", parentId, "baz.ts", true, "2026-01-01T00:00:00.000Z");
+
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: makeResult({
+        diff: SHIFTED_DIFF_CHILD, // identical content, ten lines lower
+        sha: "ff00000000009999",
+        branch: "feature-x",
+      }),
+    });
+
+    const progress = getProgress("u1", childId);
+    expect(progress.readLines).toEqual([
+      { path: "baz.ts", newRanges: [[12, 13]], oldRanges: [] },
+    ]);
+    expect(progress.fileSignOffs).toEqual(["baz.ts"]);
   });
 
   it("re-ingest of an existing id refreshes its stored diff_files, so a later child carries against what the reviewer last saw", () => {

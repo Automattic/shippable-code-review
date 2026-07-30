@@ -80,6 +80,41 @@ export function toFileRanges(
   return result;
 }
 
+/**
+ * Remap `ranges` (in a parent file's coordinates) onto a child file whose
+ * hunks match the parent's 1:1 by index with identical line content — the
+ * caller establishes that (see the server's carry-forward). Marks live on
+ * (hunkIdx, lineIdx) pairs, which content equality preserves; only the
+ * absolute line numbers move (e.g. a rebase shifting hunks down).
+ */
+export function remapFileRanges(
+  parentHunks: Array<{ lines: DiffLine[] }>,
+  childHunks: Array<{ lines: DiffLine[] }>,
+  ranges: FileRanges,
+): FileRanges {
+  const newSet = rangesToSet(ranges.newRanges);
+  const oldSet = rangesToSet(ranges.oldRanges);
+  const newNos: number[] = [];
+  const oldNos: number[] = [];
+  parentHunks.forEach((hunk, hunkIdx) => {
+    const childLines = childHunks[hunkIdx]?.lines;
+    if (!childLines) return;
+    hunk.lines.forEach((line, lineIdx) => {
+      const parentSide = sideFor(line);
+      if (!parentSide) return;
+      const marked =
+        parentSide.side === "old" ? oldSet.has(parentSide.no) : newSet.has(parentSide.no);
+      if (!marked) return;
+      const childLine = childLines[lineIdx];
+      if (!childLine) return;
+      const childSide = sideFor(childLine);
+      if (!childSide) return;
+      (childSide.side === "old" ? oldNos : newNos).push(childSide.no);
+    });
+  });
+  return { newRanges: mergeRanges(newNos), oldRanges: mergeRanges(oldNos) };
+}
+
 function rangesToSet(ranges: Range[]): Set<number> {
   const set = new Set<number>();
   for (const [lo, hi] of ranges) {
