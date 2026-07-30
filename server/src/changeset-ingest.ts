@@ -9,7 +9,7 @@ import {
 } from "./db/changeset-store.ts";
 import {
   copyForwardProgress,
-  copyForwardShiftedFile,
+  copyForwardRemappedFile,
 } from "./db/progress-store.ts";
 import type { ChangesetResult } from "./worktrees.ts";
 
@@ -117,8 +117,8 @@ export function persistIngestedChangeset(args: {
     ? () => {
         const plan = carryPlan(files, sourceId);
         copyForwardProgress(id, sourceId, plan.verbatim);
-        for (const s of plan.shifted) {
-          copyForwardShiftedFile(id, sourceId, s.path, (ranges) =>
+        for (const s of plan.remapped) {
+          copyForwardRemappedFile(id, sourceId, s.path, s.carrySignOff, (ranges) =>
             remapFileRanges(s.parentHunks, s.childHunks, ranges),
           );
         }
@@ -149,21 +149,24 @@ interface CarryPlan {
    *  exact serialization insertChangeset stringifies and the source's raw
    *  stored TEXT, so neither side can drift from key-order differences. */
   verbatim: string[];
-  /** Same line content per (hunkIdx, lineIdx) but different positions — a
-   *  rebase shifting hunks. Sign-offs copy; read-line ranges remap. */
-  shifted: Array<{
+  /** At least one hunk's line content survives at a different position.
+   *  Read-line ranges remap over the matched hunk pairs (parallel arrays);
+   *  the file sign-off copies only when EVERY hunk matched in order — the
+   *  same whole-file bar the client's re-key uses for the reviewed tick. */
+  remapped: Array<{
     path: string;
     parentHunks: Array<{ lines: DiffLine[] }>;
     childHunks: Array<{ lines: DiffLine[] }>;
+    carrySignOff: boolean;
   }>;
 }
 
 /**
  * Classifies the child's files against `sourceId`'s stored snapshot for
- * carry-forward. The bar is CONTENT identity, not byte identity — the same
- * `kind|text` rule the client's v8 content keys used, so a rebase that only
- * moves line numbers doesn't reset review state. Files whose content
- * changed carry nothing.
+ * carry-forward. The bar is CONTENT identity, not byte identity, and it is
+ * per HUNK — the same `kind|text` rule the client's v8 content keys used.
+ * An edit touching one hunk resets only that hunk's read lines; a rebase
+ * that only moves line numbers resets nothing.
  */
 function carryPlan(
   files: Array<{ path: string; status: string; file: Record<string, unknown> }>,
@@ -172,7 +175,7 @@ function carryPlan(
   const sourceByPath = new Map(
     listDiffFileJson(sourceId).map((f) => [f.path, f.fileJson]),
   );
-  const plan: CarryPlan = { verbatim: [], shifted: [] };
+  const plan: CarryPlan = { verbatim: [], remapped: [] };
   for (const f of files) {
     const sourceJson = sourceByPath.get(f.path);
     if (sourceJson === undefined) continue;
@@ -182,9 +185,13 @@ function carryPlan(
     }
     const parentHunks = (JSON.parse(sourceJson) as StoredFileJson).hunks;
     const childHunks = (f.file as unknown as StoredFileJson).hunks;
-    if (sameLineContent(parentHunks, childHunks)) {
-      plan.shifted.push({ path: f.path, parentHunks, childHunks });
-    }
+    const pairs = matchHunksByContent(parentHunks, childHunks);
+    if (pairs.parentHunks.length === 0) continue;
+    plan.remapped.push({
+      path: f.path,
+      ...pairs,
+      carrySignOff: sameLineContent(parentHunks, childHunks),
+    });
   }
   return plan;
 }
@@ -203,4 +210,30 @@ function sameLineContent(
       )
     );
   });
+}
+
+/** Pairs parent hunks with content-identical child hunks (parallel arrays).
+ *  Duplicate content pairs in order, each child hunk consumed once. */
+function matchHunksByContent(
+  parent: Array<{ lines: DiffLine[] }>,
+  child: Array<{ lines: DiffLine[] }>,
+): { parentHunks: Array<{ lines: DiffLine[] }>; childHunks: Array<{ lines: DiffLine[] }> } {
+  const key = (h: { lines: DiffLine[] }) =>
+    h.lines.map((l) => `${l.kind}|${l.text}`).join("\n");
+  const unclaimed = new Map<string, Array<{ lines: DiffLine[] }>>();
+  for (const hunk of child) {
+    const k = key(hunk);
+    const queue = unclaimed.get(k);
+    if (queue) queue.push(hunk);
+    else unclaimed.set(k, [hunk]);
+  }
+  const parentHunks: Array<{ lines: DiffLine[] }> = [];
+  const childHunks: Array<{ lines: DiffLine[] }> = [];
+  for (const hunk of parent) {
+    const match = unclaimed.get(key(hunk))?.shift();
+    if (!match) continue;
+    parentHunks.push(hunk);
+    childHunks.push(match);
+  }
+  return { parentHunks, childHunks };
 }
