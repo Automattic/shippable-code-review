@@ -166,16 +166,20 @@ export function copyForwardProgress(
 }
 
 /**
- * Carry one file whose content matched but whose line numbers shifted (a
- * rebase): sign_offs copy verbatim (per-path, position-free); each user's
+ * Carry one file where at least some hunk content survived at new positions
+ * (a rebase, or an edit touching only part of the file): each user's
  * read_lines row is pushed through `remapRanges` into the child's
- * coordinates. A row that remaps to nothing is skipped — "nothing read" has
- * no row. Same transaction contract as copyForwardProgress.
+ * coordinates — the caller built the remap from the matched hunks, so lines
+ * in changed hunks drop out. A row that remaps to nothing is skipped —
+ * "nothing read" has no row. The sign_offs row copies only with
+ * `carrySignOff` (whole-file content identity); a partially-changed file
+ * must be re-ticked. Same transaction contract as copyForwardProgress.
  */
-export function copyForwardShiftedFile(
+export function copyForwardRemappedFile(
   childChangesetId: string,
   sourceChangesetId: string,
   path: string,
+  carrySignOff: boolean,
   remapRanges: (ranges: {
     newRanges: Range[];
     oldRanges: Range[];
@@ -183,12 +187,14 @@ export function copyForwardShiftedFile(
 ): void {
   const db = getDb();
 
-  db.prepare(
-    `INSERT OR REPLACE INTO sign_offs (user_id, changeset_id, path, signed_at)
-     SELECT user_id, ?, path, signed_at
-     FROM sign_offs
-     WHERE changeset_id = ? AND path = ?`,
-  ).run(childChangesetId, sourceChangesetId, path);
+  if (carrySignOff) {
+    db.prepare(
+      `INSERT OR REPLACE INTO sign_offs (user_id, changeset_id, path, signed_at)
+       SELECT user_id, ?, path, signed_at
+       FROM sign_offs
+       WHERE changeset_id = ? AND path = ?`,
+    ).run(childChangesetId, sourceChangesetId, path);
+  }
 
   const rows = db
     .prepare(

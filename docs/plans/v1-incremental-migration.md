@@ -60,9 +60,11 @@ One worktree/branch per step; normal PR to `main`.
    fallback), and **file sign-offs carry for content-identical files — a §6
    amendment** (changeset sign-off never carries). The carry bar is content
    identity (`kind|text`, the old client content-key rule), not byte
-   identity: a rebase that only shifts line numbers keeps state, with
-   read-line ranges remapped through (hunkIdx, lineIdx) space
-   (`remapFileRanges`); and a same-id re-ingest
+   identity, and read lines carry per HUNK — hunks matched by content, ranges
+   remapped through (hunkIdx, lineIdx) space (`remapFileRanges`) — matching
+   the client re-key's granularity, so an edit touching one hunk no longer
+   reset the whole file's read state (the sign-off tick still needs
+   whole-file identity); and a same-id re-ingest
    refreshes the stored diff_files snapshot — branch-view ids only churn
    with HEAD, so mid-review edits would otherwise leave carry-forward
    comparing against the first load (committing a fully-read file dropped

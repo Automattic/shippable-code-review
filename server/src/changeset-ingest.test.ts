@@ -102,6 +102,40 @@ const SHIFTED_DIFF_CHILD = [
   " ctx3",
 ].join("\n");
 
+/** Two hunks; TWO_HUNK_DIFF_EDITED keeps the first (shifted down five lines)
+ *  and edits the second — a mid-review edit touching one part of the file. */
+const TWO_HUNK_DIFF = [
+  "diff --git a/qux.ts b/qux.ts",
+  "--- a/qux.ts",
+  "+++ b/qux.ts",
+  "@@ -2,3 +2,4 @@",
+  " ctx1",
+  "+alpha",
+  " ctx2",
+  " ctx3",
+  "@@ -20,3 +21,4 @@",
+  " ctx4",
+  "+beta",
+  " ctx5",
+  " ctx6",
+].join("\n");
+
+const TWO_HUNK_DIFF_EDITED = [
+  "diff --git a/qux.ts b/qux.ts",
+  "--- a/qux.ts",
+  "+++ b/qux.ts",
+  "@@ -7,3 +7,4 @@",
+  " ctx1",
+  "+alpha",
+  " ctx2",
+  " ctx3",
+  "@@ -25,3 +26,4 @@",
+  " ctx4",
+  "+beta2",
+  " ctx5",
+  " ctx6",
+].join("\n");
+
 describe("deriveChangesetId", () => {
   it("branch view: wt-<sha12>", () => {
     expect(
@@ -587,6 +621,41 @@ describe("persistIngestedChangeset: carry-forward at ingest", () => {
       { path: "baz.ts", newRanges: [[12, 13]], oldRanges: [] },
     ]);
     expect(progress.fileSignOffs).toEqual(["baz.ts"]);
+  });
+
+  it("an edit touching one hunk carries the other hunk's read lines remapped, and drops the file sign-off", () => {
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: makeResult({
+        diff: TWO_HUNK_DIFF,
+        sha: "aa0000000000cccc",
+        branch: "feature-x",
+      }),
+    });
+    // Both hunks fully read (hunk 1: new 2–5, hunk 2: new 21–24); signed off.
+    replaceReadLines("u1", parentId, [
+      { path: "qux.ts", newRanges: [[2, 5], [21, 24]], oldRanges: [] },
+    ]);
+    setFileSignOff("u1", parentId, "qux.ts", true, "2026-01-01T00:00:00.000Z");
+
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: makeResult({
+        diff: TWO_HUNK_DIFF_EDITED, // hunk 1 shifted to new 7–10; hunk 2 edited
+        sha: "bb0000000000dddd",
+        branch: "feature-x",
+      }),
+    });
+
+    const progress = getProgress("u1", childId);
+    expect(progress.readLines).toEqual([
+      { path: "qux.ts", newRanges: [[7, 10]], oldRanges: [] },
+    ]);
+    expect(progress.fileSignOffs).toEqual([]);
   });
 
   it("re-ingest of an existing id refreshes its stored diff_files, so a later child carries against what the reviewer last saw", () => {

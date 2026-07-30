@@ -67,9 +67,11 @@ the client GETs `/api/progress` and overlays the rows
 Carry-forward runs server-side at ingest: a file sign-off copies to the
 child changeset when the file's diff **content** is unchanged — the same
 `kind|text` bar the old client content keys used, so a rebase that only
-shifts line numbers keeps the tick (read-line ranges get remapped to the
-new coordinates the same way). An untouched file you ticked yesterday
-stays ticked after a refresh. Changeset sign-off never carries; its token
+shifts line numbers keeps the tick. Read lines carry at **hunk**
+granularity: hunks are matched by content and their ranges remapped to the
+new coordinates, so an edit touching one hunk resets only that hunk's read
+lines, not the whole file. An untouched file you ticked yesterday stays
+ticked after a refresh. Changeset sign-off never carries; its token
 semantics already scope it to a revision. This amends spec §6's "nothing
 carries" for the file tier — recorded in
 `docs/plans/v1-incremental-migration.md` step 2.
