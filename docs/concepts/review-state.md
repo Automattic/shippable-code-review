@@ -10,7 +10,12 @@ The local state model for an in-progress review session.
   to mark this scope reviewed." Those are different signals on purpose.
 - Tracks dismissed guide suggestions, expand levels, and block selection.
 - Stores every per-author signal — user replies, AI notes, teammate verdicts, agent responses, acks — as `Interaction`s in `state.interactions: Record<threadKey, Interaction[]>`. See `docs/architecture.md § Review interactions`.
-- Keeps the current session shaped around one reviewer, one machine, and local persistence.
+- Review progress (read lines, file sign-offs, changeset sign-offs) is
+  server-owned as of migration step 2: gestures write through
+  `/api/progress/*` (`useProgressSync`), changeset load overlays the
+  server's rows (`APPLY_SERVER_PROGRESS`), and unchanged files carry their
+  progress forward server-side at ingest. What stays purely local is UI
+  state: cursor, drafts, dismissed guides, quiz.
 
 ## Sign-off
 

@@ -14,7 +14,7 @@ those as the same thing would quietly overstate confidence.
 
 - Toggles the current file's entry in `reviewedFiles: Set<fileId>`.
 - Surfaces as a row tint and "reviewed" label in the [file sidebar](./file-sidebar.md), and as `reviewed N/M` in the footer.
-- Bound to the file's id. When the parent changeset reloads and produces new file ids, the persist layer drops the stale entries.
+- Bound to the file's id. When the parent changeset reloads and produces new file ids, the server carries the sign-off forward for byte-identical files at ingest; entries for changed files don't carry.
 
 ### Changeset sign-off — `Shift+S`
 
@@ -55,9 +55,25 @@ Signing off the changeset does not mark its files reviewed; marking every file r
 
 ## Persistence
 
-Both fields ride in the localStorage snapshot at `v: 5`; `hasProgress()` counts either. See [session persistence](./session-persistence.md).
+Both fields live in the server DB as of migration step 2: `sign_offs`
+`(user_id, changeset_id, path)` and `reviewed_changesets`
+`(user_id, changeset_id, review_token)`. Toggles POST immediately
+(`/api/progress/file-sign-off`, `/api/progress/changeset-sign-off`); a failed
+write reverts the toggle and raises a toast — sign-offs are the review
+record, so they fail loudly rather than diverge silently. On changeset load
+the client GETs `/api/progress` and overlays the rows
+(`APPLY_SERVER_PROGRESS`).
 
-Interactions (comments, replies, acks) are in the server-owned SQLite DB because the server and MCP/agent bridge need to read and write them — neither can see the browser's localStorage. Sign-off doesn't cross that boundary today: no server endpoint or agent acts on it, so localStorage is enough.
+Carry-forward runs server-side at ingest: a file sign-off copies to the
+child changeset when the file's diff is byte-identical (same mechanics as
+read lines — an untouched file you ticked yesterday stays ticked after a
+refresh). Changeset sign-off never carries; its token semantics already
+scope it to a revision. This amends spec §6's "nothing carries" for the
+file tier — recorded in `docs/plans/v1-incremental-migration.md` step 2.
+
+Rows are per-user (`X-Shippable-User-Id`), which is what makes sign-off
+readable by future server-side consumers — the localStorage era ended
+because the browser snapshot was invisible to the server and agents.
 
 ## Screenshot
 ![Sign-off](./assets/workspace-file-reviewed.png)

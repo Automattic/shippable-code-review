@@ -283,112 +283,112 @@ their ids with no carry-forward.
 **Files:** `server/src/db/schema.ts`(+test), `server/src/db/progress-store.ts`(+test),
 `server/src/db/prefs-store.ts`(+test).
 
-- [ ] Migration v5→v6 per the DDL above; `SCHEMA_HEAD` → 6; fresh db migrates
+- [x] Migration v5→v6 per the DDL above; `SCHEMA_HEAD` → 6; fresh db migrates
       0→6; a v5 db migrates preserving all rows.
-- [ ] `progress-store.ts`: `replaceReadLines`, `getProgress(userId, changesetId)`,
+- [x] `progress-store.ts`: `replaceReadLines`, `getProgress(userId, changesetId)`,
       `setFileSignOff`, `setChangesetSignOff`,
       `copyForwardProgress(childId, sourceId, paths)` (transaction-aware).
-- [ ] `prefs-store.ts`: `getPrefs(userId)`, `setPref(userId, key, valueJson|null)`.
-- [ ] Tests: round-trips; replace vs delete on empty ranges; toggle idempotence;
+- [x] `prefs-store.ts`: `getPrefs(userId)`, `setPref(userId, key, valueJson|null)`.
+- [x] Tests: round-trips; replace vs delete on empty ranges; toggle idempotence;
       token-scoped changeset sign-off; copy-forward copies only named paths and
       only rows that exist; per-user isolation throughout.
-- [ ] Commit: `feat(server): progress + prefs tables and stores (migration v6)`
+- [x] Commit: `feat(server): progress + prefs tables and stores (migration v6)`
 
 ### Task 2: carry-forward at ingest
 
 **Files:** `server/src/changeset-ingest.ts` (+ test).
 
-- [ ] In `persistIngestedChangeset`, after the child inserts: resolve carry
+- [x] In `persistIngestedChangeset`, after the child inserts: resolve carry
       source (surviving parent link, else latest same-workdir+branch changeset
       by `ingested_at`, else none); diff `file_json` byte-equality per path;
       `copyForwardProgress` for equal paths, same transaction.
-- [ ] Branch-switch guard interaction: a parent dropped by the guard falls
+- [x] Branch-switch guard interaction: a parent dropped by the guard falls
       through to the fallback source, which the same branch condition filters —
       test both.
-- [ ] Tests (in-process): unchanged file carries read_lines + sign_offs; changed
+- [x] Tests (in-process): unchanged file carries read_lines + sign_offs; changed
       file doesn't; reviewed_changesets never; fallback source when no parent
       sent; no source → no copy; re-ingest of existing id copies nothing
       (first write wins).
-- [ ] Commit: `feat(server): carry review progress forward to unchanged files at ingest`
+- [x] Commit: `feat(server): carry review progress forward to unchanged files at ingest`
 
 ### Task 3: HTTP endpoints
 
 **Files:** `server/src/progress-endpoints.ts` (+ test), `server/src/index.ts`.
 
-- [ ] Six handlers per Inputs/outputs, `interaction-endpoints.ts` style:
+- [x] Six handlers per Inputs/outputs, `interaction-endpoints.ts` style:
       identity required (400), full G1 validation, stores trusted.
-- [ ] In-process handler tests via mock req/res where the existing suite has
+- [x] In-process handler tests via mock req/res where the existing suite has
       precedent; socket-level behavior deferred to Task 6.
-- [ ] Commit: `feat(server): progress and prefs endpoints`
+- [x] Commit: `feat(server): progress and prefs endpoints`
 
 ### Task 4: web write path
 
 **Files:** `web/src/readLineRanges.ts`(+test), `web/src/progressClient.ts`(+test),
 `web/src/useProgressSync.ts`(+test).
 
-- [ ] `readLineRanges.ts`: `toFileRanges(readLines, changeset)` /
+- [x] `readLineRanges.ts`: `toFileRanges(readLines, changeset)` /
       `fromFileRanges(fileRanges, changeset)` — dual-sided, merged, sorted;
       property: round-trip is identity for any subset of a changeset's lines.
-- [ ] `useProgressSync`: dispatch wrapper intercepting `TOGGLE_FILE_REVIEWED` /
+- [x] `useProgressSync`: dispatch wrapper intercepting `TOGGLE_FILE_REVIEWED` /
       `TOGGLE_CHANGESET_REVIEWED` (immediate, revert + toast on failure) + a
       ~1.5s debounced diff-flush of dirty read-line files; flush-on-unload and
       flush-before-refresh; verify detached-window gestures arrive exactly once
       through the parent dispatch.
-- [ ] Commit: `feat(web): write review progress through the server API`
+- [x] Commit: `feat(web): write review progress through the server API`
 
 ### Task 5: web read path + localStorage contraction
 
 **Files:** `web/src/state.ts`, `web/src/persist.ts`, `web/src/App.tsx` (+tests).
 
-- [ ] `APPLY_SERVER_PROGRESS` overlays fetched progress for a loaded changeset
+- [x] `APPLY_SERVER_PROGRESS` overlays fetched progress for a loaded changeset
       (replaces that changeset's slices; other changesets' state untouched).
-- [ ] Load flow: changeset load → `GET /api/progress` → overlay. Seed bridge
+- [x] Load flow: changeset load → `GET /api/progress` → overlay. Seed bridge
       (Q-E5 = A): when the GET is empty for that changeset and the legacy v8
       snapshot resolves matching progress (existing id/content-key hydration),
       overlay the legacy data and let the flusher persist it — then write v9.
-- [ ] persist.ts: snapshot v9 = cursor/drafts/dismissedGuides/quiz;
+- [x] persist.ts: snapshot v9 = cursor/drafts/dismissedGuides/quiz;
       `hasProgress` reduced to surviving slices; v8 kept read-only for the seed.
 - [ ] Full web gates + manual end-to-end in the browser (read marks, Shift+M,
       Shift+S, refresh carry-forward, PR load).
-- [ ] Commit: `feat(web): serve review progress from the server; contract localStorage to UI state`
+- [x] Commit: `feat(web): serve review progress from the server; contract localStorage to UI state`
 
 ### Task 6: prefs move (Q-S1 = A)
 
 **Files:** `web/src/prefs.ts` (+test), the nine pref owners (see File map),
 call sites.
 
-- [ ] `prefs.ts` cache: hydrate once at boot (post-health-gate) from
+- [x] `prefs.ts` cache: hydrate once at boot (post-health-gate) from
       `GET /api/prefs`; for each of the nine keys absent server-side but
       present in localStorage, POST the local value (one-time seed — current
       selections survive, per sign-off); after a successful seed/hydrate,
       reads come from the cache and writes go cache-first + POST; the
       localStorage copies are deleted once seeded.
-- [ ] Convert the nine owners to the cache. Pre-hydration reads return
+- [x] Convert the nine owners to the cache. Pre-hydration reads return
       defaults — the accepted boot flash; theme is the visible one, so
       hydrate as early as the health gate allows.
-- [ ] Pref write failure: keep the cache value and `console.warn` — prefs are
+- [x] Pref write failure: keep the cache value and `console.warn` — prefs are
       cosmetic/durable-nice-to-have, not review evidence; next successful
       write converges. (Contrast Q-U2: sign-offs are the review record, so
       they revert loudly.)
 - [ ] Full web gates + manual pass: theme/widths/toggles survive reload via
       server; fresh profile gets defaults; second profile doesn't inherit.
-- [ ] Commit: `feat(web): move durable prefs to server-side per-user storage`
+- [x] Commit: `feat(web): move durable prefs to server-side per-user storage`
 
 ### Task 7: end-to-end proof + docs
 
 **Files:** `server/src/progress-flow.test.ts`, docs.
 
-- [ ] Flow test (socket, throwaway git repo, out-of-sandbox): (1) ingest → POST
+- [x] Flow test (socket, throwaway git repo, out-of-sandbox): (1) ingest → POST
       read-lines/sign-offs with identity → GET round-trips; (2) commit + re-ingest
       with parent → unchanged file's rows carried, changed file's absent;
       (3) fresh ingest same workdir, no parent → fallback carry; (4) identity-less
       request → 400; (5) second user sees none of user one's progress; (6) prefs
       round-trip incl. delete-on-null and per-user isolation.
-- [ ] Docs: migration plan step-2 line + decisions recorded (ranges shape, token
+- [x] Docs: migration plan step-2 line + decisions recorded (ranges shape, token
       column, carry-forward-at-ingest, §6 amendment, prefs scope); sign-off.md
       Persistence section rewritten; review-state.md / local-session-persistence.md
       updated; seed-bridge removal noted in the step-5 pile.
-- [ ] Commit: `test(server): progress persistence end-to-end proof; docs: mark step 2 done`
+- [x] Commit: `test(server): progress persistence end-to-end proof; docs: mark step 2 done`
 
 ---
 

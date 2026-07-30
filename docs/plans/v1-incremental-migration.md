@@ -51,6 +51,17 @@ One worktree/branch per step; normal PR to `main`.
 2. **Server-side progress state** — migrations for `read_lines`, `sign_offs`,
    `reviewed_changesets`, `prefs`; client writes through; localStorage keeps
    only cursor/drafts/dismissals.
+   **Done 2026-07-30** (plan: `docs/superpowers/plans/2026-07-27-migration-step2-progress.md`).
+   Decisions: `ranges_json` is dual-sided (`{"new":…,"old":…}` — §3.1's flat
+   shape would unread every deletion on reload); `reviewed_changesets`
+   carries a `review_token` column encoding the shipped revision-scoped
+   semantics; carry-forward is copy-at-ingest inside step 4's insert
+   transaction (surviving parent link, else latest same-workdir+branch
+   fallback), and **file sign-offs carry for byte-identical files — a §6
+   amendment** (changeset sign-off never carries); all nine durable
+   localStorage prefs moved to per-user `prefs` rows with a one-time seed.
+   localStorage contracted to snapshot v9 (`shippable:review:v2`); the v8
+   blob stays read-only as the Q-E5 seed bridge until step 5.
 3. **Users + identity** — `users` table; client-minted UUID +
    `X-Shippable-User-Id`/`-Role` headers upsert a user and stamp the new
    `interactions.author_id` expand column on write. Display-name resolution
@@ -66,6 +77,12 @@ One worktree/branch per step; normal PR to `main`.
    `interactions.ts`/`view.ts` boundary; thread via `resolveRootAnchor`; then
    contract `threadKey`/`target`/`parentId` out of the client,
    `renderInteraction`, and the MCP tool together.
+   Also in this step's pile: remove step 2's v8 seed bridge — the read-only
+   `shippable:review:v1` blob, `readLegacyProgress`/`peekLegacyResume`, and
+   the legacy content-key rekey code they use (one release of coexistence);
+   move recents off their embedded ChangeSets once the serving cutover
+   exists (step-2 Q-S2); fold user prompt content into the server `prompts`
+   table.
 6. **agent_queue + wait_for_work** *(depends on 3)* — new `agent_queue` table
    (`plan`/`review`/`interaction`/`prompt`, channel-scoped);
    `shippable_wait_for_work` lands beside the old check/watch tools; producers
