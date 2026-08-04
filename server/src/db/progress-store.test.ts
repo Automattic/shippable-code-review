@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb, initDb, resetForTests } from "./index.ts";
 import {
   copyForwardProgress,
+  copyForwardRemappedFile,
   getProgress,
   replaceReadLines,
   setChangesetSignOff,
   setFileSignOff,
+  type Range,
 } from "./progress-store.ts";
 
 beforeEach(async () => {
@@ -310,5 +312,137 @@ describe("copyForwardProgress", () => {
       }),
     ).not.toThrow();
     expect(getProgress("u1", "wt-child").readLines).toEqual([]);
+  });
+});
+
+// The remap function itself is `remapFileRanges`, tested in
+// web/src/readLineRanges.test.ts. These stub it to a plain shift/drop so the
+// assertions are about what the store does with the result.
+describe("copyForwardRemappedFile", () => {
+  const shiftBy = (n: number) => (ranges: { newRanges: Range[]; oldRanges: Range[] }) => ({
+    newRanges: ranges.newRanges.map(([lo, hi]) => [lo + n, hi + n] as Range),
+    oldRanges: ranges.oldRanges.map(([lo, hi]) => [lo + n, hi + n] as Range),
+  });
+  const dropAll = () => ({ newRanges: [] as Range[], oldRanges: [] as Range[] });
+
+  it("writes each user's read lines into the child at their remapped positions", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [[2, 2]] },
+    ]);
+
+    copyForwardRemappedFile("wt-child", "wt-source", "src/a.ts", false, shiftBy(10));
+
+    expect(getProgress("u1", "wt-child").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[11, 15]], oldRanges: [[12, 12]] },
+    ]);
+  });
+
+  it("remaps every user's row, not just the first", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+    replaceReadLines("u2", "wt-source", [
+      { path: "src/a.ts", newRanges: [[9, 9]], oldRanges: [] },
+    ]);
+
+    copyForwardRemappedFile("wt-child", "wt-source", "src/a.ts", false, shiftBy(10));
+
+    expect(getProgress("u1", "wt-child").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[11, 15]], oldRanges: [] },
+    ]);
+    expect(getProgress("u2", "wt-child").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[19, 19]], oldRanges: [] },
+    ]);
+  });
+
+  it("writes no row for a user whose ranges remap to nothing — 'nothing read' has no row", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+
+    copyForwardRemappedFile("wt-child", "wt-source", "src/a.ts", false, dropAll);
+
+    expect(getProgress("u1", "wt-child").readLines).toEqual([]);
+    expect(
+      getDb()
+        .prepare("SELECT COUNT(*) AS n FROM read_lines WHERE changeset_id = ?")
+        .get("wt-child"),
+    ).toEqual({ n: 0 });
+  });
+
+  it("carries the file sign-off when carrySignOff is true", () => {
+    setFileSignOff("u1", "wt-source", "src/a.ts", true, "2026-01-01T12:00:00.000Z");
+
+    copyForwardRemappedFile("wt-child", "wt-source", "src/a.ts", true, shiftBy(10));
+
+    expect(getProgress("u1", "wt-child").fileSignOffs).toEqual(["src/a.ts"]);
+  });
+
+  it("leaves the file sign-off behind when carrySignOff is false — a partially changed file must be re-ticked", () => {
+    setFileSignOff("u1", "wt-source", "src/a.ts", true, "2026-01-01T12:00:00.000Z");
+
+    copyForwardRemappedFile("wt-child", "wt-source", "src/a.ts", false, shiftBy(10));
+
+    expect(getProgress("u1", "wt-child").fileSignOffs).toEqual([]);
+  });
+
+  it("preserves the source updated_at/signed_at rather than restamping", () => {
+    getDb()
+      .prepare(
+        "INSERT INTO read_lines (user_id, changeset_id, path, ranges_json, updated_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run("u1", "wt-source", "src/a.ts", '{"new":[[1,5]],"old":[]}', "2026-01-01T00:00:00.000Z");
+    setFileSignOff("u1", "wt-source", "src/a.ts", true, "2026-01-01T12:00:00.000Z");
+
+    copyForwardRemappedFile("wt-child", "wt-source", "src/a.ts", true, shiftBy(10));
+
+    const readLineRow = getDb()
+      .prepare("SELECT * FROM read_lines WHERE user_id = ? AND changeset_id = ? AND path = ?")
+      .get("u1", "wt-child", "src/a.ts") as Record<string, unknown>;
+    expect(readLineRow.updated_at).toBe("2026-01-01T00:00:00.000Z");
+
+    const signOffRow = getDb()
+      .prepare("SELECT * FROM sign_offs WHERE user_id = ? AND changeset_id = ? AND path = ?")
+      .get("u1", "wt-child", "src/a.ts") as Record<string, unknown>;
+    expect(signOffRow.signed_at).toBe("2026-01-01T12:00:00.000Z");
+  });
+
+  it("touches only the named path, leaving the source's other files behind", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+      { path: "src/b.ts", newRanges: [[1, 1]], oldRanges: [] },
+    ]);
+
+    copyForwardRemappedFile("wt-child", "wt-source", "src/a.ts", false, shiftBy(10));
+
+    expect(getProgress("u1", "wt-child").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[11, 15]], oldRanges: [] },
+    ]);
+  });
+
+  it("never touches reviewed_changesets", () => {
+    setChangesetSignOff("u1", "wt-source", "tok-1", true, "2026-01-01T00:00:00.000Z");
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+
+    copyForwardRemappedFile("wt-child", "wt-source", "src/a.ts", true, shiftBy(10));
+
+    expect(getProgress("u1", "wt-child").reviewedTokens).toEqual([]);
+  });
+
+  it("is callable inside an existing transaction without opening a nested one", () => {
+    replaceReadLines("u1", "wt-source", [
+      { path: "src/a.ts", newRanges: [[1, 5]], oldRanges: [] },
+    ]);
+
+    expect(() =>
+      getDb().transaction(() => {
+        copyForwardRemappedFile("wt-child", "wt-source", "src/a.ts", false, shiftBy(10));
+      }),
+    ).not.toThrow();
+    expect(getProgress("u1", "wt-child").readLines).toEqual([
+      { path: "src/a.ts", newRanges: [[11, 15]], oldRanges: [] },
+    ]);
   });
 });
