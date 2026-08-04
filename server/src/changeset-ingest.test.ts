@@ -790,4 +790,73 @@ describe("persistIngestedChangeset: carry-forward at ingest", () => {
     expect(getChangeset(childId)?.parentChangesetId).toBeNull();
     expect(getProgress("u1", childId).fileSignOffs).toEqual([]);
   });
+
+  // Locks the behavior, not the guard: two mechanisms independently prevent
+  // this carry — `changeset-ingest.ts`'s `result.branch ?` check and SQLite's
+  // `json_extract(...) = NULL` never matching. Verified by mutation: deleting
+  // the guard leaves this green. Don't read a pass here as cover for removing it.
+  it("does not fall back on a detached HEAD — two null branches are not the same branch", () => {
+    const priorResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "1111aaaa22223333",
+      branch: null,
+    });
+    const priorId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: priorResult,
+    });
+    setFileSignOff("u1", priorId, "foo.ts", true, "2026-01-01T00:00:00.000Z");
+
+    // Same workdir, still detached, foo.ts unchanged — but the reviewer could
+    // be on an unrelated commit, so the workdir+branch fallback must not fire.
+    const freshResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "2222bbbb33334444",
+      branch: null,
+    });
+    const freshId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: freshResult,
+    });
+
+    expect(getProgress("u1", freshId)).toEqual({
+      readLines: [],
+      fileSignOffs: [],
+      reviewedTokens: [],
+    });
+  });
+
+  it("still carries on a detached HEAD when the request names a parent — the null-branch bar is on the fallback, not the link", () => {
+    const parentResult = makeResult({
+      diff: TWO_FILE_DIFF_V1,
+      sha: "3333cccc44445555",
+      branch: null,
+    });
+    const parentId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: null,
+      result: parentResult,
+    });
+    setFileSignOff("u1", parentId, "foo.ts", true, "2026-01-01T00:00:00.000Z");
+
+    const childResult = makeResult({
+      diff: TWO_FILE_DIFF_V2, // foo.ts unchanged, bar.ts edited
+      sha: "4444dddd55556666",
+      branch: null,
+    });
+    const childId = persistIngestedChangeset({
+      worktreePath: "/tmp/wt",
+      requestOpts: undefined,
+      parentChangesetId: parentId,
+      result: childResult,
+    });
+
+    expect(getChangeset(childId)?.parentChangesetId).toBe(parentId);
+    expect(getProgress("u1", childId).fileSignOffs).toEqual(["foo.ts"]);
+  });
 });
