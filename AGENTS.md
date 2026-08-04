@@ -37,6 +37,23 @@ Before writing or reviewing tests, read `docs/plans/test-strategy.md` — princi
 
 There is no CI yet.
 
+### Seeing what a subsystem is supposed to do
+
+`npm run states <pattern>` (repo root) lists test names across both packages,
+grouped by file and describe — the asserted behaviour of a subsystem, read as
+prose. Add `--run` to check them rather than just list them.
+
+```sh
+npm run states carry-forward     # what re-ingest does to review progress
+npm run states -- --run sign-off # …and whether it still holds
+```
+
+It's `vitest list` underneath, so there is no catalogue to maintain and it
+can't drift. Reach for it before reading a 2900-line test file. It also means
+test names are the documentation: write them as full sentences describing the
+behaviour, the way `changeset-ingest.test.ts` and `reviewedChangesets.test.ts`
+(the `Want (W1–W6)` / `Don't want (D1–D6)` pattern) already do.
+
 ## Code style
 
 Prefer simple over clever. Boring solutions that work in production and can be understood beat complex ones that don't.
