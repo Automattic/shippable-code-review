@@ -9,6 +9,7 @@ import {
 } from "./view";
 import type { BuildStatusBarViewModelArgs } from "./view";
 import { anchorFromInteraction } from "./interactionAnchor";
+import type { Anchor } from "./primitives/anchor";
 import type {
   ChangeSet,
   Cursor,
@@ -157,6 +158,74 @@ describe("buildSidebarViewModel commentCount", () => {
       [teammateReplyKey(NORMAL_HUNK)]: [head, { ...reply("r"), kind: "comment" }],
     });
     expect(counts.get("f-normal")).toBe(2);
+  });
+
+  // ── anchor-positioned counting ────────────────────────────────────────────
+  // The key's hunk id is what routed a thread to a file. An anchor names the
+  // file directly, so it needs no hunk to still exist.
+
+  function blockAnchor(file: string, lo = 3, hi = 3): Anchor {
+    return { type: "block", file, lo, hi, origin: { type: "committed", sha: "cs1" } };
+  }
+
+  it("counts a thread against the file its anchor names", () => {
+    const counts = commentCountByFileId({
+      [userCommentKey("missing-hunk", 0, "c1")]: [
+        { ...reply("a"), anchor: blockAnchor("web/src/state.ts") },
+      ],
+    });
+    expect(counts.get("f-normal")).toBe(1);
+  });
+
+  it("prefers the anchor's file over the one the key's hunk implies", () => {
+    const counts = commentCountByFileId({
+      [userCommentKey(NORMAL_HUNK, 0, "c1")]: [
+        { ...reply("a"), anchor: blockAnchor("web/src/view.ts") },
+      ],
+    });
+    expect(counts.get("f-pr")).toBe(1);
+    expect(counts.get("f-normal")).toBe(0);
+  });
+
+  it("ignores a thread anchored to a file this changeset does not have", () => {
+    const counts = commentCountByFileId({
+      [userCommentKey(NORMAL_HUNK, 0, "c1")]: [
+        { ...reply("a"), anchor: blockAnchor("web/src/gone.ts") },
+      ],
+    });
+    expect(counts.get("f-normal")).toBe(0);
+    expect(counts.get("f-pr")).toBe(0);
+  });
+
+  it("counts a reply against the file its thread head is anchored to", () => {
+    // A reply anchors to the interaction it answers, which names no file. The
+    // head's anchor speaks for the thread.
+    const counts = commentCountByFileId({
+      [userCommentKey("missing-hunk", 0, "c1")]: [
+        { ...reply("a"), anchor: blockAnchor("web/src/state.ts") },
+        { ...reply("b"), anchor: { type: "interaction", interactionId: "a" } },
+      ],
+    });
+    expect(counts.get("f-normal")).toBe(2);
+  });
+
+  it("looks past a leading reply anchor to the head's file", () => {
+    const counts = commentCountByFileId({
+      [userCommentKey("missing-hunk", 0, "c1")]: [
+        { ...reply("b"), anchor: { type: "interaction", interactionId: "a" } },
+        { ...reply("a"), anchor: blockAnchor("web/src/state.ts") },
+      ],
+    });
+    expect(counts.get("f-normal")).toBe(2);
+  });
+
+  it("falls back to the key when no entry carries a block anchor", () => {
+    const counts = commentCountByFileId({
+      [userCommentKey(NORMAL_HUNK, 0, "c1")]: [
+        { ...reply("b"), anchor: { type: "interaction", interactionId: "a" } },
+      ],
+    });
+    expect(counts.get("f-normal")).toBe(1);
   });
 
   it("ignores malformed keys", () => {
