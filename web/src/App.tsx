@@ -49,6 +49,7 @@ import { backfillAnchors, fetchInteractions } from "./interactionClient";
 import { useInteractionSync } from "./useInteractionSync";
 import { useProgressSync } from "./useProgressSync";
 import { reportStat } from "./reportStat";
+import type { DraftComment } from "./persist";
 
 interface BootSeed {
   changesets: ChangeSet[];
@@ -164,7 +165,7 @@ export default function App() {
   const [hydrated] = useState(() =>
     boot.applyPersisted
       ? loadSession(boot.changesets)
-      : { state: null, drafts: {} as Record<string, string> },
+      : { state: null, drafts: {} as Record<string, DraftComment> },
   );
   const [state, dispatch] = useReducer(reducer, boot, (b) => {
     const initial = initialState(b.changesets);
@@ -189,7 +190,7 @@ export default function App() {
     return loadRecents();
   });
   const [currentSource, setCurrentSource] = useState<RecentSource | null>(boot.source);
-  const [drafts, setDrafts] = useState<Record<string, string>>(
+  const [drafts, setDrafts] = useState<Record<string, DraftComment>>(
     () => hydrated.drafts,
   );
   // A ?cs=<id> that resolved to nothing seeds the boot toast directly —

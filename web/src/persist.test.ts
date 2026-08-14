@@ -11,6 +11,7 @@ import {
   saveSession,
 } from "./persist";
 import { hunkContentKey } from "./anchor";
+import type { Anchor } from "./primitives/anchor";
 import { initialState } from "./state";
 import type { ChangeSet, DiffFile, DiffLine, Hunk, ReviewState } from "./types";
 
@@ -112,12 +113,12 @@ describe("persist v9 — snapshot carries only client-side slices", () => {
   it("buildSnapshot serializes cursor, dismissedGuides, drafts, quiz — no progress slices", () => {
     const cs = makeChangeset();
     const state = initialState([cs]);
-    const snap = buildSnapshot(state, { "some:key": "draft text" });
+    const snap = buildSnapshot(state, { "some:key": { body: "draft text", anchor: null } });
 
-    expect(snap.v).toBe(9);
+    expect(snap.v).toBe(10);
     expect(snap.cursor).toEqual(state.cursor);
     expect(snap.dismissedGuides).toBeDefined();
-    expect(snap.drafts).toEqual({ "some:key": "draft text" });
+    expect(snap.drafts).toEqual({ "some:key": { body: "draft text", anchor: null } });
     expect(snap.quiz).toEqual(state.quiz);
     // Progress moved to the server — no trace of it in the snapshot.
     expect("readLines" in snap).toBe(false);
@@ -150,14 +151,14 @@ describe("persist v9 — snapshot carries only client-side slices", () => {
       },
     };
     const draftKey = "note:cs1/f1#h1:0";
-    saveSession(state, { [draftKey]: "my draft" });
+    saveSession(state, { [draftKey]: { body: "my draft", anchor: null } });
 
     const hydrated = loadSession([cs]);
     expect(hydrated.state).not.toBeNull();
     expect(hydrated.state!.cursor).toEqual(state.cursor);
     expect(hydrated.state!.dismissedGuides).toEqual(new Set(["guide-a"]));
     expect(hydrated.state!.quiz).toEqual(state.quiz);
-    expect(hydrated.drafts).toEqual({ [draftKey]: "my draft" });
+    expect(hydrated.drafts).toEqual({ [draftKey]: { body: "my draft", anchor: null } });
     // No progress fields in the hydrated shape.
     expect("readLines" in hydrated.state!).toBe(false);
     expect("reviewedFiles" in hydrated.state!).toBe(false);
@@ -186,12 +187,12 @@ describe("persist v9 — hasProgress", () => {
   });
 
   it("is true when a draft has content", () => {
-    saveSession(initialState([makeChangeset()]), { "note:x:0": "wip" });
+    saveSession(initialState([makeChangeset()]), { "note:x:0": { body: "wip", anchor: null } });
     expect(hasProgress(peekSession()!)).toBe(true);
   });
 
   it("ignores whitespace-only drafts", () => {
-    saveSession(initialState([makeChangeset()]), { "note:x:0": "   " });
+    saveSession(initialState([makeChangeset()]), { "note:x:0": { body: "   ", anchor: null } });
     expect(hasProgress(peekSession()!)).toBe(false);
   });
 
@@ -254,12 +255,107 @@ describe("persist v9 — hunk-validity filtering for drafts", () => {
   it("drops drafts whose hunkId no longer exists in the loaded changeset", () => {
     const cs = makeChangeset();
     saveSession(initialState([cs]), {
-      "note:cs1/f1#h1:0": "keep me",
-      "note:cs1/f1#deleted:0": "drop me",
+      "note:cs1/f1#h1:0": { body: "keep me", anchor: null },
+      "note:cs1/f1#deleted:0": { body: "drop me", anchor: null },
     });
 
     const hydrated = loadSession([cs]);
-    expect(hydrated.drafts).toEqual({ "note:cs1/f1#h1:0": "keep me" });
+    expect(hydrated.drafts).toEqual({
+      "note:cs1/f1#h1:0": { body: "keep me", anchor: null },
+    });
+  });
+});
+
+// ── drafts carry their own anchor ─────────────────────────────────────────
+// A draft is a comment that hasn't been sent, so it is positioned the way a
+// comment is. The key is only the thread's identity.
+
+// Characterisation: `replyKeyTargetsValidHunk` strips only the trailing
+// segment, so for `user:<hunk>:<lineIdx>:<id>` it compares `<hunk>:<lineIdx>`
+// against the hunk ids and never matches.
+describe("persist v9 — what the key filter actually kept", () => {
+  it("drops every user comment draft, id segment and all", () => {
+    const cs = makeChangeset();
+    saveSession(initialState([cs]), {
+      "user:cs1/f1#h1:0:c1": { body: "a live user comment draft", anchor: null },
+      "note:cs1/f1#h1:0": { body: "an AI-thread draft", anchor: null },
+    });
+
+    expect(loadSession([cs]).drafts).toEqual({
+      "note:cs1/f1#h1:0": { body: "an AI-thread draft", anchor: null },
+    });
+  });
+});
+
+describe("persist v10 — anchored drafts", () => {
+  function draftAnchor(path: string, lo = 1, hi = 1): Anchor {
+    return { type: "block", file: path, lo, hi, origin: { type: "committed", sha: "cs1" } };
+  }
+
+  it("round-trips a draft's anchor with its body", () => {
+    const cs = makeChangeset();
+    const anchor = draftAnchor("cs1/f1.ts");
+    saveSession(initialState([cs]), { "user:cs1/f1#h1:0:c1": { body: "hi", anchor } });
+
+    expect(loadSession([cs]).drafts).toEqual({
+      "user:cs1/f1#h1:0:c1": { body: "hi", anchor },
+    });
+  });
+
+  it("keeps a draft whose key names a hunk that is gone but whose anchor still resolves", () => {
+    const cs = makeChangeset();
+    saveSession(initialState([cs]), {
+      "user:cs1/f1#gone:0:c1": { body: "hi", anchor: draftAnchor("cs1/f1.ts") },
+    });
+
+    expect(Object.keys(loadSession([cs]).drafts)).toEqual(["user:cs1/f1#gone:0:c1"]);
+  });
+
+  it("drops a draft anchored to a file the changeset no longer has", () => {
+    const cs = makeChangeset();
+    saveSession(initialState([cs]), {
+      "user:cs1/f1#h1:0:c1": { body: "hi", anchor: draftAnchor("cs1/deleted.ts") },
+    });
+
+    expect(loadSession([cs]).drafts).toEqual({});
+  });
+
+  // `replyKeyTargetsValidHunk` had no case for the file-line kinds, so a draft
+  // on an unchanged line was dropped on every single load.
+  it("keeps a draft on an unchanged line, which the key filter always dropped", () => {
+    const cs = makeChangeset();
+    saveSession(initialState([cs]), {
+      "userFile:cs1/f1:2": { body: "hi", anchor: draftAnchor("cs1/f1.ts", 2, 2) },
+    });
+
+    expect(Object.keys(loadSession([cs]).drafts)).toEqual(["userFile:cs1/f1:2"]);
+  });
+
+  it("reads a v9 snapshot, taking each draft string as a body with no anchor", () => {
+    const cs = makeChangeset();
+    localStorage.setItem(
+      "shippable:review:v2",
+      JSON.stringify({
+        v: 9,
+        cursor: { changesetId: "cs1", fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 0 },
+        dismissedGuides: [],
+        drafts: { "note:cs1/f1#h1:0": "typed before the upgrade" },
+        quiz: emptyQuiz,
+      }),
+    );
+
+    expect(loadSession([cs]).drafts).toEqual({
+      "note:cs1/f1#h1:0": { body: "typed before the upgrade", anchor: null },
+    });
+  });
+
+  it("counts an anchored draft as progress", () => {
+    const cs = makeChangeset();
+    saveSession(initialState([cs]), {
+      "user:cs1/f1#h1:0:c1": { body: "typed something", anchor: draftAnchor("cs1/f1.ts") },
+    });
+
+    expect(hasProgress(peekSession()!)).toBe(true);
   });
 });
 
@@ -353,7 +449,9 @@ describe("persist v9 — legacy v8 fallback", () => {
     expect(hydrated.state).not.toBeNull();
     expect(hydrated.state!.cursor.lineIdx).toBe(2);
     expect(hydrated.state!.dismissedGuides).toEqual(new Set(["guide-a"]));
-    expect(hydrated.drafts).toEqual({ "note:cs1/f1#h1:0": "legacy draft" });
+    expect(hydrated.drafts).toEqual({
+      "note:cs1/f1#h1:0": { body: "legacy draft", anchor: null },
+    });
   });
 
   it("re-keys the legacy cursor onto new ids when its hunk content survives", () => {
@@ -390,10 +488,14 @@ describe("persist v9 — legacy v8 fallback", () => {
       LEGACY_KEY,
       JSON.stringify(legacySnapshot({ drafts: { "note:cs1/f1#h1:0": "stale" } })),
     );
-    saveSession(initialState([cs]), { "note:cs1/f1#h1:0": "current" });
+    saveSession(initialState([cs]), {
+      "note:cs1/f1#h1:0": { body: "current", anchor: null },
+    });
 
     const hydrated = loadSession([cs]);
-    expect(hydrated.drafts).toEqual({ "note:cs1/f1#h1:0": "current" });
+    expect(hydrated.drafts).toEqual({
+      "note:cs1/f1#h1:0": { body: "current", anchor: null },
+    });
   });
 });
 

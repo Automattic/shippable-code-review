@@ -10,6 +10,7 @@ import type { ChangeSet, PrSource, ReviewState } from "../types";
 import { parseReplyKey } from "../types";
 import { initialState, reducer } from "../state";
 import { CredentialsProvider } from "../auth/useCredentials";
+import type { DraftComment } from "../persist";
 
 const {
   fetchDefinitionCapabilitiesMock,
@@ -702,12 +703,15 @@ describe("ReviewWorkspace — inspector receives interactionsShownInline", () =>
 // real React state so submitting a comment actually mutates `state`.
 function StatefulWorkspace({
   onState,
+  onDrafts,
 }: {
   onState: (s: ReviewState) => void;
+  onDrafts?: (d: Record<string, DraftComment>) => void;
 }) {
   const [state, dispatch] = useReducer(reducer, [fixturePrChangeset()], initialState);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, DraftComment>>({});
   onState(state);
+  onDrafts?.(drafts);
   return (
     <CredentialsProvider>
       <ReviewWorkspace
@@ -756,6 +760,46 @@ describe("ReviewWorkspace — + comment mints a thread per click", () => {
     expect(parseReplyKey(keys[0])?.kind).toBe("user");
     expect(latest.interactions[keys[0]]).toHaveLength(1);
     expect(latest.interactions[keys[0]][0].body).toBe("first comment");
+  });
+
+  // A draft is persisted with an anchor so it survives a reload the way the
+  // comment it becomes would. Before this, only the key carried its position.
+  it("stores a new comment draft with the anchor its entry point built", () => {
+    let latest: ReviewState = initialState([]);
+    let drafts: Record<string, DraftComment> = {};
+    render(
+      <StatefulWorkspace onState={(s) => (latest = s)} onDrafts={(d) => (drafts = d)} />,
+    );
+
+    fireEvent.click(screen.getByTitle("comment on this line (c)"));
+    fireEvent.change(screen.getByPlaceholderText("Write a reply…"), {
+      target: { value: "typing" },
+    });
+
+    const entries = Object.values(drafts);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].body).toBe("typing");
+    expect(entries[0].anchor).toMatchObject({ type: "block" });
+    expect(latest).toBeTruthy();
+  });
+
+  it("stores a reply draft with its thread head's anchor", () => {
+    let latest: ReviewState = initialState([]);
+    let drafts: Record<string, DraftComment> = {};
+    render(
+      <StatefulWorkspace onState={(s) => (latest = s)} onDrafts={(d) => (drafts = d)} />,
+    );
+
+    submitComment("head comment");
+    const key = userThreadKeys(latest)[0];
+    const headAnchor = latest.interactions[key][0].anchor;
+
+    fireEvent.click(screen.getByRole("button", { name: "+ reply" }));
+    fireEvent.change(screen.getByPlaceholderText("Write a reply…"), {
+      target: { value: "a reply in progress" },
+    });
+
+    expect(drafts[key]).toEqual({ body: "a reply in progress", anchor: headAnchor });
   });
 
   it("a reply into a thread carries the thread head's id as parentId", () => {

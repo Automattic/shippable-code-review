@@ -21,6 +21,7 @@ import {
 } from "./detachBridge";
 import { reattachCurrentDetachedWindow } from "./multiWindow";
 import type { SymbolIndex } from "./symbols";
+import type { DraftComment } from "./persist";
 
 type Kind = "sidebar" | "inspector";
 
@@ -201,7 +202,7 @@ function InspectorBody({ parent, onParentTitle }: InspectorBodyProps) {
   // Child-owned draft bodies. The parent doesn't see textarea keystrokes
   // — only submit-reply / close-draft round-trips. This is the trade-off
   // recorded in the plan under "child owns drafts until submit."
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, DraftComment>>({});
 
   useEffect(() => {
     let stopState: (() => void) | null = null;
@@ -256,7 +257,7 @@ function InspectorBody({ parent, onParentTitle }: InspectorBodyProps) {
       commentCount={snapshot.commentCount}
       lineHasAiNote={snapshot.lineHasAiNote}
       symbols={EMPTY_SYMBOLS}
-      draftBodies={drafts}
+      drafts={drafts}
       onJump={(cursor) =>
         void emitInspectorAction(parent, { type: "jump", cursor })
       }
@@ -281,7 +282,7 @@ function InspectorBody({ parent, onParentTitle }: InspectorBodyProps) {
         void emitInspectorAction(parent, { type: "close-draft" })
       }
       onChangeDraft={(key, body) =>
-        setDrafts((prev) => ({ ...prev, [key]: body }))
+        setDrafts((prev) => ({ ...prev, [key]: { body, anchor: null } }))
       }
       onSubmitReply={(key, body) => {
         void emitInspectorAction(parent, {

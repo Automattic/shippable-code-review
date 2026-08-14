@@ -16,6 +16,7 @@ import { AgentContextSection } from "./AgentContextSection";
 import { useEffect, useRef } from "react";
 import { openExternal } from "../openExternal";
 import type { PrMatch } from "../githubPrClient";
+import type { DraftComment } from "../persist";
 
 /**
  * Props for the agent-context section. The whole bundle is optional — when a
@@ -84,7 +85,7 @@ interface Props {
    * closing the composer (Esc / close button) does not clear the entry,
    * so reopening restores what the user typed.
    */
-  draftBodies: Record<string, string>;
+  drafts: Record<string, DraftComment>;
   onJump: (c: Cursor) => void;
   /**
    * Clicking a block-scoped comment should re-select its range so the user
@@ -162,7 +163,7 @@ interface Props {
 export function Inspector({
   viewModel,
   symbols,
-  draftBodies,
+  drafts,
   onJump,
   onJumpToBlock,
   onToggleAck,
@@ -189,7 +190,7 @@ export function Inspector({
   onDetach,
 }: Props) {
   const vm = viewModel;
-  const draftFor = (key: string) => draftBodies[key] ?? "";
+  const draftFor = (key: string) => drafts[key]?.body ?? "";
 
   // Keep the AI note for the current line on screen as the cursor moves.
   // Mirrors what DiffView already does for the cursor itself — without

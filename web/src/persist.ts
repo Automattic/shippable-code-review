@@ -12,6 +12,7 @@
 
 import { fileContentKey, hunkContentKey } from "./anchor";
 import { getPref, setPref } from "./prefs";
+import type { Anchor } from "./primitives/anchor";
 import type { ChangeSet, Cursor, QuizState, ReviewState } from "./types";
 
 const STORAGE_KEY = "shippable:review:v2";
@@ -53,12 +54,23 @@ export function setLiveReloadEnabled(
 // stays untouched at the old key, read-only, as the one-time seed for
 // changesets the server has no progress for yet.
 
+/**
+ * A comment the reviewer has typed but not sent. It is positioned the way the
+ * comment it will become is positioned — by anchor — so that surviving a
+ * reload doesn't depend on the thread key still describing a live hunk. Rows
+ * written before v10 have no anchor and fall back to the key.
+ */
+export interface DraftComment {
+  body: string;
+  anchor: Anchor | null;
+}
+
 /** What we actually serialize — Sets become arrays, ephemeral fields drop. */
 interface PersistedSnapshot {
-  v: 9;
+  v: 10;
   cursor: Cursor;
   dismissedGuides: string[];
-  drafts: Record<string, string>;
+  drafts: Record<string, DraftComment>;
   quiz: QuizState;
 }
 
@@ -89,7 +101,7 @@ export interface HydratedSession {
     dismissedGuides: Set<string>;
     quiz: QuizState;
   } | null;
-  drafts: Record<string, string>;
+  drafts: Record<string, DraftComment>;
 }
 
 /** Legacy progress resolved against the loaded changesets — the Q-E5 seed. */
@@ -105,10 +117,10 @@ export interface LegacyProgress {
  */
 export function buildSnapshot(
   state: ReviewState,
-  drafts: Record<string, string>,
+  drafts: Record<string, DraftComment>,
 ): PersistedSnapshot {
   return {
-    v: 9,
+    v: 10,
     cursor: state.cursor,
     dismissedGuides: Array.from(state.dismissedGuides).sort(),
     drafts,
@@ -119,7 +131,7 @@ export function buildSnapshot(
 /** Best-effort save. Swallows storage errors (private mode, quota) silently. */
 export function saveSession(
   state: ReviewState,
-  drafts: Record<string, string>,
+  drafts: Record<string, DraftComment>,
 ): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(buildSnapshot(state, drafts)));
@@ -171,8 +183,8 @@ export function peekLegacyResume(): { cursor: Cursor } | null {
  * the seeded snapshot.
  */
 export function hasProgress(s: PersistedSnapshot): boolean {
-  for (const v of Object.values(s.drafts)) {
-    if (v && v.trim()) return true;
+  for (const d of Object.values(s.drafts)) {
+    if (d?.body.trim()) return true;
   }
   return s.cursor.lineIdx > 0;
 }
@@ -214,7 +226,7 @@ export function loadSession(changesets: ChangeSet[]): HydratedSession {
         dismissedGuides: new Set(parsed.dismissedGuides),
         quiz: parsed.quiz,
       },
-      drafts: filterDraftsByHunk(parsed.drafts, validHunkIds),
+      drafts: filterDrafts(normalizeDrafts(parsed.drafts), changesets, validHunkIds),
     };
   }
 
@@ -233,7 +245,7 @@ export function loadSession(changesets: ChangeSet[]): HydratedSession {
       dismissedGuides: new Set(legacy.dismissedGuides),
       quiz: legacy.quiz,
     },
-    drafts: filterDraftsByHunk(legacy.drafts, validHunkIds),
+    drafts: filterDrafts(normalizeDrafts(legacy.drafts), changesets, validHunkIds),
   };
 }
 
@@ -378,7 +390,7 @@ function isPersistedSnapshot(x: unknown): x is PersistedSnapshot {
   if (!x || typeof x !== "object") return false;
   const o = x as Record<string, unknown>;
   return (
-    o.v === 9 &&
+    (o.v === 9 || o.v === 10) &&
     typeof o.cursor === "object" &&
     o.cursor !== null &&
     Array.isArray(o.dismissedGuides) &&
@@ -486,14 +498,40 @@ function collectFileIds(changesets: ChangeSet[]): Set<string> {
   return out;
 }
 
-function filterDraftsByHunk(
-  drafts: Record<string, string>,
+/** v9 stored a draft as its body alone. */
+function normalizeDrafts(raw: Record<string, unknown>): Record<string, DraftComment> {
+  const out: Record<string, DraftComment> = {};
+  for (const [key, v] of Object.entries(raw)) {
+    if (typeof v === "string") out[key] = { body: v, anchor: null };
+    else if (v && typeof v === "object" && typeof (v as DraftComment).body === "string") {
+      out[key] = { body: (v as DraftComment).body, anchor: (v as DraftComment).anchor ?? null };
+    }
+  }
+  return out;
+}
+
+/**
+ * Drop drafts whose code is gone. The anchor answers when there is one: the
+ * draft survives as long as the file it sits in does, whether or not the line
+ * is still inside a hunk — a comment on an unchanged line is a draft too.
+ * Only pre-v10 drafts fall back to the key.
+ */
+function filterDrafts(
+  drafts: Record<string, DraftComment>,
+  changesets: ChangeSet[],
   validHunkIds: Set<string>,
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, body] of Object.entries(drafts)) {
-    if (!body) continue;
-    if (replyKeyTargetsValidHunk(key, validHunkIds)) out[key] = body;
+): Record<string, DraftComment> {
+  const paths = new Set<string>();
+  for (const cs of changesets) for (const f of cs.files) paths.add(f.path);
+  const out: Record<string, DraftComment> = {};
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (!draft.body) continue;
+    const anchor = draft.anchor;
+    if (anchor) {
+      if (anchor.type === "block" && paths.has(anchor.file)) out[key] = draft;
+      continue;
+    }
+    if (replyKeyTargetsValidHunk(key, validHunkIds)) out[key] = draft;
   }
   return out;
 }
