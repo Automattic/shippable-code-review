@@ -16,7 +16,6 @@ import type {
   FileStatus,
   Interaction,
   LineSelection,
-  ParsedReplyKey,
   QuizState,
 } from "./types";
 import {
@@ -26,6 +25,7 @@ import {
   parseReplyKey,
 } from "./types";
 import { hunkCoverage, fileCoverage } from "./state";
+import { hunkLineForAnchor } from "./interactionAnchor";
 import type { IngestSignals } from "./interactions";
 import { threadKindOf } from "./interactionKind";
 import { anchorIsBaseSide } from "./interactionAnchor";
@@ -1011,6 +1011,8 @@ export interface DetachedThreadRowItem {
 export interface BuildInspectorViewModelArgs {
   /** The file the cursor is in. */
   file: DiffFile;
+  /** The changeset the file belongs to — anchors resolve against it. */
+  changeset: ChangeSet;
   /** The hunk the cursor is in. */
   hunk: { id: string; lines: DiffLine[] };
   /** The line at the cursor position. */
@@ -1080,48 +1082,76 @@ function buildAiNoteRow(
 }
 
 /**
- * Build one `UserCommentRowItem` from a parsed `user:`/`block:` key. Shared
- * by `buildInspectorViewModel` and `buildLineThreadsProjection`. Draft policy
- * (which keys to scan) lives at the call site, not here.
+ * Build one `UserCommentRowItem` at a resolved hunk-line span. Shared by
+ * `buildInspectorViewModel` and `buildLineThreadsProjection`. Draft policy
+ * (which threads to scan) lives at the call site, not here. A single-line
+ * span omits the range fields — a one-line range is not a range.
  */
 function buildUserCommentRow(
-  parsed: Extract<ParsedReplyKey, { kind: "user" | "block" }>,
+  { loIdx, hiIdx }: HunkSpan,
   hunk: { id: string; lines: DiffLine[] },
   threadKey: string,
   { cursor, replies, draftingKey }: RowBuildContext,
 ): UserCommentRowItem {
-  if (parsed.kind === "user") {
-    const l = hunk.lines[parsed.lineIdx];
-    return {
-      lineIdx: parsed.lineIdx,
-      lineNo: l?.newNo ?? l?.oldNo ?? parsed.lineIdx + 1,
-      threadKey,
-      replies: replies[threadKey] ?? [],
-      isDrafting: draftingKey === threadKey,
-      isCurrent: hunk.id === cursor.hunkId && parsed.lineIdx === cursor.lineIdx,
-      jumpTarget: { ...cursor, hunkId: hunk.id, lineIdx: parsed.lineIdx },
-    };
-  }
-  const loLine = hunk.lines[parsed.lo];
-  const hiLine = hunk.lines[parsed.hi];
-  return {
-    lineIdx: parsed.lo,
-    lineNo: loLine?.newNo ?? loLine?.oldNo ?? parsed.lo + 1,
-    rangeHiLineIdx: parsed.hi,
-    rangeHiLineNo: hiLine?.newNo ?? hiLine?.oldNo ?? parsed.hi + 1,
+  const loLine = hunk.lines[loIdx];
+  const lineNo = loLine?.newNo ?? loLine?.oldNo ?? loIdx + 1;
+  const base = {
+    lineIdx: loIdx,
+    lineNo,
     threadKey,
     replies: replies[threadKey] ?? [],
     isDrafting: draftingKey === threadKey,
+    jumpTarget: { ...cursor, hunkId: hunk.id, lineIdx: loIdx },
+  };
+  if (loIdx === hiIdx) {
+    return {
+      ...base,
+      isCurrent: hunk.id === cursor.hunkId && loIdx === cursor.lineIdx,
+    };
+  }
+  const hiLine = hunk.lines[hiIdx];
+  return {
+    ...base,
+    rangeHiLineIdx: hiIdx,
+    rangeHiLineNo: hiLine?.newNo ?? hiLine?.oldNo ?? hiIdx + 1,
     isCurrent:
       hunk.id === cursor.hunkId &&
-      cursor.lineIdx >= parsed.lo &&
-      cursor.lineIdx <= parsed.hi,
-    jumpTarget: { ...cursor, hunkId: hunk.id, lineIdx: parsed.lo },
+      cursor.lineIdx >= loIdx &&
+      cursor.lineIdx <= hiIdx,
   };
+}
+
+interface HunkSpan {
+  hunkId: string;
+  loIdx: number;
+  hiIdx: number;
+}
+
+/**
+ * Where a comment thread sits, in hunk coordinates. Real threads resolve
+ * through their anchor. A draft has no interaction yet, so nothing carries an
+ * anchor for it — that case still reads the key, and is the last thing doing
+ * so; it goes when the draft carries an anchor of its own.
+ */
+function commentThreadSpan(
+  list: Interaction[] | undefined,
+  threadKey: string,
+  changeset: ChangeSet,
+): HunkSpan | null {
+  for (const ix of list ?? []) {
+    if (!ix.anchor) continue;
+    return hunkLineForAnchor(ix.anchor, changeset);
+  }
+  const parsed = parseReplyKey(threadKey);
+  if (!parsed || (parsed.kind !== "user" && parsed.kind !== "block")) return null;
+  return parsed.kind === "user"
+    ? { hunkId: parsed.hunkId, loIdx: parsed.lineIdx, hiIdx: parsed.lineIdx }
+    : { hunkId: parsed.hunkId, loIdx: parsed.lo, hiIdx: parsed.hi };
 }
 
 export function buildInspectorViewModel({
   file,
+  changeset,
   hunk,
   line,
   cursor,
@@ -1231,11 +1261,10 @@ export function buildInspectorViewModel({
   // the draft stub, not an ordinary row — so every key here builds a real row.
   const userCommentRows: UserCommentRowItem[] = [];
   for (const key of threadKeys) {
-    const parsed = parseReplyKey(key);
-    // userFile/blockFile keys are file-anchored, not hunk-line threads.
-    if (!parsed || (parsed.kind !== "user" && parsed.kind !== "block")) continue;
-    if (parsed.hunkId !== hunk.id) continue;
-    userCommentRows.push(buildUserCommentRow(parsed, hunk, key, rowCtx));
+    if (threadKindOf(replies[key] ?? [], key) !== "comment") continue;
+    const span = commentThreadSpan(replies[key], key, changeset);
+    if (!span || span.hunkId !== hunk.id) continue;
+    userCommentRows.push(buildUserCommentRow(span, hunk, key, rowCtx));
   }
   userCommentRows.sort((a, b) => a.lineIdx - b.lineIdx);
 
@@ -1412,6 +1441,8 @@ export type LineThreadsProjection = LineThreadsEntry[];
 export interface BuildLineThreadsProjectionArgs {
   /** Every hunk of the file shown in DiffView. */
   hunks: { id: string; lines: DiffLine[] }[];
+  /** The changeset the hunks belong to — anchors resolve against it. */
+  changeset: ChangeSet;
   cursor: Cursor;
   acked: Set<string>;
   replies: Record<string, Interaction[]>;
@@ -1427,6 +1458,7 @@ export interface BuildLineThreadsProjectionArgs {
  */
 export function buildLineThreadsProjection({
   hunks,
+  changeset,
   cursor,
   acked,
   replies,
@@ -1485,17 +1517,16 @@ export function buildLineThreadsProjection({
   if (draftingKey && !isNewCommentDraft) threadKeys.add(draftingKey);
 
   for (const key of threadKeys) {
-    const parsed = parseReplyKey(key);
-    // userFile/blockFile keys are file-anchored, not hunk-line threads.
-    if (!parsed || (parsed.kind !== "user" && parsed.kind !== "block")) continue;
-    const hunk = hunkById.get(parsed.hunkId);
+    if (threadKindOf(replies[key] ?? [], key) !== "comment") continue;
+    const span = commentThreadSpan(replies[key], key, changeset);
+    if (!span) continue;
+    const hunk = hunkById.get(span.hunkId);
     if (!hunk) continue;
-    // A block thread has no single line — anchor it to its last line (hi)
-    // so the projection and the cursor-line render agree. Line threads
-    // keep their single anchor line.
-    const anchorLine = parsed.kind === "block" ? parsed.hi : parsed.lineIdx;
-    entryFor(hunk.id, anchorLine).userCommentRows.push(
-      buildUserCommentRow(parsed, hunk, key, rowCtx),
+    // A block thread has no single line — bucket it under its last line (hi)
+    // so the projection and the cursor-line render agree. Line threads keep
+    // their single line.
+    entryFor(hunk.id, span.hiIdx).userCommentRows.push(
+      buildUserCommentRow(span, hunk, key, rowCtx),
     );
   }
 

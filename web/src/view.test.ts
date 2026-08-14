@@ -224,6 +224,9 @@ describe("buildStatusBarViewModel defaultHint", () => {
 describe("buildInspectorViewModel userCommentRows", () => {
   const HUNK_ID = "cs1/web/src/state.ts#h1";
   const diffLine: DiffLine = { kind: "add", text: "x", newNo: 10 };
+  // Distinct line numbers: anchors address lines by number, so three lines
+  // all carrying newNo 10 can't be told apart.
+  const iln = (newNo: number): DiffLine => ({ kind: "add", text: "x", newNo });
   const hunk: Hunk = {
     id: HUNK_ID,
     header: "@@",
@@ -231,7 +234,7 @@ describe("buildInspectorViewModel userCommentRows", () => {
     oldCount: 3,
     newStart: 1,
     newCount: 3,
-    lines: [diffLine, diffLine, diffLine],
+    lines: [iln(10), iln(11), iln(12)],
   };
   const file: DiffFile = {
     id: "f1",
@@ -239,6 +242,16 @@ describe("buildInspectorViewModel userCommentRows", () => {
     language: "ts",
     status: "modified",
     hunks: [hunk],
+  };
+  const inspectorCs: ChangeSet = {
+    id: "cs1",
+    title: "t",
+    author: "a",
+    branch: "head",
+    base: "base",
+    createdAt: "2026-05-11T00:00:00Z",
+    description: "",
+    files: [file],
   };
   const cursor: Cursor = {
     changesetId: "cs1",
@@ -250,6 +263,7 @@ describe("buildInspectorViewModel userCommentRows", () => {
   function inspectorRows(replies: Record<string, Interaction[]>) {
     return buildInspectorViewModel({
       file,
+      changeset: inspectorCs,
       hunk,
       line: diffLine,
       cursor,
@@ -259,6 +273,29 @@ describe("buildInspectorViewModel userCommentRows", () => {
       draftingKey: null,
     }).userCommentRows;
   }
+
+  // Key says line 0; anchor says newNo 12, which is line 2.
+  it("rows a thread at its anchor, not at its key", () => {
+    const key = userCommentKey(HUNK_ID, 0, "c1");
+    const vm = buildInspectorViewModel({
+      file,
+      changeset: inspectorCs,
+      hunk,
+      line: diffLine,
+      cursor,
+      symbols: new Map(),
+      acked: new Set(),
+      replies: {
+        [key]: [{
+          ...reply("a"),
+          anchor: { type: "block", file: "web/src/state.ts", lo: 12, hi: 12,
+                    origin: { type: "committed", sha: "cs1" } },
+        }],
+      },
+      draftingKey: null,
+    });
+    expect(vm.userCommentRows.map((r) => [r.threadKey, r.lineIdx])).toEqual([[key, 2]]);
+  });
 
   it("emits one row per user thread when two share a line", () => {
     const k1 = userCommentKey(HUNK_ID, 1, "aaa");
@@ -288,11 +325,34 @@ describe("buildInspectorViewModel userCommentRows", () => {
 describe("buildLineThreadsProjection", () => {
   const HUNK_A = "cs1/web/src/state.ts#hA";
   const HUNK_B = "cs1/web/src/state.ts#hB";
-  const diffLine: DiffLine = { kind: "add", text: "x", newNo: 10 };
+  // Distinct line numbers per line: anchors address lines by number, so a
+  // fixture where every line is newNo 10 can't tell one line from another.
+  const ln = (newNo: number): DiffLine => ({ kind: "add", text: "x", newNo });
   const hunks = [
-    { id: HUNK_A, lines: [diffLine, diffLine, diffLine] },
-    { id: HUNK_B, lines: [diffLine, diffLine] },
+    { id: HUNK_A, lines: [ln(10), ln(11), ln(12)] },
+    { id: HUNK_B, lines: [ln(20), ln(21)] },
   ];
+  const projCs: ChangeSet = {
+    id: "cs1",
+    title: "t",
+    author: "a",
+    branch: "head",
+    base: "base",
+    createdAt: "2026-05-11T00:00:00Z",
+    description: "",
+    files: [{
+      id: "f1",
+      path: "web/src/state.ts",
+      language: "ts",
+      status: "modified",
+      hunks: hunks.map((h) => ({
+        ...h,
+        header: "@@",
+        oldStart: 1, oldCount: h.lines.length,
+        newStart: 1, newCount: h.lines.length,
+      })),
+    }],
+  };
   const cursor: Cursor = {
     changesetId: "cs1",
     fileId: "f1",
@@ -306,6 +366,7 @@ describe("buildLineThreadsProjection", () => {
   ) {
     return buildLineThreadsProjection({
       hunks,
+      changeset: projCs,
       cursor,
       acked: new Set(),
       replies,
@@ -325,6 +386,78 @@ describe("buildLineThreadsProjection", () => {
     const b0 = entries.find((e) => e.hunkId === HUNK_B && e.lineIdx === 0);
     expect(a1?.userCommentRows.map((r) => r.threadKey)).toEqual([onA1]);
     expect(b0?.userCommentRows.map((r) => r.threadKey)).toEqual([onB0]);
+  });
+
+  // Position comes from the interaction's anchor. The key still carries one,
+  // so they are made to disagree: key says line 0, anchor says newNo 12 (idx 2).
+  it("buckets a thread at its anchor, not at its key", () => {
+    const key = userCommentKey(HUNK_A, 0, "aaa");
+    const entries = project({
+      [key]: [{
+        ...reply("a"),
+        anchor: { type: "block", file: "web/src/state.ts", lo: 12, hi: 12,
+                  origin: { type: "committed", sha: "cs1" } },
+      }],
+    });
+    expect(entries.find((e) => e.lineIdx === 2)?.userCommentRows.map((r) => r.threadKey))
+      .toEqual([key]);
+    expect(entries.find((e) => e.lineIdx === 0)).toBeUndefined();
+  });
+
+  it("buckets a range thread under its last line and carries the range fields", () => {
+    const key = userCommentKey(HUNK_A, 0, "rng");
+    const entries = project({
+      [key]: [{
+        ...reply("a"),
+        anchor: { type: "block", file: "web/src/state.ts", lo: 10, hi: 12,
+                  origin: { type: "committed", sha: "cs1" } },
+      }],
+    });
+    const row = entries.find((e) => e.lineIdx === 2)?.userCommentRows[0];
+    expect(row?.lineIdx).toBe(0);
+    expect(row?.rangeHiLineIdx).toBe(2);
+    expect(row?.rangeHiLineNo).toBe(12);
+  });
+
+  it("resolves a thread into the hunk its anchor lands in, not the one its key names", () => {
+    const key = userCommentKey(HUNK_A, 0, "xh");
+    const entries = project({
+      [key]: [{
+        ...reply("a"),
+        anchor: { type: "block", file: "web/src/state.ts", lo: 21, hi: 21,
+                  origin: { type: "committed", sha: "cs1" } },
+      }],
+    });
+    expect(entries.find((e) => e.hunkId === HUNK_B && e.lineIdx === 1)
+      ?.userCommentRows.map((r) => r.threadKey)).toEqual([key]);
+  });
+
+  it("drops a thread whose anchor no longer resolves against the diff", () => {
+    const key = userCommentKey(HUNK_A, 0, "gone");
+    const entries = project({
+      [key]: [{
+        ...reply("a"),
+        anchor: { type: "block", file: "web/src/state.ts", lo: 999, hi: 999,
+                  origin: { type: "committed", sha: "cs1" } },
+      }],
+    });
+    expect(entries).toEqual([]);
+  });
+
+  // A draft has no interaction yet, so nothing carries an anchor for it. It is
+  // the one case still positioned from the key.
+  it("positions a draft with no messages from its key", () => {
+    const key = userCommentKey(HUNK_A, 2, "draft");
+    const entries = buildLineThreadsProjection({
+      hunks,
+      changeset: projCs,
+      cursor,
+      acked: new Set(),
+      replies: {},
+      draftingKey: key,
+    });
+    expect(entries.find((e) => e.lineIdx === 2)?.userCommentRows.map((r) => r.isDrafting))
+      .toEqual([true]);
   });
 
   it("emits two rows when two comment threads share a line", () => {
@@ -377,6 +510,7 @@ describe("buildLineThreadsProjection", () => {
     const draftKey = userCommentKey(HUNK_A, 0, "draft");
     const entries = buildLineThreadsProjection({
       hunks,
+      changeset: projCs,
       cursor,
       acked: new Set(),
       replies: { [draftKey]: [] },
@@ -389,6 +523,7 @@ describe("buildLineThreadsProjection", () => {
     const draftKey = userCommentKey(HUNK_A, 0, "draft");
     const entries = buildLineThreadsProjection({
       hunks,
+      changeset: projCs,
       cursor,
       acked: new Set(),
       replies: { [draftKey]: [reply("a")] },
@@ -402,6 +537,7 @@ describe("buildLineThreadsProjection", () => {
     const draftKey = userCommentKey(HUNK_A, 2, "draft");
     const entries = buildLineThreadsProjection({
       hunks,
+      changeset: projCs,
       cursor,
       acked: new Set(),
       replies: { [draftKey]: [] },
@@ -423,11 +559,33 @@ describe("buildLineThreadsProjection", () => {
 
 describe("filterActiveLineThreads", () => {
   const HUNK_A = "cs1/web/src/state.ts#hA";
-  const diffLine: DiffLine = { kind: "add", text: "x", newNo: 10 };
+  const fln = (newNo: number): DiffLine => ({ kind: "add", text: "x", newNo });
   // 4 lines so a block can span 0..3 with the cursor strictly mid-range.
+  // Distinct numbers so an anchor can name one line rather than all four.
   const hunks = [
-    { id: HUNK_A, lines: [diffLine, diffLine, diffLine, diffLine] },
+    { id: HUNK_A, lines: [fln(10), fln(11), fln(12), fln(13)] },
   ];
+  const projCs: ChangeSet = {
+    id: "cs1",
+    title: "t",
+    author: "a",
+    branch: "head",
+    base: "base",
+    createdAt: "2026-05-11T00:00:00Z",
+    description: "",
+    files: [{
+      id: "f1",
+      path: "web/src/state.ts",
+      language: "ts",
+      status: "modified",
+      hunks: hunks.map((h) => ({
+        ...h,
+        header: "@@",
+        oldStart: 1, oldCount: h.lines.length,
+        newStart: 1, newCount: h.lines.length,
+      })),
+    }],
+  };
 
   it("keeps an in-range block when the cursor is mid-range, drops a non-active line comment", () => {
     // Block thread spans lines 0..3; cursor sits on line 1 — strictly inside
@@ -443,6 +601,7 @@ describe("filterActiveLineThreads", () => {
     };
     const projection = buildLineThreadsProjection({
       hunks,
+      changeset: projCs,
       cursor,
       acked: new Set(),
       replies: { [blockKey]: [reply("a")], [lineKey]: [reply("b")] },
@@ -476,6 +635,7 @@ describe("filterActiveLineThreads", () => {
     };
     const projection = buildLineThreadsProjection({
       hunks,
+      changeset: projCs,
       cursor,
       acked: new Set(),
       replies: { [lineKey]: [reply("b")] },
@@ -737,6 +897,16 @@ describe("buildInspectorViewModel fileLineThreads", () => {
     status: "modified",
     hunks: [hunk],
   };
+  const inspectorCs: ChangeSet = {
+    id: "cs1",
+    title: "t",
+    author: "a",
+    branch: "head",
+    base: "base",
+    createdAt: "2026-05-11T00:00:00Z",
+    description: "",
+    files: [file],
+  };
   const cursor: Cursor = { changesetId: "cs1", fileId: "f1", hunkId: HUNK_ID, lineIdx: 0 };
 
   function agentFileReply(id: string): Interaction {
@@ -757,6 +927,7 @@ describe("buildInspectorViewModel fileLineThreads", () => {
   it("surfaces userFile threads on the current file, not in the detached bucket", () => {
     const vm = buildInspectorViewModel({
       file,
+      changeset: inspectorCs,
       hunk,
       line: diffLine,
       cursor,
@@ -777,6 +948,7 @@ describe("buildInspectorViewModel fileLineThreads", () => {
   it("ignores userFile threads anchored to a different file", () => {
     const vm = buildInspectorViewModel({
       file,
+      changeset: inspectorCs,
       hunk,
       line: diffLine,
       cursor,

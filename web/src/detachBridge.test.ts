@@ -141,6 +141,16 @@ function makeInspectorSnapshot(
   return {
     viewModel: buildInspectorViewModel({
       file: inspectorFile,
+      changeset: {
+        id: "cs",
+        title: "t",
+        author: "a",
+        branch: "head",
+        base: "base",
+        createdAt: "2026-05-11T00:00:00Z",
+        description: "",
+        files: [inspectorFile],
+      },
       hunk: inspectorFile.hunks[0],
       line: inspectorLine,
       cursor: inspectorCursor,

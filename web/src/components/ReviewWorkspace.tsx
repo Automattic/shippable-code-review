@@ -1141,6 +1141,7 @@ function ReviewWorkspaceInner({
   // thread render in DiffView so the two modes stay in lockstep.
   const inspectorViewModel = buildInspectorViewModel({
     file,
+    changeset: cs,
     hunk,
     line,
     cursor: state.cursor,
@@ -1629,6 +1630,7 @@ function ReviewWorkspaceInner({
     () =>
       buildLineThreadsProjection({
         hunks: file.hunks,
+        changeset: cs,
         cursor: state.cursor,
         acked: ackedSet,
         replies: state.interactions,
