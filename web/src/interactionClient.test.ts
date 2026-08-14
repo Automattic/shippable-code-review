@@ -295,13 +295,13 @@ describe("fetchInteractions anchor backfill", () => {
   });
 });
 
-describe("fetchInteractions unanchored set", () => {
+describe("fetchInteractions backfill set", () => {
   it("reports which rows arrived without a stored anchor", async () => {
     const base = {
       target: "line", intent: "comment", author: "alice", authorRole: "user",
       body: "b", createdAt: "2026-01-01T00:00:00.000Z", changesetId: "cs-1",
       worktreePath: null, agentQueueStatus: null, payload: {},
-      threadKey: "user:cs-1/foo.ts#h1:1:c1",
+      threadKey: "user:cs-1/foo.ts#h1:1:c1", kind: "comment",
     };
     vi.stubGlobal("fetch", makeFetch(true, 200, {
       interactions: [
@@ -313,6 +313,99 @@ describe("fetchInteractions unanchored set", () => {
     const { unanchored } = await fetchInteractions(changeset());
 
     expect([...unanchored]).toEqual(["missing"]);
+  });
+});
+
+describe("fetchInteractions kind backfill", () => {
+  function row(over: Record<string, unknown> = {}) {
+    return {
+      id: "ix-1",
+      threadKey: "note:cs-1/foo.ts#h1:1",
+      target: "line",
+      intent: "comment",
+      author: "ai",
+      authorRole: "ai",
+      body: "watch out",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      changesetId: "cs-1",
+      worktreePath: null,
+      agentQueueStatus: null,
+      payload: {},
+      anchor: null,
+      kind: null,
+      ...over,
+    };
+  }
+
+  it("derives a kind for a row stored before the cutover", async () => {
+    vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [row()] }));
+
+    const { interactions: [ix] } = await fetchInteractions(changeset());
+
+    expect(ix.kind).toBe("annotation");
+  });
+
+  it("keeps a stored kind rather than re-deriving it from the key", async () => {
+    vi.stubGlobal("fetch", makeFetch(true, 200, {
+      interactions: [row({ kind: "verdict" })],
+    }));
+
+    const { interactions: [ix] } = await fetchInteractions(changeset());
+
+    expect(ix.kind).toBe("verdict");
+  });
+
+  // The kind is a property of the thread, not of the position — it survives a
+  // key that no longer names a hunk in this diff.
+  it("derives the kind even when the anchor does not resolve", async () => {
+    vi.stubGlobal("fetch", makeFetch(true, 200, {
+      interactions: [row({ threadKey: "note:cs-1/gone.ts#h9:1" })],
+    }));
+
+    const { interactions: [ix] } = await fetchInteractions(changeset());
+
+    expect(ix.anchor).toBeNull();
+    expect(ix.kind).toBe("annotation");
+  });
+
+  it("leaves the kind null for a key shape that carries none", async () => {
+    vi.stubGlobal("fetch", makeFetch(true, 200, {
+      interactions: [row({ threadKey: "agent-detached:a-1" })],
+    }));
+
+    const { interactions: [ix] } = await fetchInteractions(changeset());
+
+    expect(ix.kind).toBeNull();
+  });
+
+  // A row written between the anchor commit and the kind commit has one and
+  // not the other. It still needs a backfill pass, so the anchor alone can't
+  // decide who is in the set.
+  it("reports a row that has an anchor but no kind as needing backfill", async () => {
+    vi.stubGlobal("fetch", makeFetch(true, 200, {
+      interactions: [row({
+        id: "half",
+        anchor: { type: "block", file: "foo.ts", lo: 11, hi: 11, origin: { type: "committed", sha: "s" } },
+        kind: null,
+      })],
+    }));
+
+    const { unanchored } = await fetchInteractions(changeset());
+
+    expect([...unanchored]).toEqual(["half"]);
+  });
+
+  it("leaves a row that has both out of the backfill set", async () => {
+    vi.stubGlobal("fetch", makeFetch(true, 200, {
+      interactions: [row({
+        anchor: { type: "block", file: "foo.ts", lo: 11, hi: 11, origin: { type: "committed", sha: "s" } },
+        kind: "annotation",
+      })],
+    }));
+
+    const { unanchored } = await fetchInteractions(changeset());
+
+    expect([...unanchored]).toEqual([]);
   });
 });
 
