@@ -26,6 +26,7 @@ import {
 } from "./types";
 import { hunkCoverage, fileCoverage } from "./state";
 import type { IngestSignals } from "./interactions";
+import { threadKindOf } from "./interactionKind";
 import type { GuideSuggestion } from "./guide";
 import type { SymbolIndex } from "./symbols";
 
@@ -543,19 +544,19 @@ function buildCommentCounts(
   for (const [key, list] of Object.entries(interactions)) {
     const parsed = parseReplyKey(key);
     if (!parsed) continue;
+    const isVerdictThread = threadKindOf(list, key) === "verdict";
     const fileId =
       parsed.kind === "userFile" || parsed.kind === "blockFile"
         ? parsed.fileId
         : hunkToFile.get(parsed.hunkId);
     if (!fileId) continue;
-    // Count user-driven activity: local replies and agent posts. The
-    // teammate-verdict head on a `teammate:` thread is now also
-    // `authorRole: "user"` but isn't local activity — skip it
-    // structurally (it's the head, not a reply).
+    // Count user-driven activity: local replies and agent posts. The head of
+    // a verdict thread is also `authorRole: "user"` but isn't local activity —
+    // skip it structurally (it's the head, not a reply).
     const userish = list.filter((ix) => {
       if (ix.authorRole === "agent") return true;
       if (ix.authorRole !== "user") return false;
-      if (key.startsWith("teammate:") && ix.target !== "reply") return false;
+      if (isVerdictThread && ix.target !== "reply") return false;
       return true;
     }).length;
     if (userish === 0) continue;

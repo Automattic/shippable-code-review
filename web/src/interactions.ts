@@ -16,10 +16,9 @@ import type {
   InteractionIntent,
   ResponseIntent,
   ReviewState,
-  ThreadKind,
 } from "./types";
 import { isAskIntent, isResponseIntent } from "./types";
-import { threadKindFromKey } from "./interactionKind";
+import { threadKindOf } from "./interactionKind";
 
 /**
  * Mint a fresh reviewer-authored interaction id. Earlier versions used a pure
@@ -181,18 +180,6 @@ export function selectIngestSignals(state: ReviewState): IngestSignals {
   }
 
   return { aiNoteByLine, aiSummaryByHunk, teammateByHunk };
-}
-
-/** The thread's kind. Every entry on a thread carries the same one, so the
- *  first that has it answers for all. Rows stored before the cutover have
- *  none — those fall back to the key that used to carry it. The lookup keys
- *  above still come from the key; the anchor takes that over with the rest of
- *  the position readers. */
-function threadKindOf(list: Interaction[], threadKey: string): ThreadKind | null {
-  for (const ix of list) {
-    if (ix.kind) return ix.kind;
-  }
-  return threadKindFromKey(threadKey);
 }
 
 function toAiNoteSignal(
