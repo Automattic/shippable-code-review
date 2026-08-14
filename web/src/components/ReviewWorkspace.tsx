@@ -144,7 +144,11 @@ import {
   filterActiveLineThreads,
 } from "../view";
 import { newReviewerInteractionId, selectIngestSignals } from "../interactions";
-import { blockAnchorForHunkLines } from "../interactionAnchor";
+import {
+  anchorFromInteraction,
+  blockAnchorForHunkLines,
+} from "../interactionAnchor";
+import { threadKindFromKey } from "../interactionKind";
 import type { Anchor } from "../primitives/anchor";
 import {
   getStoredShowInspector,
@@ -1197,7 +1201,7 @@ function ReviewWorkspaceInner({
     const interactionId = newReviewerInteractionId();
     const head = state.interactions[key]?.[0];
     const isFirst = head === undefined;
-    const interaction: Interaction = {
+    const base: Interaction = {
       id: interactionId,
       threadKey: key,
       target: isFirst ? firstTargetForKey(key) : replyTarget(),
@@ -1211,6 +1215,13 @@ function ReviewWorkspaceInner({
       // reply back to the comment (often an agent comment) it answers.
       ...(head ? { parentId: head.id } : {}),
       ...(activeWorktreeSource ? { agentQueueStatus: "pending" } : {}),
+    };
+    // Anchor and kind are otherwise derived only at the persist boundary, so
+    // a comment added here would have nothing to position from until reload.
+    const interaction: Interaction = {
+      ...base,
+      anchor: anchorFromInteraction(base, cs),
+      kind: threadKindFromKey(key),
     };
     const addAction = {
       type: "ADD_INTERACTION" as const,
