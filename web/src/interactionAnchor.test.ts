@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { anchorFromInteraction, hunkLineForAnchor } from "./interactionAnchor";
+import { captureAnchorContext } from "./anchor";
 import { resolveRootAnchor } from "./primitives/anchor";
 import type { Anchor } from "./primitives/anchor";
 import {
@@ -250,8 +251,7 @@ describe("anchorFromInteraction", () => {
 
     expect(anchor && "origin" in anchor && anchor.origin).toEqual({
       type: "dirty",
-      hash: "",
-      context: [],
+      ...captureAnchorContext(lines(), 1),
     });
   });
 
@@ -528,6 +528,63 @@ describe("hunkLineForAnchor without a worktree source", () => {
       hunkId: "cs1/foo.ts#h1",
       loIdx: 1,
       hiIdx: 1,
+    });
+  });
+});
+
+// AI rows are stripped of anchorPath/anchorHash/anchorContext on persist and
+// regenerated from ingest, so on a dirty view they reach originFor with
+// nothing to weld. The dirty variant is a content snapshot; an empty one
+// identifies nothing.
+describe("dirty origin for rows with no stored context", () => {
+  function dirtyCs() {
+    return changeset({ dirty: true });
+  }
+
+  it("captures the context window at derive time for an AI note", () => {
+    const anchor = anchorFromInteraction(
+      interaction({ threadKey: lineNoteReplyKey("cs1/foo.ts#h1", 1), authorRole: "ai" }),
+      dirtyCs(),
+    );
+
+    expect(anchor).toEqual({
+      type: "block",
+      file: "foo.ts",
+      lo: 11,
+      hi: 11,
+      origin: { type: "dirty", ...captureAnchorContext(lines(), 1) },
+    });
+  });
+
+  it("captures at the high end of a range, where the thread renders", () => {
+    const anchor = anchorFromInteraction(
+      interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 3, 4, "c1"), authorRole: "ai" }),
+      dirtyCs(),
+    );
+
+    expect(anchor && "origin" in anchor && anchor.origin).toEqual({
+      type: "dirty",
+      ...captureAnchorContext(lines(), 4),
+    });
+  });
+
+  // A user row carries its own capture from when the comment was written.
+  // That is the real snapshot; re-capturing now would describe today's file.
+  it("prefers a stored capture over a fresh one", () => {
+    const anchor = anchorFromInteraction(
+      interaction({
+        threadKey: lineNoteReplyKey("cs1/foo.ts#h1", 1),
+        originType: "dirty",
+        anchorHash: "storedhash",
+        anchorContext: [{ kind: "context", text: "as it was", oldNo: 1, newNo: 1 }],
+      }),
+      dirtyCs(),
+    );
+
+    expect(anchor && "origin" in anchor && anchor.origin).toEqual({
+      type: "dirty",
+      hash: "storedhash",
+      context: [{ kind: "context", text: "as it was", oldNo: 1, newNo: 1 }],
     });
   });
 });
