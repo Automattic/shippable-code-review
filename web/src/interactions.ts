@@ -16,8 +16,10 @@ import type {
   InteractionIntent,
   ResponseIntent,
   ReviewState,
+  ThreadKind,
 } from "./types";
 import { isAskIntent, isResponseIntent } from "./types";
+import { threadKindFromKey } from "./interactionKind";
 
 /**
  * Mint a fresh reviewer-authored interaction id. Earlier versions used a pure
@@ -148,8 +150,9 @@ export function selectIngestSignals(state: ReviewState): IngestSignals {
   const { byThreadKey } = projectByThread(state);
   for (const [threadKey, list] of Object.entries(byThreadKey)) {
     if (list.length === 0) continue;
+    const kind = threadKindOf(list, threadKey);
 
-    if (threadKey.startsWith("note:")) {
+    if (kind === "annotation") {
       const ai = list.find((ix) => ix.authorRole === "ai");
       if (!ai) continue;
       const lookupKey = threadKey.slice("note:".length); // `${hunkId}:${lineIdx}`
@@ -157,16 +160,16 @@ export function selectIngestSignals(state: ReviewState): IngestSignals {
       continue;
     }
 
-    if (threadKey.startsWith("hunkSummary:")) {
+    if (kind === "summary") {
       const ai = list.find((ix) => ix.authorRole === "ai");
       if (!ai) continue;
       aiSummaryByHunk[threadKey.slice("hunkSummary:".length)] = ai.body;
       continue;
     }
 
-    if (threadKey.startsWith("teammate:")) {
-      // Head of a teammate: thread is the ingest verdict (target !== "reply");
-      // any later entries are replies on the verdict thread.
+    if (kind === "verdict") {
+      // Head of a verdict thread is the ingest verdict (target !== "reply");
+      // any later entries are replies on it.
       const teammate = list.find((ix) => ix.target !== "reply");
       if (!teammate) continue;
       teammateByHunk[threadKey.slice("teammate:".length)] = {
@@ -178,6 +181,18 @@ export function selectIngestSignals(state: ReviewState): IngestSignals {
   }
 
   return { aiNoteByLine, aiSummaryByHunk, teammateByHunk };
+}
+
+/** The thread's kind. Every entry on a thread carries the same one, so the
+ *  first that has it answers for all. Rows stored before the cutover have
+ *  none — those fall back to the key that used to carry it. The lookup keys
+ *  above still come from the key; the anchor takes that over with the rest of
+ *  the position readers. */
+function threadKindOf(list: Interaction[], threadKey: string): ThreadKind | null {
+  for (const ix of list) {
+    if (ix.kind) return ix.kind;
+  }
+  return threadKindFromKey(threadKey);
 }
 
 function toAiNoteSignal(
