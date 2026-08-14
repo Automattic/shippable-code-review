@@ -632,3 +632,49 @@ describe("upsertInteraction anchor dual-write", () => {
   });
 });
 
+describe("upsertInteraction kind dual-write", () => {
+  const ix = {
+    id: "ix-1",
+    threadKey: "user:cs-1/foo.ts#h1:1:c1",
+    target: "line" as const,
+    intent: "comment" as const,
+    author: "alice",
+    authorRole: "user" as const,
+    body: "looks good",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  async function sentFor(over: Partial<Interaction>) {
+    const stub = makeFetch(true, 200, { ok: true });
+    vi.stubGlobal("fetch", stub);
+    await upsertInteraction({ ...ix, ...over }, changeset());
+    const [, init] = stub.mock.calls[0] as [string, RequestInit];
+    return JSON.parse(init.body as string) as Record<string, unknown>;
+  }
+
+  it("derives the kind from the thread key prefix", async () => {
+    expect((await sentFor({})).kind).toBe("comment");
+    expect((await sentFor({ threadKey: "note:cs-1/foo.ts#h1:1" })).kind).toBe("annotation");
+    expect((await sentFor({ threadKey: "hunkSummary:cs-1/foo.ts#h1" })).kind).toBe("summary");
+    expect((await sentFor({ threadKey: "teammate:cs-1/foo.ts#h1" })).kind).toBe("verdict");
+  });
+
+  // A kind already on the interaction is what the caller meant. Re-deriving it
+  // from the key would undo any deliberate change once keys stop carrying one.
+  it("prefers a kind already on the interaction over the key prefix", async () => {
+    expect((await sentFor({ kind: "verdict" })).kind).toBe("verdict");
+  });
+
+  it("sends a null kind for a key shape that carries none", async () => {
+    expect((await sentFor({ threadKey: "agent-detached:a-1" })).kind).toBeNull();
+  });
+
+  // The kind survives a key that no longer resolves — it is a property of the
+  // thread, not of whether the position still exists.
+  it("sends the kind even when the anchor does not resolve", async () => {
+    const sent = await sentFor({ threadKey: "user:cs-1/gone.ts#h9:1:c1" });
+    expect(sent.anchor).toBeNull();
+    expect(sent.kind).toBe("comment");
+  });
+});
+

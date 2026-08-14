@@ -62,6 +62,7 @@ function seedEnqueued(
     authorId: null,
     payload: { anchorPath: "src/foo.ts", anchorLineNo: 10, originSha: "abc123" },
     anchor: null,
+    kind: null,
     ...over,
   };
   upsertInteraction(ix);

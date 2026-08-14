@@ -285,6 +285,60 @@ describe("POST /api/interactions anchor", () => {
   });
 });
 
+describe("POST /api/interactions kind", () => {
+  it("stores each of the four thread kinds", async () => {
+    for (const kind of ["annotation", "summary", "verdict", "comment"]) {
+      await postJson(`${baseUrl}/api/interactions`,
+        makeInteraction({ id: `ix-${kind}`, kind }));
+    }
+
+    const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
+    const byId = Object.fromEntries(
+      body.interactions.map((i: { id: string; kind: string }) => [i.id, i.kind]),
+    );
+    expect(byId).toEqual({
+      "ix-annotation": "annotation",
+      "ix-summary": "summary",
+      "ix-verdict": "verdict",
+      "ix-comment": "comment",
+    });
+  });
+
+  it("stores a null kind when the client sends none", async () => {
+    await postJson(`${baseUrl}/api/interactions`, makeInteraction());
+
+    const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
+    expect(body.interactions[0].kind).toBeNull();
+  });
+
+  // The column is a closed vocabulary. An unknown value is dropped rather than
+  // stored, so a reader never has to handle a kind that isn't a ThreadKind.
+  it("drops a kind outside the vocabulary", async () => {
+    const { status } = await postJson(`${baseUrl}/api/interactions`,
+      makeInteraction({ kind: "note" }));
+
+    expect(status).toBe(200);
+    const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
+    expect(body.interactions[0].kind).toBeNull();
+  });
+
+  it("drops a non-string kind", async () => {
+    await postJson(`${baseUrl}/api/interactions`, makeInteraction({ kind: { k: "comment" } }));
+
+    const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
+    expect(body.interactions[0].kind).toBeNull();
+  });
+
+  it("replaces the stored kind when the same id is re-posted", async () => {
+    await postJson(`${baseUrl}/api/interactions`, makeInteraction({ kind: "annotation" }));
+    await postJson(`${baseUrl}/api/interactions`, makeInteraction({ kind: "verdict" }));
+
+    const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
+    expect(body.interactions).toHaveLength(1);
+    expect(body.interactions[0].kind).toBe("verdict");
+  });
+});
+
 describe("POST /api/interactions/enqueue", () => {
   it("returns 400 on invalid JSON", async () => {
     const res = await fetch(`${baseUrl}/api/interactions/enqueue`, {

@@ -4,8 +4,9 @@
 
 import { getJson, postJson, deleteJson } from "./apiClient";
 import { anchorFromInteraction } from "./interactionAnchor";
+import { threadKindFromKey } from "./interactionKind";
 import type { Anchor } from "./primitives/anchor";
-import type { ChangeSet, Interaction } from "./types";
+import type { ChangeSet, Interaction, ThreadKind } from "./types";
 
 // Server shape returned by GET /api/interactions. Mirrors StoredInteraction
 // from server/src/db/interaction-store.ts — kept local to avoid a shared
@@ -24,6 +25,7 @@ interface StoredInteraction {
   agentQueueStatus: "pending" | "delivered" | null;
   payload: Record<string, unknown>;
   anchor: Anchor | null;
+  kind: ThreadKind | null;
 }
 
 // Map a server row → web Interaction. The server stores optional fields
@@ -53,6 +55,7 @@ function storedToInteraction(row: StoredInteraction): Interaction {
     // columns above. Revisit if payload scope expands beyond that allowlist.
     ...row.payload,
     anchor: row.anchor ?? null,
+    kind: row.kind ?? null,
   } as Interaction;
 }
 
@@ -129,6 +132,9 @@ export async function upsertInteraction(
     ...interaction,
     changesetId: changeset.id,
     anchor: anchorFromInteraction(interaction, changeset),
+    // A kind already on the interaction wins: re-deriving from the key would
+    // undo a deliberate change once keys stop carrying one.
+    kind: interaction.kind ?? threadKindFromKey(interaction.threadKey),
     ...(worktreePath ? { worktreePath } : {}),
   });
 }

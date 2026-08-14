@@ -624,6 +624,12 @@ export interface Interaction {
    *  the agent channel can link a reply to the comment it answers. */
   parentId?: string;
 
+  /** What the thread is — annotation / summary / verdict / comment. Carried by
+   *  the `threadKey` prefix until the cutover; derived at the persist boundary
+   *  during the expand phase. Null on rows stored before it, and on key shapes
+   *  that carry no kind (`agent-detached:`). */
+  kind?: ThreadKind | null;
+
   /** Typed position, derived from `threadKey` at the persist boundary. Expand
    *  phase: written and read back, but `threadKey` is still what positions the
    *  UI. Null on rows stored before the cutover, and on any whose key no longer
