@@ -160,6 +160,43 @@ exercise it in the browser before merge, not just in tests.
   guaranteed to run before any anchor read, which would make the empty snapshot
   unreachable and this unnecessary.
 
+## Decided in implementation (2026-08-14, readers switch)
+
+- **Thread *kind* needed its own field.** `threadKey` encoded three things —
+  position, identity, and kind (the `note:`/`hunkSummary:`/`teammate:`/`user:`
+  prefix). Anchors replace position and a minted id replaces identity, but kind
+  is underivable: an AI annotation and a human comment on the same line anchor
+  identically, and on a one-line hunk so does a summary. `ThreadKind =
+  annotation | summary | verdict | comment` on `Interaction`, column `kind` in
+  v8, derived from the key at the persist boundary for rows written before it.
+- **Three-tier position resolution, in this order:** the thread's own block
+  anchor → the draft's anchor → the key. A reply's `{type:"interaction"}`
+  anchor makes no positioning claim and is skipped past; a *block* anchor
+  decides **even when it resolves to nothing** — the thread's position is gone
+  and the key's is no fresher, so falling back there invents one.
+- **The reload pass has to move anchors, not just keys.** `reloadChangeset`
+  rewrites a thread's key to where its content ended up; with readers on
+  anchors, leaving the anchor behind renders the thread at its old position.
+  The moved anchor's origin is re-derived from the *new* changeset: lo/hi are
+  in its coordinates now, and the origin is what says which side they read.
+- **Gaps found while characterising readers** (each had zero coverage before):
+  - a range comment has never lit the gutter glyph — preserved, worth fixing
+    separately;
+  - `blockFile:` threads rendered on no surface at all; anchor routing puts
+    them on the file-line surface, where the `userFile:` ones already were;
+  - `selectIngestSignals` read across every changeset, not the one on screen.
+- **Still key-shaped, and can only go at contract:** the `commentThreadSpan`
+  key fallback; `firstTargetForKey`/`replyTarget` (they compute `target`, which
+  contract deletes); `reloadChangeset`'s own `rekey`; and `persist.ts`'s draft
+  pruning — a persisted draft is a bare `key → body` pair with no interaction
+  behind it, so it has no anchor to route through. **Contract must give drafts
+  a stored anchor or they will all be pruned on load.**
+- **Socket suites cannot run in the agent sandbox.** `listen EPERM` on
+  127.0.0.1, so all 7 HTTP-binding server suites (60 tests, including
+  `interaction-endpoints.test.ts`) time out at 10s. They need a run outside it;
+  everything else — server typecheck, 570 server unit tests, the web suite,
+  lint, build — is green.
+
 ## Direction: drop pasted-diff support
 
 Decided 2026-08-14, **not step 5 work**. Paste is the only source with no shas,
