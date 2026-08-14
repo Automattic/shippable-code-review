@@ -923,7 +923,23 @@ function reloadChangeset(
       const matchedHunk = targetFile.hunks[match.hunkIdx];
       const newKey = rekey(parsed, matchedHunk.id, match.lineIdx, matchedHunk.lines.length);
       const merged = nextInteractions[newKey] ?? [];
-      nextInteractions[newKey] = [...merged, ...list];
+      // The thread moved, so its anchor has to move with it — every reader
+      // asks the anchor first and would otherwise position the thread where
+      // its content used to be. The origin is re-derived from the new
+      // changeset rather than kept from the payload: the lo/hi are in the new
+      // changeset's coordinates now, and the origin is what says which side
+      // they read against.
+      const moved = list.map((ix) => {
+        const withKey = { ...ix, threadKey: newKey };
+        return {
+          ...withKey,
+          anchor: anchorFromInteraction(
+            { ...withKey, originSha: undefined, originType: undefined },
+            cs,
+          ),
+        };
+      });
+      nextInteractions[newKey] = [...merged, ...moved];
       continue;
     }
 

@@ -1103,20 +1103,24 @@ describe("RELOAD_CHANGESET", () => {
     let s = initialState([cs]);
     const key = userCommentKey(hunkId, lineIdx, "c1");
     const cap = captureAnchorContext(file.hunks[0].lines, lineIdx);
-    s = reducer(
-      s,
-      addReplyAction(s, key, {
-        id: "r1",
-        author: "you",
-        body: "yo",
-        createdAt: "t",
-        anchorPath: filePath,
-        anchorContext: cap.context,
-        anchorHash: cap.hash,
-        originSha: csId,
-        originType: "committed",
-      }),
-    );
+    const ix = mkUserInteraction(key, true, {
+      id: "r1",
+      author: "you",
+      body: "yo",
+      createdAt: "t",
+      anchorPath: filePath,
+      anchorContext: cap.context,
+      anchorHash: cap.hash,
+      originSha: csId,
+      originType: "committed",
+    });
+    // ReviewWorkspace stamps the anchor before dispatching; without it the
+    // fixture would exercise the key fallback rather than the anchor path.
+    s = reducer(s, {
+      type: "ADD_INTERACTION",
+      targetKey: key,
+      interaction: { ...ix, anchor: anchorFromInteraction(ix, cs) },
+    });
     return { state: s, key };
   }
 
@@ -1167,6 +1171,84 @@ describe("RELOAD_CHANGESET", () => {
     });
     expect(Object.keys(viewReplies(s))).toEqual([`user:f1-new#h1:4:c1`]);
     expect(viewDetached(s)).toEqual([]);
+  });
+
+  it("moves the thread's anchor to where the content ended up", () => {
+    const { state } = startWithReply(
+      "cs-old", "f1", "f1.ts", "f1#h1", ["a", "b", "anchor", "c", "d"], 2,
+    );
+    // "anchor" was file line 3; two lines prepended put it at 5.
+    expect(state.interactions[`user:f1#h1:2:c1`][0].anchor).toMatchObject({
+      type: "block", file: "f1.ts", lo: 3, hi: 3,
+    });
+    const reloaded = makeChangeset("cs-new", [
+      makeReloadFile("f1-new", "f1.ts", "f1-new#h1", [
+        "noise1", "noise2", "a", "b", "anchor", "c", "d",
+      ]),
+    ]);
+    const s = reducer(state, {
+      type: "RELOAD_CHANGESET",
+      prevChangesetId: "cs-old",
+      changeset: reloaded,
+    });
+    expect(s.interactions[`user:f1-new#h1:4:c1`][0].anchor).toMatchObject({
+      type: "block", file: "f1.ts", lo: 5, hi: 5,
+    });
+  });
+
+  it("seats the moved thread's stop at its new line", () => {
+    // The consequence of a stale anchor: every reader positions from it, so
+    // the thread would render two lines above where its content went.
+    const { state } = startWithReply(
+      "cs-old", "f1", "f1.ts", "f1#h1", ["a", "b", "anchor", "c", "d"], 2,
+    );
+    const reloaded = makeChangeset("cs-new", [
+      makeReloadFile("f1-new", "f1.ts", "f1-new#h1", [
+        "noise1", "noise2", "a", "b", "anchor", "c", "d",
+      ]),
+    ]);
+    const s = reducer(state, {
+      type: "RELOAD_CHANGESET",
+      prevChangesetId: "cs-old",
+      changeset: reloaded,
+    });
+    expect(buildCommentStops(reloaded, s.interactions)).toEqual([
+      { fileId: "f1-new", hunkId: "f1-new#h1", lineIdx: 4 },
+    ]);
+  });
+
+  it("keeps a reply's anchor pointed at its parent across a reload", () => {
+    const { state, key } = startWithReply(
+      "cs-old", "f1", "f1.ts", "f1#h1", ["a", "b", "anchor", "c", "d"], 2,
+    );
+    const withReply = reducer(state, {
+      type: "ADD_INTERACTION",
+      targetKey: key,
+      interaction: {
+        ...state.interactions[key][0],
+        id: "r2",
+        target: "reply",
+        parentId: "r1",
+        anchor: { type: "interaction", interactionId: "r1" },
+      },
+    });
+    const reloaded = makeChangeset("cs-new", [
+      makeReloadFile("f1-new", "f1.ts", "f1-new#h1", [
+        "noise1", "noise2", "a", "b", "anchor", "c", "d",
+      ]),
+    ]);
+    const s = reducer(withReply, {
+      type: "RELOAD_CHANGESET",
+      prevChangesetId: "cs-old",
+      changeset: reloaded,
+    });
+    const list = s.interactions[`user:f1-new#h1:4:c1`];
+    expect(list.map((ix) => ix.anchor)).toEqual([
+      // Origin is the changeset the new lo/hi are coordinates in, not the one
+      // the comment was written against.
+      { type: "block", file: "f1.ts", lo: 5, hi: 5, origin: { type: "committed", sha: "cs-new" } },
+      { type: "interaction", interactionId: "r1" },
+    ]);
   });
 
   it("detaches the reply when its anchor is rewritten beyond recognition", () => {
