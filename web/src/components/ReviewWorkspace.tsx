@@ -144,6 +144,8 @@ import {
   filterActiveLineThreads,
 } from "../view";
 import { newReviewerInteractionId, selectIngestSignals } from "../interactions";
+import { blockAnchorForHunkLines } from "../interactionAnchor";
+import type { Anchor } from "../primitives/anchor";
 import {
   getStoredShowInspector,
   persistShowInspector,
@@ -293,7 +295,14 @@ function ReviewWorkspaceInner({
     source: string;
   } | null>(null);
   const [showPlan, setShowPlan] = useState(true);
-  const [draftingKey, setDraftingKey] = useState<string | null>(null);
+  // The in-progress draft. It carries its own anchor because no interaction
+  // exists yet to carry one, and `isRange` because whether the reviewer
+  // selected a range is intent, not something a collapsed span can report.
+  const [draft, setDraft] = useState<
+    { key: string; anchor: Anchor | null; isRange: boolean } | null
+  >(null);
+  const draftingKey = draft?.key ?? null;
+  const draftAnchor = draft?.anchor ?? null;
   const [showPicker, setShowPicker] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
@@ -684,24 +693,25 @@ function ReviewWorkspaceInner({
   // when a multi-line selection is live on the cursor's hunk, a line key
   // otherwise. Each call mints a fresh id so every "+ comment" / `c`
   // press opens its own thread rather than reopening the last one.
-  function newCommentKey(): string {
+  function newCommentDraft() {
     const sel = state.selection;
-    return sel && sel.hunkId === state.cursor.hunkId && sel.anchor !== sel.head
-      ? blockCommentKey(
-          sel.hunkId,
-          Math.min(sel.anchor, sel.head),
-          Math.max(sel.anchor, sel.head),
-          mintCommentId(),
-        )
-      : userCommentKey(
-          state.cursor.hunkId,
-          state.cursor.lineIdx,
-          mintCommentId(),
-        );
+    const isRange =
+      !!sel && sel.hunkId === state.cursor.hunkId && sel.anchor !== sel.head;
+    const hunkId = isRange ? sel!.hunkId : state.cursor.hunkId;
+    const loIdx = isRange ? Math.min(sel!.anchor, sel!.head) : state.cursor.lineIdx;
+    const hiIdx = isRange ? Math.max(sel!.anchor, sel!.head) : state.cursor.lineIdx;
+    const key = isRange
+      ? blockCommentKey(hunkId, loIdx, hiIdx, mintCommentId())
+      : userCommentKey(hunkId, loIdx, mintCommentId());
+    return {
+      key,
+      anchor: blockAnchorForHunkLines(cs, hunkId, loIdx, hiIdx),
+      isRange,
+    };
   }
 
   function runAction(action: ActionId) {
-    const preserveSelection = draftingKey?.startsWith("block:") ?? false;
+    const preserveSelection = draft?.isRange ?? false;
     switch (action) {
       case "MOVE_LINE_DOWN":
         dispatch({ type: "MOVE_LINE", delta: 1, preserveSelection });
@@ -791,12 +801,19 @@ function ReviewWorkspaceInner({
         break;
       }
       case "START_REPLY":
-        setDraftingKey(
-          lineNoteReplyKey(state.cursor.hunkId, state.cursor.lineIdx),
-        );
+        setDraft({
+          key: lineNoteReplyKey(state.cursor.hunkId, state.cursor.lineIdx),
+          anchor: blockAnchorForHunkLines(
+            cs,
+            state.cursor.hunkId,
+            state.cursor.lineIdx,
+            state.cursor.lineIdx,
+          ),
+          isRange: false,
+        });
         break;
       case "START_COMMENT":
-        setDraftingKey(newCommentKey());
+        setDraft(newCommentDraft());
         break;
       case "ACCEPT_GUIDE": {
         if (!suggestion) break;
@@ -1142,6 +1159,7 @@ function ReviewWorkspaceInner({
   const inspectorViewModel = buildInspectorViewModel({
     file,
     changeset: cs,
+    draftAnchor,
     hunk,
     line,
     cursor: state.cursor,
@@ -1167,9 +1185,10 @@ function ReviewWorkspaceInner({
   const handleToggleAck = (hunkId: string, lineIdx: number) =>
     dispatch({ type: "TOGGLE_ACK", hunkId, lineIdx });
 
-  const handleStartDraft = (key: string) => setDraftingKey(key);
-  const handleStartNewComment = () => setDraftingKey(newCommentKey());
-  const handleCloseDraft = () => setDraftingKey(null);
+  const handleStartDraft = (key: string) =>
+    setDraft({ key, anchor: null, isRange: false });
+  const handleStartNewComment = () => setDraft(newCommentDraft());
+  const handleCloseDraft = () => setDraft(null);
   const handleChangeDraft = (key: string, body: string) =>
     setDrafts((prev) => ({ ...prev, [key]: body }));
 
@@ -1209,7 +1228,7 @@ function ReviewWorkspaceInner({
       delete next[key];
       return next;
     });
-    setDraftingKey(null);
+    setDraft(null);
     if (activeWorktreeSource) {
       const worktreePath = activeWorktreeSource.worktreePath;
       upsertInteraction(interaction, cs, worktreePath)
@@ -1396,13 +1415,13 @@ function ReviewWorkspaceInner({
         });
         break;
       case "start-draft":
-        setDraftingKey(action.key);
+        handleStartDraft(action.key);
         break;
       case "start-new-comment":
         handleStartNewComment();
         break;
       case "close-draft":
-        setDraftingKey(null);
+        setDraft(null);
         break;
       case "submit-reply":
         handleSubmitReply(action.key, action.body);
@@ -1631,6 +1650,7 @@ function ReviewWorkspaceInner({
       buildLineThreadsProjection({
         hunks: file.hunks,
         changeset: cs,
+        draftAnchor,
         cursor: state.cursor,
         acked: ackedSet,
         replies: state.interactions,

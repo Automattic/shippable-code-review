@@ -117,6 +117,36 @@ function indicesFor(parsed: ParsedReplyKey, hunk: Hunk): [number, number] {
  * longer has, so the caller can leave the row un-anchored rather than invent a
  * position.
  */
+/**
+ * The anchor for a span of hunk lines, with no interaction involved. The draft
+ * entry points need one before a comment exists to derive it from; this and
+ * `anchorFromInteraction` share `spanFor`/`originFor`, so a draft and the
+ * comment it becomes land in the same place.
+ */
+export function blockAnchorForHunkLines(
+  cs: ChangeSet,
+  hunkId: string,
+  loIdx: number,
+  hiIdx: number,
+): Anchor | null {
+  const found = findHunk(cs, hunkId);
+  if (!found) return null;
+  const span = spanFor(found.hunk.lines, loIdx, hiIdx);
+  if (!span) return null;
+  return {
+    type: "block",
+    file: found.path,
+    lo: span.lo,
+    hi: span.hi,
+    origin: originFor(
+      { originSha: undefined, originType: undefined } as Interaction,
+      cs,
+      span.side,
+      captureAnchorContext(found.hunk.lines, hiIdx),
+    ),
+  };
+}
+
 export function anchorFromInteraction(ix: Interaction, cs: ChangeSet): Anchor | null {
   // A reply is positioned by what it answers, not by the code — the thread head
   // owns the code anchor and `resolveRootAnchor` walks up to it.

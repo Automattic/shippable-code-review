@@ -271,6 +271,7 @@ describe("buildInspectorViewModel userCommentRows", () => {
       acked: new Set(),
       replies,
       draftingKey: null,
+      draftAnchor: null,
     }).userCommentRows;
   }
 
@@ -293,6 +294,7 @@ describe("buildInspectorViewModel userCommentRows", () => {
         }],
       },
       draftingKey: null,
+      draftAnchor: null,
     });
     expect(vm.userCommentRows.map((r) => [r.threadKey, r.lineIdx])).toEqual([[key, 2]]);
   });
@@ -371,6 +373,7 @@ describe("buildLineThreadsProjection", () => {
       acked: new Set(),
       replies,
       draftingKey: null,
+      draftAnchor: null,
       signals,
     });
   }
@@ -444,9 +447,46 @@ describe("buildLineThreadsProjection", () => {
     expect(entries).toEqual([]);
   });
 
-  // A draft has no interaction yet, so nothing carries an anchor for it. It is
-  // the one case still positioned from the key.
-  it("positions a draft with no messages from its key", () => {
+  // The draft carries its own anchor because no interaction exists yet to
+  // carry one. Key says line 0; the draft's anchor says newNo 12, i.e. line 2.
+  it("positions a draft from the anchor it carries, not from its key", () => {
+    const key = userCommentKey(HUNK_A, 0, "draft");
+    const entries = buildLineThreadsProjection({
+      hunks,
+      changeset: projCs,
+      cursor,
+      acked: new Set(),
+      replies: {},
+      draftingKey: key,
+      draftAnchor: { type: "block", file: "web/src/state.ts", lo: 12, hi: 12,
+                     origin: { type: "committed", sha: "cs1" } },
+    });
+    expect(entries.find((e) => e.lineIdx === 2)?.userCommentRows.map((r) => r.isDrafting))
+      .toEqual([true]);
+    expect(entries.find((e) => e.lineIdx === 0)).toBeUndefined();
+  });
+
+  it("positions a range draft under its last line, carrying the range fields", () => {
+    const key = blockCommentKey(HUNK_A, 0, 1, "draft");
+    const entries = buildLineThreadsProjection({
+      hunks,
+      changeset: projCs,
+      cursor,
+      acked: new Set(),
+      replies: {},
+      draftingKey: key,
+      draftAnchor: { type: "block", file: "web/src/state.ts", lo: 10, hi: 12,
+                     origin: { type: "committed", sha: "cs1" } },
+    });
+    const row = entries.find((e) => e.lineIdx === 2)?.userCommentRows[0];
+    expect(row?.rangeHiLineIdx).toBe(2);
+    expect(row?.isDrafting).toBe(true);
+  });
+
+  // A locally-added interaction hasn't crossed the persist boundary that
+  // derives an anchor, so it has none until the next load — the key still
+  // has to answer for it.
+  it("positions a draft with no messages and no anchor from its key", () => {
     const key = userCommentKey(HUNK_A, 2, "draft");
     const entries = buildLineThreadsProjection({
       hunks,
@@ -455,6 +495,7 @@ describe("buildLineThreadsProjection", () => {
       acked: new Set(),
       replies: {},
       draftingKey: key,
+      draftAnchor: null,
     });
     expect(entries.find((e) => e.lineIdx === 2)?.userCommentRows.map((r) => r.isDrafting))
       .toEqual([true]);
@@ -515,6 +556,7 @@ describe("buildLineThreadsProjection", () => {
       acked: new Set(),
       replies: { [draftKey]: [] },
       draftingKey: draftKey,
+      draftAnchor: null,
     });
     expect(entries).toHaveLength(0);
   });
@@ -528,6 +570,7 @@ describe("buildLineThreadsProjection", () => {
       acked: new Set(),
       replies: { [draftKey]: [reply("a")] },
       draftingKey: draftKey,
+      draftAnchor: null,
     });
     const line0 = entries.find((e) => e.hunkId === HUNK_A && e.lineIdx === 0);
     expect(line0?.userCommentRows.map((r) => r.threadKey)).toEqual([draftKey]);
@@ -542,6 +585,7 @@ describe("buildLineThreadsProjection", () => {
       acked: new Set(),
       replies: { [draftKey]: [] },
       draftingKey: draftKey,
+      draftAnchor: null,
     });
     const line2 = entries.find((e) => e.hunkId === HUNK_A && e.lineIdx === 2);
     expect(line2?.userCommentRows.map((r) => r.threadKey)).toEqual([draftKey]);
@@ -606,6 +650,7 @@ describe("filterActiveLineThreads", () => {
       acked: new Set(),
       replies: { [blockKey]: [reply("a")], [lineKey]: [reply("b")] },
       draftingKey: null,
+      draftAnchor: null,
     });
 
     // The block row's isCurrent is true (cursor within range); the line
@@ -640,6 +685,7 @@ describe("filterActiveLineThreads", () => {
       acked: new Set(),
       replies: { [lineKey]: [reply("b")] },
       draftingKey: null,
+      draftAnchor: null,
     });
     expect(filterActiveLineThreads(projection)).toEqual([]);
   });
@@ -935,6 +981,7 @@ describe("buildInspectorViewModel fileLineThreads", () => {
       acked: new Set(),
       replies: { [userFileCommentKey("f1", 2)]: [agentFileReply("ag1")] },
       draftingKey: null,
+      draftAnchor: null,
     });
     expect(vm.detachedThreads).toEqual([]);
     expect(vm.fileLineThreads).toHaveLength(1);
@@ -956,6 +1003,7 @@ describe("buildInspectorViewModel fileLineThreads", () => {
       acked: new Set(),
       replies: { [userFileCommentKey("other", 2)]: [agentFileReply("ag2")] },
       draftingKey: null,
+      draftAnchor: null,
     });
     expect(vm.fileLineThreads).toEqual([]);
   });

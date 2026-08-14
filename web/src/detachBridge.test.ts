@@ -158,6 +158,7 @@ function makeInspectorSnapshot(
       acked: new Set(),
       replies: {},
       draftingKey,
+      draftAnchor: null,
     }),
     commentCount,
     lineHasAiNote: false,

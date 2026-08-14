@@ -6,6 +6,7 @@
  * and render it without computing anything.
  */
 
+import type { Anchor } from "./primitives/anchor";
 import type {
   ChangeSet,
   DiffFile,
@@ -1027,6 +1028,9 @@ export interface BuildInspectorViewModelArgs {
   replies: Record<string, Interaction[]>;
   /** The reply key currently being drafted, or null. */
   draftingKey: string | null;
+  /** Where the in-progress draft sits. A draft has no interaction yet, so
+   *  nothing else carries an anchor for it. Null when nothing is drafting. */
+  draftAnchor: Anchor | null;
   /**
    * AI per-line / per-hunk + teammate signals, built by
    * `selectIngestSignals(state)`. Defaults to empty when callers haven't
@@ -1128,13 +1132,17 @@ interface HunkSpan {
 }
 
 /**
- * Where a comment thread sits, in hunk coordinates. Real threads resolve
- * through their anchor. A draft has no interaction yet, so nothing carries an
- * anchor for it — that case still reads the key, and is the last thing doing
- * so; it goes when the draft carries an anchor of its own.
+ * Where a comment thread sits, in hunk coordinates. In order: the anchor on
+ * the thread's first interaction; the anchor a draft carries, since a draft
+ * has no interaction yet; failing both, the key.
+ *
+ * The key fallback is still load-bearing — an interaction added locally hasn't
+ * been through the persist boundary that derives an anchor, so it has none
+ * until the next load. Drop it once the reducer stamps one at creation.
  */
 function commentThreadSpan(
   list: Interaction[] | undefined,
+  draftAnchor: Anchor | null,
   threadKey: string,
   changeset: ChangeSet,
 ): HunkSpan | null {
@@ -1142,6 +1150,7 @@ function commentThreadSpan(
     if (!ix.anchor) continue;
     return hunkLineForAnchor(ix.anchor, changeset);
   }
+  if (draftAnchor) return hunkLineForAnchor(draftAnchor, changeset);
   const parsed = parseReplyKey(threadKey);
   if (!parsed || (parsed.kind !== "user" && parsed.kind !== "block")) return null;
   return parsed.kind === "user"
@@ -1158,6 +1167,7 @@ export function buildInspectorViewModel({
   acked,
   replies,
   draftingKey,
+  draftAnchor,
   signals,
   detachedInteractions = [],
 }: BuildInspectorViewModelArgs): InspectorViewModel {
@@ -1240,13 +1250,16 @@ export function buildInspectorViewModel({
   // messages yet. It drives the cursor-line stub, not a normal row, so the
   // "+ comment" CTA collapses into a composer. Block/line drafts with
   // messages, or drafts on other lines, are ordinary threads below.
-  const draftParsed = draftingKey ? parseReplyKey(draftingKey) : null;
+  const draftSpan = draftingKey
+    ? commentThreadSpan(replies[draftingKey], draftAnchor, draftingKey, changeset)
+    : null;
   const isNewCommentDraft =
-    !!draftParsed &&
-    draftParsed.kind === "user" &&
-    draftParsed.hunkId === hunk.id &&
-    draftParsed.lineIdx === cursor.lineIdx &&
-    (replies[draftingKey!]?.length ?? 0) === 0;
+    !!draftingKey &&
+    !!draftSpan &&
+    draftSpan.loIdx === draftSpan.hiIdx &&
+    draftSpan.hunkId === hunk.id &&
+    draftSpan.loIdx === cursor.lineIdx &&
+    (replies[draftingKey]?.length ?? 0) === 0;
 
   // Every `user:`/`block:` thread anchored in this hunk — prefix-scan
   // `replies` (and any in-progress `draftingKey`), since the id segment
@@ -1262,7 +1275,12 @@ export function buildInspectorViewModel({
   const userCommentRows: UserCommentRowItem[] = [];
   for (const key of threadKeys) {
     if (threadKindOf(replies[key] ?? [], key) !== "comment") continue;
-    const span = commentThreadSpan(replies[key], key, changeset);
+    const span = commentThreadSpan(
+      replies[key],
+      key === draftingKey ? draftAnchor : null,
+      key,
+      changeset,
+    );
     if (!span || span.hunkId !== hunk.id) continue;
     userCommentRows.push(buildUserCommentRow(span, hunk, key, rowCtx));
   }
@@ -1447,6 +1465,9 @@ export interface BuildLineThreadsProjectionArgs {
   acked: Set<string>;
   replies: Record<string, Interaction[]>;
   draftingKey: string | null;
+  /** Where the in-progress draft sits. A draft has no interaction yet, so
+   *  nothing else carries an anchor for it. Null when nothing is drafting. */
+  draftAnchor: Anchor | null;
   signals?: IngestSignals;
 }
 
@@ -1463,6 +1484,7 @@ export function buildLineThreadsProjection({
   acked,
   replies,
   draftingKey,
+  draftAnchor,
   signals,
 }: BuildLineThreadsProjectionArgs): LineThreadsProjection {
   const aiNoteByLine = signals?.aiNoteByLine ?? {};
@@ -1507,18 +1529,26 @@ export function buildLineThreadsProjection({
   // composer (sourced from the cursor InspectorViewModel), not an ordinary
   // row — including it here would render a stray empty card. Mirrors
   // `buildInspectorViewModel`'s `isNewCommentDraft` exclusion.
-  const draftParsed = draftingKey ? parseReplyKey(draftingKey) : null;
+  const draftSpan = draftingKey
+    ? commentThreadSpan(replies[draftingKey], draftAnchor, draftingKey, changeset)
+    : null;
   const isNewCommentDraft =
-    !!draftParsed &&
-    draftParsed.kind === "user" &&
-    draftParsed.hunkId === cursor.hunkId &&
-    draftParsed.lineIdx === cursor.lineIdx &&
-    (replies[draftingKey!]?.length ?? 0) === 0;
+    !!draftingKey &&
+    !!draftSpan &&
+    draftSpan.loIdx === draftSpan.hiIdx &&
+    draftSpan.hunkId === cursor.hunkId &&
+    draftSpan.loIdx === cursor.lineIdx &&
+    (replies[draftingKey]?.length ?? 0) === 0;
   if (draftingKey && !isNewCommentDraft) threadKeys.add(draftingKey);
 
   for (const key of threadKeys) {
     if (threadKindOf(replies[key] ?? [], key) !== "comment") continue;
-    const span = commentThreadSpan(replies[key], key, changeset);
+    const span = commentThreadSpan(
+      replies[key],
+      key === draftingKey ? draftAnchor : null,
+      key,
+      changeset,
+    );
     if (!span) continue;
     const hunk = hunkById.get(span.hunkId);
     if (!hunk) continue;

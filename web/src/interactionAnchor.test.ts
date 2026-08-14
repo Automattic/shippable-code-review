@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { anchorFromInteraction, hunkLineForAnchor } from "./interactionAnchor";
+import {
+  anchorFromInteraction,
+  blockAnchorForHunkLines,
+  hunkLineForAnchor,
+} from "./interactionAnchor";
 import { captureAnchorContext } from "./anchor";
 import { resolveRootAnchor } from "./primitives/anchor";
 import type { Anchor } from "./primitives/anchor";
@@ -586,5 +590,59 @@ describe("dirty origin for rows with no stored context", () => {
       hash: "storedhash",
       context: [{ kind: "context", text: "as it was", oldNo: 1, newNo: 1 }],
     });
+  });
+});
+
+describe("blockAnchorForHunkLines", () => {
+  it("anchors a single added line to the head side", () => {
+    const a = blockAnchorForHunkLines(changeset(), "cs1/foo.ts#h1", 1, 1);
+    expect(a).toEqual({
+      type: "block",
+      file: "foo.ts",
+      lo: 11,
+      hi: 11,
+      origin: { type: "committed", sha: "abc1230000000000" },
+    });
+  });
+
+  it("anchors a range across its head-side endpoints", () => {
+    const a = blockAnchorForHunkLines(changeset(), "cs1/foo.ts#h1", 0, 3);
+    expect(a).toMatchObject({ type: "block", lo: 10, hi: 12 });
+  });
+
+  // A deletion-only span has no head-side numbers, so it reads against base —
+  // and the base sha is what marks it as such.
+  it("anchors a deleted line to the base side", () => {
+    const a = blockAnchorForHunkLines(changeset(), "cs1/foo.ts#h1", 2, 2);
+    expect(a).toMatchObject({ type: "block", lo: 11, hi: 11 });
+    expect((a as { origin: { sha: string } }).origin.sha).toBe("def4560000000000");
+  });
+
+  // A pasted diff has no shas at all; a base-side span falls back to git
+  // parent notation so it can't collide with the head line of the same number.
+  it("anchors a deleted line to <id>^ on a shaless changeset", () => {
+    const cs = { ...changeset(), worktreeSource: undefined };
+    const a = blockAnchorForHunkLines(cs, "cs1/foo.ts#h1", 2, 2);
+    expect((a as { origin: { sha: string } }).origin.sha).toBe("cs1^");
+  });
+
+  it("returns null for a hunk this changeset does not have", () => {
+    expect(blockAnchorForHunkLines(changeset(), "cs1/foo.ts#gone", 0, 0)).toBeNull();
+  });
+
+  it("returns null for an out-of-range span", () => {
+    expect(blockAnchorForHunkLines(changeset(), "cs1/foo.ts#h1", 99, 99)).toBeNull();
+  });
+
+  // The draft entry points build an anchor this way and the persist boundary
+  // builds one from the key; a comment must not move between the two.
+  it("agrees with the anchor derived from the equivalent thread key", () => {
+    const cs = changeset();
+    const viaKey = anchorFromInteraction(
+      interaction({ threadKey: userCommentKey("cs1/foo.ts#h1", 1, "c1") }),
+      cs,
+    );
+    const viaLines = blockAnchorForHunkLines(cs, "cs1/foo.ts#h1", 1, 1);
+    expect(viaLines).toEqual(viaKey);
   });
 });
