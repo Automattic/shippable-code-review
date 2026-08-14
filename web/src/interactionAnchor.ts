@@ -1,3 +1,4 @@
+import { captureAnchorContext } from "./anchor";
 import { parseReplyKey } from "./types";
 import type { Anchor, BlockOrigin } from "./primitives/anchor";
 import type { ChangeSet, DiffLine, Hunk, Interaction, ParsedReplyKey } from "./types";
@@ -38,7 +39,12 @@ function spanFor(lines: DiffLine[], loIdx: number, hiIdx: number): Span | null {
  * `originSha`/`originType` from the payload; AI rows are stripped on persist and
  * regenerated from ingest, so they take the changeset's own provenance.
  */
-function originFor(ix: Interaction, cs: ChangeSet, side: "base" | "head"): BlockOrigin {
+function originFor(
+  ix: Interaction,
+  cs: ChangeSet,
+  side: "base" | "head",
+  capture: { hash: string; context: DiffLine[] } | null,
+): BlockOrigin {
   const wt = cs.worktreeSource;
   // `commitSha` is the sha of the view that was loaded, which is what an anchor
   // has to record. Not `state.sha` — that's the live-reload probe and always
@@ -66,11 +72,18 @@ function originFor(ix: Interaction, cs: ChangeSet, side: "base" | "head"): Block
     (!ix.originSha && wt?.dirty) ||
     sha.startsWith("dirty:");
   if (dirty) {
-    return {
-      type: "dirty",
-      hash: ix.anchorHash ?? "",
-      context: ix.anchorContext ?? [],
-    };
+    // A stored capture is the snapshot from when the comment was written —
+    // the real one. AI rows are stripped of theirs on persist and regenerated
+    // from ingest, so they arrive with nothing and take a fresh capture; an
+    // empty snapshot would identify no content at all.
+    if (ix.anchorHash !== undefined || ix.anchorContext !== undefined) {
+      return {
+        type: "dirty",
+        hash: ix.anchorHash ?? "",
+        context: ix.anchorContext ?? [],
+      };
+    }
+    return { type: "dirty", hash: capture?.hash ?? "", context: capture?.context ?? [] };
   }
   return { type: "committed", sha };
 }
@@ -128,7 +141,8 @@ export function anchorFromInteraction(ix: Interaction, cs: ChangeSet): Anchor | 
         file: found.path,
         lo: span.lo,
         hi: span.hi,
-        origin: originFor(ix, cs, span.side),
+        // Captured at the high end — where the thread renders (view.ts:1481).
+        origin: originFor(ix, cs, span.side, captureAnchorContext(found.hunk.lines, hiIdx)),
       };
     }
     case "userFile":
@@ -144,7 +158,9 @@ export function anchorFromInteraction(ix: Interaction, cs: ChangeSet): Anchor | 
         file: file.path,
         lo,
         hi,
-        origin: originFor(ix, cs, "head"),
+        // File-anchored keys name lines outside every hunk, so there is no
+        // window to capture.
+        origin: originFor(ix, cs, "head", null),
       };
     }
   }
