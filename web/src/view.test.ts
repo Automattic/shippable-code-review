@@ -109,6 +109,47 @@ describe("buildSidebarViewModel commentCount", () => {
     expect(counts.get("f-pr")).toBe(0);
   });
 
+  // The head of a verdict thread is the ingest verdict itself, not local
+  // activity. Every other fixture here is target: "reply", so this branch had
+  // nothing exercising it.
+  it("does not count the verdict head of a teammate thread", () => {
+    const head: Interaction = { ...reply("v"), target: "block" };
+    const counts = commentCountByFileId({
+      [teammateReplyKey(NORMAL_HUNK)]: [head, reply("r")],
+    });
+    expect(counts.get("f-normal")).toBe(1);
+  });
+
+  it("counts an agent-authored entry on a verdict thread", () => {
+    const head: Interaction = { ...reply("v"), target: "block" };
+    const agent: Interaction = { ...reply("a"), target: "block", authorRole: "agent" };
+    const counts = commentCountByFileId({
+      [teammateReplyKey(NORMAL_HUNK)]: [head, agent],
+    });
+    expect(counts.get("f-normal")).toBe(1);
+  });
+
+  // Routing reads the typed kind; the two only disagree if made to.
+  it("excludes the head of a verdict-kinded thread on a non-teammate key", () => {
+    const head: Interaction = {
+      ...reply("v"), target: "block", kind: "verdict",
+    };
+    const counts = commentCountByFileId({
+      [userCommentKey(NORMAL_HUNK, 0, "c1")]: [head, { ...reply("r"), kind: "verdict" }],
+    });
+    expect(counts.get("f-normal")).toBe(1);
+  });
+
+  it("counts the head of a comment-kinded thread on a teammate key", () => {
+    const head: Interaction = {
+      ...reply("v"), target: "block", kind: "comment",
+    };
+    const counts = commentCountByFileId({
+      [teammateReplyKey(NORMAL_HUNK)]: [head, { ...reply("r"), kind: "comment" }],
+    });
+    expect(counts.get("f-normal")).toBe(2);
+  });
+
   it("ignores malformed keys", () => {
     const counts = commentCountByFileId({
       "no-colon-anywhere": [reply("a")],

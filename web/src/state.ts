@@ -36,6 +36,7 @@ import {
 } from "./anchor";
 import { enrichWithFileContent } from "./expandContext";
 import { newReviewerInteractionId } from "./interactions";
+import { threadKindOf } from "./interactionKind";
 import { pickNextForFile, pickNextForChangeset } from "./quiz";
 import { fromFileRanges, type FileRanges, type Range } from "./readLineRanges";
 
@@ -1789,7 +1790,7 @@ export function selectAckedNotes(
 ): Set<string> {
   const out = new Set<string>();
   for (const [threadKey, list] of Object.entries(state.interactions)) {
-    if (!threadKey.startsWith("note:")) continue;
+    if (threadKindOf(list, threadKey) !== "annotation") continue;
     let latest: "ack" | "unack" | null = null;
     for (let i = list.length - 1; i >= 0; i--) {
       const ix = list[i];

@@ -1362,6 +1362,34 @@ describe("TOGGLE_ACK", () => {
     const s2 = reducer(s1, { type: "TOGGLE_ACK", hunkId: "cs1/f1#h1", lineIdx: 2 });
     expect(ackedSet(s2).has(noteKey("cs1/f1#h1", 2))).toBe(false);
   });
+
+  // selectAckedNotes picks out annotation threads. It reads the typed kind,
+  // not the key prefix — the two only disagree if made to.
+  it("skips a note-keyed thread whose kind says it is a comment", () => {
+    const s1 = reducer(s0, { type: "TOGGLE_ACK", hunkId: "cs1/f1#h1", lineIdx: 2 });
+    const key = lineNoteReplyKey("cs1/f1#h1", 2);
+    const s2: ReviewState = {
+      ...s1,
+      interactions: {
+        ...s1.interactions,
+        [key]: s1.interactions[key].map((ix) => ({ ...ix, kind: "comment" as const })),
+      },
+    };
+    expect(ackedSet(s2).has(noteKey("cs1/f1#h1", 2))).toBe(false);
+  });
+
+  it("still reads a pre-cutover thread carrying no kind at all", () => {
+    const s1 = reducer(s0, { type: "TOGGLE_ACK", hunkId: "cs1/f1#h1", lineIdx: 2 });
+    const key = lineNoteReplyKey("cs1/f1#h1", 2);
+    const s2: ReviewState = {
+      ...s1,
+      interactions: {
+        ...s1.interactions,
+        [key]: s1.interactions[key].map((ix) => ({ ...ix, kind: undefined })),
+      },
+    };
+    expect(ackedSet(s2).has(noteKey("cs1/f1#h1", 2))).toBe(true);
+  });
 });
 
 // ── ADD_REPLY / DELETE_REPLY ───────────────────────────────────────────────
