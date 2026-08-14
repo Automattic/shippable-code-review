@@ -47,10 +47,16 @@ function originFor(ix: Interaction, cs: ChangeSet, side: "base" | "head"): Block
   // A deleted line exists only in the base, so its number is meaningless
   // against head. Worktree loads before `baseSha` existed fall back to head
   // rather than dropping the anchor.
+  // A changeset with no worktree source (a pasted diff) has no shas at all, so
+  // `cs.id` stands in. Base-side positions take `<id>^` — git's parent notation
+  // — because the side has to stay readable from the origin alone, and without
+  // it a deleted line would be indistinguishable from the head line that shares
+  // its number.
   const sha =
     ix.originSha ??
-    (side === "base" ? (wt?.baseSha ?? wt?.commitSha) : wt?.commitSha) ??
-    cs.id;
+    (side === "base"
+      ? (wt?.baseSha ?? wt?.commitSha ?? `${cs.id}^`)
+      : (wt?.commitSha ?? cs.id));
 
   // The server stamps `dirty:<hash>` on working-tree views (worktrees.ts:670).
   // It is a sentinel, not a sha, and must never reach a committed origin — the
@@ -142,4 +148,45 @@ export function anchorFromInteraction(ix: Interaction, cs: ChangeSet): Anchor | 
       };
     }
   }
+}
+
+/**
+ * Inverse of `anchorFromInteraction`: locate the hunk line an anchor names.
+ * The render tree is organised by (hunkId, lineIdx) while an anchor is in file
+ * coordinates, so every reader that positions a thread needs this translation.
+ *
+ * Resolves `hi`, matching the existing render rule that a block thread sits on
+ * its last line so the projection and the cursor-line render agree
+ * (view.ts:1481). Returns null for anchors that name no code — an unresolved
+ * reply, a whole file, the changeset — and for a position this diff no longer
+ * contains.
+ *
+ * A changeset with no worktree source carries `<id>^` as the origin of a
+ * base-side position, which is what keeps a deleted line distinguishable from
+ * the head line that shares its number.
+ */
+export function hunkLineForAnchor(
+  anchor: Anchor,
+  cs: ChangeSet,
+): { hunkId: string; lineIdx: number } | null {
+  if (anchor.type !== "block") return null;
+
+  const file = cs.files.find((f) => f.path === anchor.file);
+  if (!file) return null;
+
+  // Which side the number reads against, decided the same way `originFor`
+  // decided it — the base sha is the only thing that marks a deleted line.
+  const wt = cs.worktreeSource;
+  const base =
+    anchor.origin.type === "committed" &&
+    ((wt?.baseSha !== undefined &&
+      anchor.origin.sha === wt.baseSha &&
+      wt.baseSha !== wt.commitSha) ||
+      anchor.origin.sha === `${cs.id}^`);
+
+  for (const h of file.hunks) {
+    const idx = h.lines.findIndex((l) => (base ? l.oldNo : l.newNo) === anchor.hi);
+    if (idx !== -1) return { hunkId: h.id, lineIdx: idx };
+  }
+  return null;
 }

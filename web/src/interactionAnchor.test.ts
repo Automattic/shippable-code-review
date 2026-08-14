@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { anchorFromInteraction } from "./interactionAnchor";
+import { anchorFromInteraction, hunkLineForAnchor } from "./interactionAnchor";
 import { resolveRootAnchor } from "./primitives/anchor";
 import type { Anchor } from "./primitives/anchor";
 import {
@@ -382,6 +382,134 @@ describe("anchorFromInteraction", () => {
       lo: 11,
       hi: 11,
       origin: { type: "committed", sha: "abc1230000000000" },
+    });
+  });
+});
+
+// The render tree is organised by (hunkId, lineIdx); anchors are file
+// coordinates. Switching readers onto anchors needs the inverse mapping.
+describe("hunkLineForAnchor", () => {
+  it("resolves a head-side line number back to its hunk index", () => {
+    const anchor = anchorFromInteraction(interaction(), changeset())!;
+
+    expect(hunkLineForAnchor(anchor, changeset())).toEqual({
+      hunkId: "cs1/foo.ts#h1",
+      lineIdx: 1,
+    });
+  });
+
+  it("resolves a base-side line number against the old side", () => {
+    const anchor = anchorFromInteraction(
+      interaction({ threadKey: userCommentKey("cs1/foo.ts#h1", 2, "c2") }),
+      changeset(),
+    )!;
+
+    expect(hunkLineForAnchor(anchor, changeset())).toEqual({
+      hunkId: "cs1/foo.ts#h1",
+      lineIdx: 2,
+    });
+  });
+
+  // Existing render code anchors a block thread to its last line so the
+  // projection and the cursor-line render agree (view.ts:1481).
+  it("resolves a range to the index of its last line", () => {
+    const anchor = anchorFromInteraction(
+      interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 3, 4, "c3") }),
+      changeset(),
+    )!;
+
+    expect(hunkLineForAnchor(anchor, changeset())).toEqual({
+      hunkId: "cs1/foo.ts#h1",
+      lineIdx: 4,
+    });
+  });
+
+  it("returns null for a file this changeset no longer has", () => {
+    const anchor = {
+      type: "block" as const,
+      file: "gone.ts",
+      lo: 11,
+      hi: 11,
+      origin: { type: "committed" as const, sha: "abc1230000000000" },
+    };
+
+    expect(hunkLineForAnchor(anchor, changeset())).toBeNull();
+  });
+
+  it("returns null for a line number no hunk covers", () => {
+    const anchor = {
+      type: "block" as const,
+      file: "foo.ts",
+      lo: 900,
+      hi: 900,
+      origin: { type: "committed" as const, sha: "abc1230000000000" },
+    };
+
+    expect(hunkLineForAnchor(anchor, changeset())).toBeNull();
+  });
+
+  it("returns null for an anchor that names no code", () => {
+    expect(
+      hunkLineForAnchor({ type: "interaction", interactionId: "r-1" }, changeset()),
+    ).toBeNull();
+    expect(hunkLineForAnchor({ type: "changeset" }, changeset())).toBeNull();
+    expect(hunkLineForAnchor({ type: "file", file: "foo.ts" }, changeset())).toBeNull();
+  });
+
+  // The pair has to compose: whatever position a key maps to must map back to
+  // the line the key named. Anything else silently relocates a comment.
+  it.each([
+    ["a head-side line", userCommentKey("cs1/foo.ts#h1", 1, "c1"), 1],
+    ["a deleted line", userCommentKey("cs1/foo.ts#h1", 2, "c2"), 2],
+    ["a context line", userCommentKey("cs1/foo.ts#h1", 0, "c3"), 0],
+    ["a later added line", userCommentKey("cs1/foo.ts#h1", 3, "c4"), 3],
+    ["a deletion-only range", blockCommentKey("cs1/foo.ts#h1", 5, 6, "c5"), 6],
+    ["a head-side range", blockCommentKey("cs1/foo.ts#h1", 3, 4, "c6"), 4],
+  ])("round-trips %s", (_label, threadKey, expectedIdx) => {
+    const cs = changeset();
+    const anchor = anchorFromInteraction(interaction({ threadKey }), cs)!;
+
+    expect(hunkLineForAnchor(anchor, cs)).toEqual({
+      hunkId: "cs1/foo.ts#h1",
+      lineIdx: expectedIdx,
+    });
+  });
+});
+
+// A pasted diff has no worktreeSource, so a deleted line's anchor falls back
+// to the changeset id as its origin — there is no base sha to mark the side.
+// The flat lo/hi shape then can't say which side `hi` reads against, so the
+// inverse has to try both.
+describe("hunkLineForAnchor without a worktree source", () => {
+  function pasted(): ChangeSet {
+    const cs = changeset();
+    return { ...cs, worktreeSource: undefined } as unknown as ChangeSet;
+  }
+
+  // idx 2 is the deleted line; newNo 11 is idx 1. Without a marked base the
+  // two are indistinguishable and the comment would land on the wrong line.
+  it("round-trips a comment on a deleted line", () => {
+    const cs = pasted();
+    const anchor = anchorFromInteraction(
+      interaction({ threadKey: userCommentKey("cs1/foo.ts#h1", 2, "c2") }),
+      cs,
+    )!;
+
+    expect(anchor).toMatchObject({ origin: { type: "committed", sha: "cs1^" } });
+    expect(hunkLineForAnchor(anchor, cs)).toEqual({
+      hunkId: "cs1/foo.ts#h1",
+      lineIdx: 2,
+    });
+  });
+
+  it("resolves a head-side line normally", () => {
+    const cs = pasted();
+    // newNo 11 is idx 1; oldNo 11 is idx 2. Head wins.
+    const anchor = anchorFromInteraction(interaction(), cs)!;
+
+    expect(hunkLineForAnchor(anchor, cs)).toEqual({
+      hunkId: "cs1/foo.ts#h1",
+      lineIdx: 1,
     });
   });
 });
