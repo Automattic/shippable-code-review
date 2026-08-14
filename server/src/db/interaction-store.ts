@@ -38,6 +38,11 @@ export interface StoredInteraction {
    *  and opaque to storage. Null on rows written before the cutover, and on
    *  anything whose thread key no longer resolves against its changeset. */
   anchor: unknown;
+  /** What the thread *is* — annotation / summary / verdict / comment. The
+   *  client's ThreadKind, carried as an opaque string. Its own column rather
+   *  than a payload field because an anchor can't distinguish an AI annotation
+   *  from a human comment on the same line. Null on pre-cutover rows. */
+  kind: string | null;
 }
 
 /** Raw DB row shape (snake_case). */
@@ -56,6 +61,7 @@ interface InteractionRow {
   author_id: string | null;
   payload_json: string;
   anchor_json: string | null;
+  kind: string | null;
 }
 
 function rowToStored(row: InteractionRow): StoredInteraction {
@@ -77,6 +83,7 @@ function rowToStored(row: InteractionRow): StoredInteraction {
       ? (JSON.parse(row.payload_json) as Record<string, unknown>)
       : {},
     anchor: row.anchor_json ? JSON.parse(row.anchor_json) : null,
+    kind: row.kind,
   };
 }
 
@@ -97,8 +104,8 @@ const UPSERT_SQL = `
   INSERT INTO interactions (
     id, thread_key, target, intent, author, author_role, body, created_at,
     changeset_id, worktree_path, agent_queue_status, author_id, payload_json,
-    anchor_json
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    anchor_json, kind
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     thread_key   = excluded.thread_key,
     target       = excluded.target,
@@ -110,7 +117,8 @@ const UPSERT_SQL = `
     changeset_id = excluded.changeset_id,
     author_id    = COALESCE(author_id, excluded.author_id),
     payload_json = excluded.payload_json,
-    anchor_json  = excluded.anchor_json
+    anchor_json  = excluded.anchor_json,
+    kind         = excluded.kind
 `;
 
 /** Insert or update one interaction row. Queue columns and author_id are protected on conflict. */
@@ -132,6 +140,7 @@ export function upsertInteraction(ix: StoredInteraction): void {
       ix.authorId,
       JSON.stringify(ix.payload),
       ix.anchor == null ? null : JSON.stringify(ix.anchor),
+      ix.kind,
     );
 }
 
@@ -317,9 +326,9 @@ export function postAgentInteraction(input: AgentInteractionInput): void {
       null, // agent_queue_status — not part of the pull lifecycle
       input.authorId ?? null,
       JSON.stringify(input.payload),
-      // anchor_json — agent rows carry no client-derived anchor. Passed
-      // explicitly rather than relying on the adapter to pad a short
-      // parameter list.
+      // anchor_json / kind — agent rows carry neither. Passed explicitly
+      // rather than relying on the adapter to pad a short parameter list.
+      null,
       null,
     );
 }

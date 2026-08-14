@@ -31,6 +31,7 @@ function makeIx(over: Partial<StoredInteraction> = {}): StoredInteraction {
     authorId: null,
     payload: { anchorPath: "src/a.ts", anchorLineNo: 12 },
     anchor: null,
+    kind: "comment",
     ...over,
   };
 }
@@ -572,5 +573,58 @@ describe("interactionExistsForWorktree", () => {
     enqueueToWorktree("chk-3", "/wt/sigma");
 
     expect(interactionExistsForWorktree("/wt/other", "chk-3")).toBe(false);
+  });
+});
+
+describe("upsertInteraction kind", () => {
+  it("round-trips the thread kind through its own column", () => {
+    upsertInteraction(makeIx({ kind: "annotation" }));
+
+    const [read] = getInteractionsByChangeset("cs-1");
+    expect(read!.kind).toBe("annotation");
+  });
+
+  // An anchor can't distinguish these: an AI annotation and a human comment on
+  // the same line anchor identically. The column is the only thing that can.
+  it("keeps two same-anchor rows distinguishable by kind", () => {
+    const anchor = { type: "block", file: "src/a.ts", lo: 11, hi: 11 };
+    upsertInteraction(makeIx({ id: "ix-note", kind: "annotation", anchor }));
+    upsertInteraction(makeIx({ id: "ix-comment", kind: "comment", anchor }));
+
+    const rows = getInteractionsByChangeset("cs-1");
+    const byId = Object.fromEntries(rows.map((r) => [r.id, r.kind]));
+    expect(byId).toEqual({ "ix-note": "annotation", "ix-comment": "comment" });
+  });
+
+  it("reads back null for a row stored before the kind column existed", () => {
+    upsertInteraction(makeIx({ kind: null }));
+
+    const [read] = getInteractionsByChangeset("cs-1");
+    expect(read!.kind).toBeNull();
+  });
+
+  it("replaces the kind on re-upsert", () => {
+    upsertInteraction(makeIx({ kind: "annotation" }));
+    upsertInteraction(makeIx({ kind: "verdict" }));
+
+    const [read] = getInteractionsByChangeset("cs-1");
+    expect(read!.kind).toBe("verdict");
+  });
+
+  it("stores an agent-posted row with a null kind", () => {
+    postAgentInteraction({
+      id: "a-k1",
+      threadKey: "note:h1:0",
+      target: "line",
+      intent: "comment",
+      author: "agent",
+      body: "hi",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      worktreePath: "/wt",
+      payload: {},
+    } as never);
+
+    const [read] = listAgentReplies("/wt");
+    expect(read!.kind).toBeNull();
   });
 });

@@ -74,6 +74,7 @@ function legacyRow(overrides: Partial<StoredInteraction> = {}): StoredInteractio
     authorId: null,
     payload: {},
     anchor: null,
+    kind: null,
     ...overrides,
   };
 }

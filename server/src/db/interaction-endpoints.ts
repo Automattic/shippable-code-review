@@ -39,6 +39,12 @@ const PAYLOAD_FIELDS = [
   "parentId",
 ] as const;
 
+const THREAD_KINDS = ["annotation", "summary", "verdict", "comment"];
+
+function isThreadKind(v: unknown): v is string {
+  return typeof v === "string" && THREAD_KINDS.includes(v);
+}
+
 // ─── Handlers ────────────────────────────────────────────────────────────────
 
 /** GET /api/interactions?changesetId=<id> → { interactions: StoredInteraction[] } */
@@ -162,6 +168,9 @@ export async function handleInteractionsUpsert(
       typeof b.anchor === "object" && b.anchor !== null && !Array.isArray(b.anchor)
         ? b.anchor
         : null,
+    // Closed vocabulary, unlike the anchor above — checking it here means no
+    // reader downstream has to handle a kind that isn't one of the four.
+    kind: isThreadKind(b.kind) ? b.kind : null,
   };
 
   upsertInteraction(ix);

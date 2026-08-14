@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 7", () => {
-      expect(SCHEMA_HEAD).toBe(7);
+    it("is 8", () => {
+      expect(SCHEMA_HEAD).toBe(8);
     });
   });
 
@@ -319,6 +319,61 @@ describe("schema migrations", () => {
         .get("ix-old") as { thread_key: string; anchor_json: string | null };
       expect(row.thread_key).toBe("user:h1:0:c1");
       expect(row.anchor_json).toBeNull();
+    });
+  });
+
+  describe("schema v8 - interactions.kind", () => {
+    it("adds a nullable kind column that round-trips a thread kind", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      db.prepare(`
+        INSERT INTO interactions
+          (id, target, intent, author, author_role, body, created_at, payload_json, kind)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run("ix-k", "line", "ask", "Alice", "ai", "hi", "2026-01-01T00:00:00.000Z", "{}", "annotation");
+
+      const row = db
+        .prepare("SELECT kind FROM interactions WHERE id = ?")
+        .get("ix-k") as { kind: string };
+      expect(row.kind).toBe("annotation");
+    });
+
+    // The reason the column exists: identical anchors, different kinds.
+    it("distinguishes two rows that share an anchor", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const anchor = JSON.stringify({ type: "block", file: "foo.ts", lo: 11, hi: 11 });
+      for (const [id, kind] of [["ix-note", "annotation"], ["ix-cmt", "comment"]]) {
+        db.prepare(`
+          INSERT INTO interactions
+            (id, target, intent, author, author_role, body, created_at, payload_json, anchor_json, kind)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(id, "line", "ask", "A", "user", "b", "2026-01-01T00:00:00.000Z", "{}", anchor, kind);
+      }
+
+      const rows = db
+        .prepare("SELECT id, kind FROM interactions ORDER BY id")
+        .all() as { id: string; kind: string }[];
+      expect(rows).toEqual([
+        { id: "ix-cmt", kind: "comment" },
+        { id: "ix-note", kind: "annotation" },
+      ]);
+    });
+
+    it("backfills existing rows with a null kind rather than dropping them", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+      db.prepare(
+        "INSERT INTO interactions (id, target, intent, author, author_role, body, created_at, payload_json, thread_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      ).run("ix-oldk", "line", "ask", "Carol", "user", "older row", "2026-01-01T00:00:00.000Z", "{}", "note:h1:0");
+
+      const row = db
+        .prepare("SELECT thread_key, kind FROM interactions WHERE id = ?")
+        .get("ix-oldk") as { thread_key: string; kind: string | null };
+      expect(row.thread_key).toBe("note:h1:0");
+      expect(row.kind).toBeNull();
     });
   });
 
