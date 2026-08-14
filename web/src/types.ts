@@ -480,6 +480,13 @@ export interface WorktreeState {
 export interface WorktreeSource {
   worktreePath: string;
   commitSha: string;
+  /**
+   * Full sha of the base side of the loaded diff. Comments on deleted lines
+   * anchor against this rather than `commitSha` — the line they name exists
+   * only in the base. Distinct from the server's `parentSha`, which is a
+   * 7-char display label. Absent on recents persisted before the field.
+   */
+  baseSha?: string;
   branch: string | null;
   /**
    * True when the loaded view is `HEAD..working-tree` (uncommitted edits)

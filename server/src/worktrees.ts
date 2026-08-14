@@ -116,6 +116,12 @@ export interface ChangesetResult {
    */
   parentSha: string | null;
   /**
+   * Full sha of the base side of this diff, for anchoring comments on deleted
+   * lines. Unlike `parentSha` this is never truncated and never a label; null
+   * when no base could be resolved.
+   */
+  baseSha: string | null;
+  /**
    * Post-change content for files the frontend can render specially —
    * currently markdown files for the preview pane. Keys are repo-relative
    * paths matching the `+++ b/<path>` lines in the diff. Files deleted in
@@ -446,6 +452,7 @@ export async function changesetFor(
     date,
     branch,
     parentSha,
+    baseSha: firstParent || null,
     fileContents,
     state,
     ...(commits && commits.length > 0 ? { commits } : {}),
@@ -583,6 +590,7 @@ export async function branchChangeset(
     date,
     branch,
     parentSha: baseLabel,
+    baseSha: effectiveBase,
     fileContents,
     state,
     ...(commits && commits.length > 0 ? { commits } : {}),
@@ -669,6 +677,7 @@ export async function dirtyChangesetFor(
     date: new Date().toISOString(),
     branch,
     parentSha: headSha.slice(0, 7),
+    baseSha: headSha,
     fileContents,
     state,
   };
@@ -929,6 +938,7 @@ export async function rangeChangeset(
     date,
     branch,
     parentSha: fromSha.slice(0, 7),
+    baseSha: diffBase,
     fileContents,
     state,
     ...(commits && commits.length > 0 ? { commits } : {}),

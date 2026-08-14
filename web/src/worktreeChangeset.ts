@@ -11,6 +11,7 @@ interface WorktreeChangesetResponse {
   date: string;
   branch: string | null;
   parentSha?: string | null;
+  baseSha?: string | null;
   fileContents?: Record<string, string>;
   state?: WorktreeState;
   commits?: ChangeSetCommit[];
@@ -141,6 +142,7 @@ export async function fetchWorktreeChangeset(
   cs.worktreeSource = {
     worktreePath: wt.path,
     commitSha: json.sha,
+    ...(json.baseSha ? { baseSha: json.baseSha } : {}),
     branch: wt.branch ?? null,
     state: json.state,
     ...(isDirtyView ? { dirty: true } : {}),
