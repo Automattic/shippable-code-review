@@ -138,6 +138,36 @@ Per plan `:122-127`. A thread rooted in a `blocker` (or any AI finding) is
 and the sign-off surface. The one workstream with visible behaviour change —
 exercise it in the browser before merge, not just in tests.
 
+## Decided in implementation (2026-08-14)
+
+- **Threads are keyed by a minted thread id.** `mintCommentId()` already runs
+  at draft time (`ReviewWorkspace.tsx:694,699`) and becomes the trailing `c1`
+  segment of a `user:`/`block:` key. Post-contract it *is* the key. Chosen over
+  a serialized anchor, which would re-collapse two comments on one line — the
+  bug the id segment was added to fix — and over the root interaction id, which
+  does not exist yet while a comment is still a draft.
+- **Base sha for shaless changesets is `<id>^`.** A pasted diff has no shas, so
+  a deleted line and the head line sharing its number produced identical
+  anchors and the comment resolved onto the wrong line. Amends §1.1's flat
+  `lo`/`hi` only in that the origin of a base-side position on a shaless
+  changeset is git parent notation rather than a sha. **Deletable once paste
+  support goes** (below).
+- **Dirty origins capture their context window at derive time** when the row
+  carries none. AI rows are stripped of `anchorHash`/`anchorContext` on persist
+  and regenerated from ingest, so they reached the dirty variant — a content
+  snapshot — with nothing to weld. A *stored* capture always wins: it is the
+  snapshot from when the comment was written. Revisit if ingest turns out to be
+  guaranteed to run before any anchor read, which would make the empty snapshot
+  unreachable and this unnecessary.
+
+## Direction: drop pasted-diff support
+
+Decided 2026-08-14, **not step 5 work**. Paste is the only source with no shas,
+and it is what forces `<id>^`, the `cs.id` origin fallback, and the shaless
+branches in `originFor`/`hunkLineForAnchor`. Removing it deletes all of them.
+Own workstream — touches the load modal, recents, `deriveChangesetId`, and the
+parse entry points.
+
 ## Commit shape
 
 Nine commits, each green:
