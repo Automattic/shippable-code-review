@@ -36,7 +36,8 @@ import {
 } from "./anchor";
 import { enrichWithFileContent } from "./expandContext";
 import { newReviewerInteractionId } from "./interactions";
-import { threadKindOf } from "./interactionKind";
+import { threadKindFromKey, threadKindOf } from "./interactionKind";
+import { anchorFromInteraction } from "./interactionAnchor";
 import { pickNextForFile, pickNextForChangeset } from "./quiz";
 import { fromFileRanges, type FileRanges, type Range } from "./readLineRanges";
 
@@ -463,16 +464,19 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       }
       const nextIntent: "ack" | "unack" =
         lastResponse?.intent === "ack" ? "unack" : "ack";
-      const interaction: Interaction = {
-        id: newReviewerInteractionId(),
-        threadKey,
-        target: "reply",
-        intent: nextIntent,
-        author,
-        authorRole: "user",
-        body: "",
-        createdAt: new Date().toISOString(),
-      };
+      const interaction: Interaction = stampPosition(
+        {
+          id: newReviewerInteractionId(),
+          threadKey,
+          target: "reply",
+          intent: nextIntent,
+          author,
+          authorRole: "user",
+          body: "",
+          createdAt: new Date().toISOString(),
+        },
+        activeChangeset(state),
+      );
       return {
         ...state,
         interactions: {
@@ -1375,16 +1379,19 @@ function mergeAgentInteractions(
       if (!threadKey) continue;
       resolved.push({
         threadKey,
-        interaction: {
-          id: p.id,
-          threadKey,
-          target: p.target,
-          intent: p.intent,
-          author: p.author,
-          authorRole: "agent",
-          body: p.body,
-          createdAt: p.postedAt,
-        },
+        interaction: stampPosition(
+          {
+            id: p.id,
+            threadKey,
+            target: p.target,
+            intent: p.intent,
+            author: p.author,
+            authorRole: "agent",
+            body: p.body,
+            createdAt: p.postedAt,
+          },
+          activeCs ?? null,
+        ),
       });
       continue;
     }
@@ -1419,17 +1426,20 @@ function mergeAgentInteractions(
       const target: InteractionTarget = located.lo === located.hi ? "line" : "block";
       resolved.push({
         threadKey,
-        interaction: {
-          id: p.id,
-          threadKey,
-          target,
-          intent: p.intent,
-          author: p.author,
-          authorRole: "agent",
-          body: p.body,
-          createdAt: p.postedAt,
-          ...structured,
-        },
+        interaction: stampPosition(
+          {
+            id: p.id,
+            threadKey,
+            target,
+            intent: p.intent,
+            author: p.author,
+            authorRole: "agent",
+            body: p.body,
+            createdAt: p.postedAt,
+            ...structured,
+          },
+          activeCs ?? null,
+        ),
       });
     } else if (fileLine) {
       // Line is outside every hunk but present in the file — anchor to the
@@ -1438,21 +1448,24 @@ function mergeAgentInteractions(
       const threadKey = existingKey ?? userFileCommentKey(fileLine.fileId, fileLine.newNo);
       resolved.push({
         threadKey,
-        interaction: {
-          id: p.id,
-          threadKey,
-          target: "line",
-          intent: p.intent,
-          author: p.author,
-          authorRole: "agent",
-          body: p.body,
-          createdAt: p.postedAt,
-          anchorPath: p.file,
-          anchorLineNo: fileLine.newNo,
-          anchorContext: fileLine.anchorContext,
-          anchorHash: fileLine.anchorHash,
-          ...structured,
-        },
+        interaction: stampPosition(
+          {
+            id: p.id,
+            threadKey,
+            target: "line",
+            intent: p.intent,
+            author: p.author,
+            authorRole: "agent",
+            body: p.body,
+            createdAt: p.postedAt,
+            anchorPath: p.file,
+            anchorLineNo: fileLine.newNo,
+            anchorContext: fileLine.anchorContext,
+            anchorHash: fileLine.anchorHash,
+            ...structured,
+          },
+          activeCs ?? null,
+        ),
       });
     } else {
       // No active changeset, file not in the diff, or the line isn't in the
@@ -1761,6 +1774,25 @@ export function isChangesetSignedOff(
  * True when the local user's latest response on the AI-note thread at
  * (hunkId, lineIdx) is `ack`.
  */
+/** The changeset the cursor is in, or null when none is loaded. */
+function activeChangeset(state: ReviewState): ChangeSet | null {
+  return state.changesets.find((c) => c.id === state.cursor.changesetId) ?? null;
+}
+
+/**
+ * Give a freshly-created interaction its anchor and kind. Both are otherwise
+ * only derived at the persist boundary, which a locally-created interaction
+ * hasn't crossed — leaving it with nothing to position from until the next
+ * load.
+ */
+function stampPosition(ix: Interaction, cs: ChangeSet | null): Interaction {
+  return {
+    ...ix,
+    anchor: cs ? anchorFromInteraction(ix, cs) : null,
+    kind: threadKindFromKey(ix.threadKey),
+  };
+}
+
 export function isAckedByMe(
   state: ReviewState,
   hunkId: string,

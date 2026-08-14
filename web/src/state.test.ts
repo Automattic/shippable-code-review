@@ -1363,6 +1363,33 @@ describe("TOGGLE_ACK", () => {
     expect(ackedSet(s2).has(noteKey("cs1/f1#h1", 2))).toBe(false);
   });
 
+  // A locally-created interaction must carry an anchor from birth. Without
+  // one it has nothing to position from until the next load, since the anchor
+  // is otherwise only derived at the persist boundary.
+  it("stamps an anchor on the ack it creates", () => {
+    const s = reducer(s0, { type: "TOGGLE_ACK", hunkId: "cs1/f1#h1", lineIdx: 2 });
+    const [ack] = s.interactions[lineNoteReplyKey("cs1/f1#h1", 2)];
+    expect(ack.anchor).toEqual({
+      type: "block",
+      file: "cs1/f1.ts",
+      lo: 3,
+      hi: 3,
+      origin: { type: "committed", sha: "cs1" },
+    });
+  });
+
+  it("stamps the thread kind on the ack it creates", () => {
+    const s = reducer(s0, { type: "TOGGLE_ACK", hunkId: "cs1/f1#h1", lineIdx: 2 });
+    const [ack] = s.interactions[lineNoteReplyKey("cs1/f1#h1", 2)];
+    expect(ack.kind).toBe("annotation");
+  });
+
+  it("leaves the anchor null when the hunk is not in any loaded changeset", () => {
+    const s = reducer(s0, { type: "TOGGLE_ACK", hunkId: "cs1/gone#h9", lineIdx: 0 });
+    const [ack] = s.interactions[lineNoteReplyKey("cs1/gone#h9", 0)];
+    expect(ack.anchor).toBeNull();
+  });
+
   // selectAckedNotes picks out annotation threads. It reads the typed kind,
   // not the key prefix — the two only disagree if made to.
   it("skips a note-keyed thread whose kind says it is a comment", () => {

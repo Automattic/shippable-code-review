@@ -1147,7 +1147,11 @@ function commentThreadSpan(
   changeset: ChangeSet,
 ): HunkSpan | null {
   for (const ix of list ?? []) {
-    if (!ix.anchor) continue;
+    // A reply anchors to the interaction it answers, not to code — it makes no
+    // claim about position, so skip past it. A *block* anchor does make one,
+    // and it decides even when it resolves to nothing: the thread's position is
+    // gone, and the key's is no fresher.
+    if (ix.anchor?.type !== "block") continue;
     return hunkLineForAnchor(ix.anchor, changeset);
   }
   if (draftAnchor) return hunkLineForAnchor(draftAnchor, changeset);

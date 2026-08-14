@@ -435,6 +435,21 @@ describe("buildLineThreadsProjection", () => {
       ?.userCommentRows.map((r) => r.threadKey)).toEqual([key]);
   });
 
+  // A reply anchors to what it answers, not to code, so its anchor resolves to
+  // no line. A thread whose head predates the cutover and whose reply does not
+  // must still find a position rather than stopping at the first anchor it sees.
+  it("looks past an anchor that resolves to no line", () => {
+    const key = userCommentKey(HUNK_A, 1, "mixed");
+    const entries = project({
+      [key]: [
+        reply("head"),
+        { ...reply("r"), anchor: { type: "interaction", interactionId: "head" } },
+      ],
+    });
+    expect(entries.find((e) => e.lineIdx === 1)?.userCommentRows.map((r) => r.threadKey))
+      .toEqual([key]);
+  });
+
   it("drops a thread whose anchor no longer resolves against the diff", () => {
     const key = userCommentKey(HUNK_A, 0, "gone");
     const entries = project({
