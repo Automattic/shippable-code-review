@@ -1984,6 +1984,7 @@ function ReviewWorkspaceInner({
           <DiffView
             viewModel={buildDiffViewModel({
               file,
+              changeset: cs,
               currentHunkId: hunk.id,
               cursorLineIdx: state.cursor.lineIdx,
               read: state.readLines,

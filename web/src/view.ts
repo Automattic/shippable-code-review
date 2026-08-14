@@ -7,6 +7,7 @@
  */
 
 import type {
+  ChangeSet,
   DiffFile,
   DiffLine,
   LineKind,
@@ -27,6 +28,7 @@ import {
 import { hunkCoverage, fileCoverage } from "./state";
 import type { IngestSignals } from "./interactions";
 import { threadKindOf } from "./interactionKind";
+import { anchorIsBaseSide } from "./interactionAnchor";
 import type { GuideSuggestion } from "./guide";
 import type { SymbolIndex } from "./symbols";
 
@@ -188,6 +190,9 @@ export interface DiffViewModel {
 
 export interface BuildDiffViewModelArgs {
   file: DiffFile;
+  /** The changeset `file` belongs to. Anchors are file coordinates against a
+   *  particular version, so resolving one needs the changeset's origin shas. */
+  changeset: ChangeSet;
   currentHunkId: string;
   cursorLineIdx: number;
   /** Auto-tracked read lines (cursor visits). Drives the dim gutter rail. */
@@ -223,37 +228,26 @@ export interface BuildDiffViewModelArgs {
 
 /**
  * Group comment threads by the post-change line they sit on, for full-file
- * rendering. Hunk-anchored `user:`/`block:` threads map through the hunk line's
- * `newNo`; `userFile:` threads carry it directly. Del-line and cross-file
- * threads (no `newNo` on this file) drop out — they stay visible in hunk mode.
- * AI-note annotations (`note:`) keep their existing glyph rendering and aren't
- * repeated here.
+ * rendering. A thread lands on the `newNo` its anchor names. Del-line threads
+ * (anchored to the base side) and cross-file threads have no `newNo` on this
+ * file and drop out — they stay visible in hunk mode. AI-note annotations keep
+ * their existing glyph rendering and aren't repeated here.
  */
 function fullFileThreadsByNewNo(
   file: DiffFile,
+  changeset: ChangeSet,
   replies: Record<string, Interaction[]> | Record<string, string[]> | Record<string, unknown[]>,
 ): Map<number, FullFileThreadViewModel[]> {
-  const hunkLineNewNo = new Map<string, number>();
-  for (const h of file.hunks) {
-    h.lines.forEach((l, i) => {
-      if (l.newNo !== undefined) hunkLineNewNo.set(`${h.id}:${i}`, l.newNo);
-    });
+  const newNos = new Set<number>();
+  for (const l of file.fullContent ?? []) {
+    if (l.newNo !== undefined) newNos.add(l.newNo);
   }
   const out = new Map<number, FullFileThreadViewModel[]>();
   for (const [key, list] of Object.entries(replies)) {
     if (!list || list.length === 0) continue;
-    const parsed = parseReplyKey(key);
-    if (!parsed) continue;
-    let newNo: number | undefined;
-    if (parsed.kind === "userFile") {
-      if (parsed.fileId !== file.id) continue;
-      newNo = parsed.newNo;
-    } else if (parsed.kind === "user") {
-      newNo = hunkLineNewNo.get(`${parsed.hunkId}:${parsed.lineIdx}`);
-    } else if (parsed.kind === "block") {
-      newNo = hunkLineNewNo.get(`${parsed.hunkId}:${parsed.lo}`);
-    }
-    if (newNo === undefined) continue;
+    if (threadKindOf(list as Interaction[], key) !== "comment") continue;
+    const newNo = fullFileLineFor(list as Interaction[], file, changeset);
+    if (newNo === undefined || !newNos.has(newNo)) continue;
     const messages = (list as Interaction[]).map((ix) => ({
       id: ix.id,
       author: ix.author,
@@ -267,8 +261,27 @@ function fullFileThreadsByNewNo(
   return out;
 }
 
+/** The `newNo` a thread sits on in this file, or undefined when it has none —
+ *  a base-side anchor (comment on a deleted line) or another file entirely.
+ *  `lo`/`hi` are file coordinates already, so a head-side anchor's `lo` is the
+ *  line number; a base-side one's is an `oldNo` and can't be used here. */
+function fullFileLineFor(
+  list: Interaction[],
+  file: DiffFile,
+  changeset: ChangeSet,
+): number | undefined {
+  for (const ix of list) {
+    const a = ix.anchor;
+    if (!a || a.type !== "block" || a.file !== file.path) continue;
+    if (anchorIsBaseSide(a, changeset)) return undefined;
+    return a.lo;
+  }
+  return undefined;
+}
+
 export function buildDiffViewModel({
   file,
+  changeset,
   currentHunkId,
   cursorLineIdx,
   read,
@@ -307,7 +320,7 @@ export function buildDiffViewModel({
   // rather than render an empty pane.
   const showingFullFile = fileFullyExpanded && !previewing && !!file.fullContent;
   const threadsByNewNo = showingFullFile
-    ? fullFileThreadsByNewNo(file, replies)
+    ? fullFileThreadsByNewNo(file, changeset, replies)
     : new Map<number, FullFileThreadViewModel[]>();
   const fullFileLines: FullFileLineViewModel[] =
     showingFullFile && file.fullContent
