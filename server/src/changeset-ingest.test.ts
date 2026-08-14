@@ -32,6 +32,7 @@ function makeResult(overrides: Partial<ChangesetResult> = {}): ChangesetResult {
     date: "2026-01-01T00:00:00.000Z",
     branch: "main",
     parentSha: null,
+    baseSha: null,
     fileContents: {},
     state: { sha: "abcdef0123456789", dirty: false, dirtyHash: null },
     ...overrides,
