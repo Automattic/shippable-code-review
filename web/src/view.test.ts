@@ -1189,6 +1189,71 @@ describe("buildInspectorViewModel fileLineThreads", () => {
     });
   });
 
+  function fileThread(key: string, anchor: Anchor | null, id = "ag1"): Record<string, Interaction[]> {
+    return { [key]: [{ ...agentFileReply(id), threadKey: key, anchor }] };
+  }
+
+  function fileAnchor(lo: number, hi: number, path = "a.ts"): Anchor {
+    return { type: "block", file: path, lo, hi, origin: { type: "committed", sha: "cs1" } };
+  }
+
+  function inspect(replies: Record<string, Interaction[]>) {
+    return buildInspectorViewModel({
+      file,
+      changeset: inspectorCs,
+      hunk,
+      line: diffLine,
+      cursor,
+      symbols: new Map(),
+      acked: new Set(),
+      replies,
+      draftingKey: null,
+      draftAnchor: null,
+    });
+  }
+
+  it("surfaces a thread whose anchor sits outside every hunk of this file", () => {
+    const key = userFileCommentKey("gone", 2);
+    expect(inspect(fileThread(key, fileAnchor(2, 2))).fileLineThreads).toHaveLength(1);
+  });
+
+  it("ignores a thread whose anchor lands inside a hunk", () => {
+    // Renders inline on its line instead; the hunk covers newNo 10.
+    const key = userFileCommentKey("f1", 2);
+    expect(inspect(fileThread(key, fileAnchor(10, 10))).fileLineThreads).toEqual([]);
+  });
+
+  it("ignores a thread anchored to another file", () => {
+    const key = userFileCommentKey("f1", 2);
+    expect(inspect(fileThread(key, fileAnchor(2, 2, "b.ts"))).fileLineThreads).toEqual([]);
+  });
+
+  // A range comment on unchanged lines rendered nowhere: no hunk holds it, and
+  // this surface only took `userFile:` keys. Its anchor puts it here.
+  it("surfaces a blockFile thread anchored outside every hunk", () => {
+    const key = "blockFile:f1:2-4";
+    expect(inspect(fileThread(key, fileAnchor(2, 4))).fileLineThreads).toHaveLength(1);
+  });
+
+  it("looks past a leading reply anchor to the head's", () => {
+    const key = userFileCommentKey("gone", 2);
+    const replies = {
+      [key]: [
+        { ...agentFileReply("rep"), threadKey: key,
+          anchor: { type: "interaction" as const, interactionId: "ag1" } },
+        { ...agentFileReply("ag1"), threadKey: key, anchor: fileAnchor(2, 2) },
+      ],
+    };
+    expect(inspect(replies).fileLineThreads).toHaveLength(1);
+  });
+
+  it("takes the line number from the anchor when the payload carries none", () => {
+    const key = userFileCommentKey("gone", 9);
+    const replies = fileThread(key, fileAnchor(4, 4));
+    replies[key] = replies[key].map((ix) => ({ ...ix, anchorLineNo: undefined }));
+    expect(inspect(replies).fileLineThreads[0]).toMatchObject({ anchorLineNo: 4 });
+  });
+
   it("ignores userFile threads anchored to a different file", () => {
     const vm = buildInspectorViewModel({
       file,
