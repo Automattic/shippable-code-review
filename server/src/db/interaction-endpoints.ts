@@ -153,6 +153,15 @@ export async function handleInteractionsUpsert(
     // authorId field. Null when the request carried no identity headers.
     authorId: getRequestIdentity(req)?.userId ?? null,
     payload,
+    // Derived client-side, where the diff is, and stored opaque. A hot column
+    // rather than a payload field because the migrate phase queries it. Shape
+    // is checked only far enough to keep non-objects out of the column;
+    // validating the full Anchor union here would duplicate the client's types
+    // for no gain while threadKey is still what readers use.
+    anchor:
+      typeof b.anchor === "object" && b.anchor !== null && !Array.isArray(b.anchor)
+        ? b.anchor
+        : null,
   };
 
   upsertInteraction(ix);

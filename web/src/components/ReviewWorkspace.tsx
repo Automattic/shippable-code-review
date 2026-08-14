@@ -1211,7 +1211,7 @@ function ReviewWorkspaceInner({
     setDraftingKey(null);
     if (activeWorktreeSource) {
       const worktreePath = activeWorktreeSource.worktreePath;
-      upsertInteraction(interaction, cs.id, worktreePath)
+      upsertInteraction(interaction, cs, worktreePath)
         .then(() => enqueueInteraction(interactionId, worktreePath))
         .catch((err: unknown) => {
           console.error("[shippable] enqueue failed:", err);
@@ -1236,7 +1236,7 @@ function ReviewWorkspaceInner({
       interactionId: replyId,
       error: false,
     });
-    upsertInteraction(ix, cs.id, worktreePath)
+    upsertInteraction(ix, cs, worktreePath)
       .then(() => enqueueInteraction(replyId, worktreePath))
       .catch((err: unknown) => {
         console.error("[shippable] retry enqueue failed:", err);

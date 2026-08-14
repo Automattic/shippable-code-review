@@ -33,6 +33,11 @@ export interface StoredInteraction {
    *  anchorLineNo, originSha, originType, external, runRecipe). Serialised to
    *  payload_json in the DB. enqueueError is transient client state — not here. */
   payload: Record<string, unknown>;
+  /** Typed anchor that will replace threadKey as the positioning field. The
+   *  shape is the client's `Anchor` union — derived there, where the diff is,
+   *  and opaque to storage. Null on rows written before the cutover, and on
+   *  anything whose thread key no longer resolves against its changeset. */
+  anchor: unknown;
 }
 
 /** Raw DB row shape (snake_case). */
@@ -50,6 +55,7 @@ interface InteractionRow {
   agent_queue_status: string | null;
   author_id: string | null;
   payload_json: string;
+  anchor_json: string | null;
 }
 
 function rowToStored(row: InteractionRow): StoredInteraction {
@@ -70,6 +76,7 @@ function rowToStored(row: InteractionRow): StoredInteraction {
     payload: row.payload_json
       ? (JSON.parse(row.payload_json) as Record<string, unknown>)
       : {},
+    anchor: row.anchor_json ? JSON.parse(row.anchor_json) : null,
   };
 }
 
@@ -89,8 +96,9 @@ function rowToStored(row: InteractionRow): StoredInteraction {
 const UPSERT_SQL = `
   INSERT INTO interactions (
     id, thread_key, target, intent, author, author_role, body, created_at,
-    changeset_id, worktree_path, agent_queue_status, author_id, payload_json
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    changeset_id, worktree_path, agent_queue_status, author_id, payload_json,
+    anchor_json
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     thread_key   = excluded.thread_key,
     target       = excluded.target,
@@ -101,7 +109,8 @@ const UPSERT_SQL = `
     created_at   = excluded.created_at,
     changeset_id = excluded.changeset_id,
     author_id    = COALESCE(author_id, excluded.author_id),
-    payload_json = excluded.payload_json
+    payload_json = excluded.payload_json,
+    anchor_json  = excluded.anchor_json
 `;
 
 /** Insert or update one interaction row. Queue columns and author_id are protected on conflict. */
@@ -122,6 +131,7 @@ export function upsertInteraction(ix: StoredInteraction): void {
       ix.agentQueueStatus,
       ix.authorId,
       JSON.stringify(ix.payload),
+      ix.anchor == null ? null : JSON.stringify(ix.anchor),
     );
 }
 

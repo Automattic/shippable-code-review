@@ -1,3 +1,5 @@
+import type { Anchor } from "./primitives/anchor";
+
 export type LineKind = "context" | "add" | "del";
 
 export interface DiffLine {
@@ -615,6 +617,12 @@ export interface Interaction {
   /** Parent interaction id — set on a reply, pointing at its thread head, so
    *  the agent channel can link a reply to the comment it answers. */
   parentId?: string;
+
+  /** Typed position, derived from `threadKey` at the persist boundary. Expand
+   *  phase: written and read back, but `threadKey` is still what positions the
+   *  UI. Null on rows stored before the cutover, and on any whose key no longer
+   *  resolves against the diff. */
+  anchor?: Anchor | null;
 
   /** Verifier hook — present on some AI-authored interactions. */
   runRecipe?: { source: string; inputs: Record<string, string> };

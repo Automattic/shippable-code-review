@@ -22,7 +22,7 @@ import { deleteInteraction, upsertInteraction } from "./interactionClient";
 import { reducer } from "./state";
 import { lineNoteReplyKey } from "./types";
 import type { Action } from "./state";
-import type { Interaction, ReviewState } from "./types";
+import type { ChangeSet, Interaction, ReviewState } from "./types";
 
 function shouldMirror(ix: Interaction): boolean {
   return ix.authorRole === "user" && ix.external?.source !== "pr";
@@ -45,23 +45,24 @@ function ackedInteraction(
 export function useInteractionSync(
   state: ReviewState,
   dispatch: React.Dispatch<Action>,
-  changesetId: string | null,
+  changeset: ChangeSet | null,
   worktreePath: string | null,
 ): React.Dispatch<Action> {
-  // Latest state + changesetId + worktreePath in refs so the wrapper identity
-  // is stable (it's threaded deep through the tree as `dispatch`).
+  // Latest state + changeset + worktreePath in refs so the wrapper identity
+  // is stable (it's threaded deep through the tree as `dispatch`). The whole
+  // changeset, not just its id — the upsert derives the anchor from the diff.
   const stateRef = useRef(state);
-  const changesetIdRef = useRef(changesetId);
+  const changesetRef = useRef(changeset);
   const worktreePathRef = useRef(worktreePath);
   useEffect(() => {
     stateRef.current = state;
-    changesetIdRef.current = changesetId;
+    changesetRef.current = changeset;
     worktreePathRef.current = worktreePath;
   });
 
   return useCallback(
     (action: Action) => {
-      const csId = changesetIdRef.current;
+      const cs = changesetRef.current;
       const wtPath = worktreePathRef.current ?? undefined;
       const fail = (threadKey: string, id: string) => (err: unknown) => {
         console.error("[shippable] interaction sync failed:", err);
@@ -73,18 +74,18 @@ export function useInteractionSync(
         });
       };
 
-      if (csId) {
+      if (cs) {
         if (action.type === "ADD_INTERACTION") {
           const ix = action.interaction;
           if (shouldMirror(ix)) {
-            upsertInteraction(ix, csId, wtPath).catch(fail(action.targetKey, ix.id));
+            upsertInteraction(ix, cs, wtPath).catch(fail(action.targetKey, ix.id));
           }
         } else if (action.type === "TOGGLE_ACK") {
           const next = reducer(stateRef.current, action);
           const threadKey = lineNoteReplyKey(action.hunkId, action.lineIdx);
           const ix = ackedInteraction(stateRef.current, next, threadKey);
           if (ix && shouldMirror(ix)) {
-            upsertInteraction(ix, csId, wtPath).catch(fail(threadKey, ix.id));
+            upsertInteraction(ix, cs, wtPath).catch(fail(threadKey, ix.id));
           }
         } else if (action.type === "DELETE_INTERACTION") {
           // The interaction may be agent/PR-sourced — only DB-row deletes
