@@ -182,6 +182,22 @@ export function anchorFromInteraction(ix: Interaction, cs: ChangeSet): Anchor | 
  * base-side position, which is what keeps a deleted line distinguishable from
  * the head line that shares its number.
  */
+/** True when the anchor's `lo`/`hi` read against the base side of the diff —
+ *  i.e. they are `oldNo`s, and the thread sits on a deleted line. Decided the
+ *  same way `originFor` decided it: the base sha is the only thing that marks
+ *  one. False for every non-block anchor, which has no side. */
+export function anchorIsBaseSide(anchor: Anchor, cs: ChangeSet): boolean {
+  if (anchor.type !== "block") return false;
+  const wt = cs.worktreeSource;
+  return (
+    anchor.origin.type === "committed" &&
+    ((wt?.baseSha !== undefined &&
+      anchor.origin.sha === wt.baseSha &&
+      wt.baseSha !== wt.commitSha) ||
+      anchor.origin.sha === `${cs.id}^`)
+  );
+}
+
 export function hunkLineForAnchor(
   anchor: Anchor,
   cs: ChangeSet,
@@ -191,15 +207,7 @@ export function hunkLineForAnchor(
   const file = cs.files.find((f) => f.path === anchor.file);
   if (!file) return null;
 
-  // Which side the number reads against, decided the same way `originFor`
-  // decided it — the base sha is the only thing that marks a deleted line.
-  const wt = cs.worktreeSource;
-  const base =
-    anchor.origin.type === "committed" &&
-    ((wt?.baseSha !== undefined &&
-      anchor.origin.sha === wt.baseSha &&
-      wt.baseSha !== wt.commitSha) ||
-      anchor.origin.sha === `${cs.id}^`);
+  const base = anchorIsBaseSide(anchor, cs);
 
   const noOf = (l: DiffLine) => (base ? l.oldNo : l.newNo);
   for (const h of file.hunks) {

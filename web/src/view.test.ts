@@ -8,7 +8,16 @@ import {
   filterActiveLineThreads,
 } from "./view";
 import type { BuildStatusBarViewModelArgs } from "./view";
-import type { Cursor, DiffFile, DiffLine, Hunk, Interaction, QuizState } from "./types";
+import { anchorFromInteraction } from "./interactionAnchor";
+import type {
+  ChangeSet,
+  Cursor,
+  DiffFile,
+  DiffLine,
+  Hunk,
+  Interaction,
+  QuizState,
+} from "./types";
 import {
   blockCommentKey,
   hunkSummaryReplyKey,
@@ -513,19 +522,40 @@ describe("buildDiffViewModel — full-file comment threads", () => {
     };
   }
 
+  // Fixtures file interactions under a record key while carrying their own
+  // `threadKey` field; the two used to be allowed to disagree because only the
+  // record key was read. Reconcile them and derive the anchor the way the
+  // client does, so a fixture can't assert a position the real path wouldn't.
+  function anchored(
+    replies: Record<string, Interaction[]>,
+    cs: ChangeSet,
+  ): Record<string, Interaction[]> {
+    return Object.fromEntries(
+      Object.entries(replies).map(([key, list]) => [
+        key,
+        list.map((ix) => {
+          const withKey = { ...ix, threadKey: key };
+          return { ...withKey, anchor: anchorFromInteraction(withKey, cs) };
+        }),
+      ]),
+    );
+  }
+
   it("attaches userFile and hunk-anchored threads to full-file lines by newNo", () => {
     const file = fileWithFullContent();
+    const cs = csFor(file);
     const vm = buildDiffViewModel({
       file,
+      changeset: cs,
       currentHunkId: "f1#h1",
       cursorLineIdx: 0,
       read: {},
       isFileReviewed: false,
       acked: new Set(),
-      replies: {
+      replies: anchored({
         [userFileCommentKey("f1", 2)]: [agentReply("ag_fl")],
         [userCommentKey("f1#h1", 1, "c1")]: [reply("u1")],
-      },
+      }, cs),
       expandLevelAbove: {},
       expandLevelBelow: {},
       fileFullyExpanded: true,
@@ -549,10 +579,109 @@ describe("buildDiffViewModel — full-file comment threads", () => {
     expect(byNewNo.get(1)!.threads).toEqual([]);
   });
 
+  function csFor(file: DiffFile): ChangeSet {
+    return {
+      id: "cs1",
+      title: "t",
+      author: "a",
+      branch: "head",
+      base: "base",
+      createdAt: "2026-05-11T00:00:00Z",
+      description: "",
+      files: [file],
+    };
+  }
+
+  // Position comes from the anchor. The key still carries one, so they are
+  // made to disagree: key says hunk line 1 (newNo 6), anchor says newNo 3.
+  it("attaches a thread at its anchor, not at its key", () => {
+    const file = fileWithFullContent();
+    const key = userCommentKey("f1#h1", 1, "c1");
+    const vm = buildDiffViewModel({
+      file,
+      changeset: csFor(file),
+      currentHunkId: "f1#h1",
+      cursorLineIdx: 0,
+      read: {},
+      isFileReviewed: false,
+      acked: new Set(),
+      replies: {
+        [key]: [{
+          ...reply("u1"),
+          anchor: { type: "block", file: "a.ts", lo: 3, hi: 3,
+                    origin: { type: "committed", sha: "cs1" } },
+        }],
+      },
+      expandLevelAbove: {},
+      expandLevelBelow: {},
+      fileFullyExpanded: true,
+      filePreviewing: false,
+    });
+
+    const byNewNo = new Map(vm.fullFileLines.map((l) => [l.newNo, l]));
+    expect(byNewNo.get(3)!.threads.map((t) => t.threadKey)).toEqual([key]);
+    expect(byNewNo.get(6)!.threads).toEqual([]);
+  });
+
+  // A comment on a deleted line has no newNo on this file. It stays visible in
+  // hunk mode; the full-file view has no row to put it on.
+  it("drops a thread anchored to the base side", () => {
+    const file = fileWithFullContent();
+    const vm = buildDiffViewModel({
+      file,
+      changeset: csFor(file),
+      currentHunkId: "f1#h1",
+      cursorLineIdx: 0,
+      read: {},
+      isFileReviewed: false,
+      acked: new Set(),
+      replies: {
+        [userCommentKey("f1#h1", 1, "c1")]: [{
+          ...reply("u1"),
+          anchor: { type: "block", file: "a.ts", lo: 3, hi: 3,
+                    origin: { type: "committed", sha: "cs1^" } },
+        }],
+      },
+      expandLevelAbove: {},
+      expandLevelBelow: {},
+      fileFullyExpanded: true,
+      filePreviewing: false,
+    });
+
+    expect(vm.fullFileLines.every((l) => l.threads.length === 0)).toBe(true);
+  });
+
+  it("drops a thread anchored to another file", () => {
+    const file = fileWithFullContent();
+    const vm = buildDiffViewModel({
+      file,
+      changeset: csFor(file),
+      currentHunkId: "f1#h1",
+      cursorLineIdx: 0,
+      read: {},
+      isFileReviewed: false,
+      acked: new Set(),
+      replies: {
+        [userCommentKey("f1#h1", 1, "c1")]: [{
+          ...reply("u1"),
+          anchor: { type: "block", file: "other.ts", lo: 3, hi: 3,
+                    origin: { type: "committed", sha: "cs1" } },
+        }],
+      },
+      expandLevelAbove: {},
+      expandLevelBelow: {},
+      fileFullyExpanded: true,
+      filePreviewing: false,
+    });
+
+    expect(vm.fullFileLines.every((l) => l.threads.length === 0)).toBe(true);
+  });
+
   it("emits no full-file threads when not fully expanded", () => {
     const file = fileWithFullContent();
     const vm = buildDiffViewModel({
       file,
+      changeset: csFor(file),
       currentHunkId: "f1#h1",
       cursorLineIdx: 0,
       read: {},
@@ -571,6 +700,7 @@ describe("buildDiffViewModel — full-file comment threads", () => {
     const file = { ...fileWithFullContent(), fullContent: undefined };
     const vm = buildDiffViewModel({
       file,
+      changeset: csFor(file),
       currentHunkId: "f1#h1",
       cursorLineIdx: 0,
       read: {},
