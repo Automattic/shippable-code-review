@@ -191,6 +191,23 @@ describe("upsertInteraction anchor_json", () => {
     expect(read!.anchor).toEqual(ANCHOR);
   });
 
+  it("stores an agent-posted row with a null anchor", () => {
+    postAgentInteraction({
+      id: "a-1",
+      threadKey: "note:h1:0",
+      target: "line",
+      intent: "comment",
+      author: "agent",
+      body: "hi",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      worktreePath: "/wt",
+      payload: {},
+    } as never);
+
+    const [read] = listAgentReplies("/wt");
+    expect(read!.anchor).toBeNull();
+  });
+
   it("reads back null for a row stored without an anchor", () => {
     upsertInteraction(makeIx({ anchor: null }));
 
