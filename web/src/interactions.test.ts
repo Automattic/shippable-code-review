@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { anchorFromInteraction } from "./interactionAnchor";
+import { threadKindFromKey } from "./interactionKind";
 import {
   newReviewerInteractionId,
   selectIngestSignals,
@@ -166,6 +168,25 @@ function teammateVerdictIntent(
   return verdict === "approve" ? "ack" : "comment";
 }
 
+// Ingest-derived interactions reach the store with an anchor on them. Run the
+// fixtures through the same derivation the client uses rather than hand-writing
+// positions, so a fixture can't assert a position the real path wouldn't produce.
+function withAnchors(
+  out: Record<string, Interaction[]>,
+  cs: ChangeSet,
+): Record<string, Interaction[]> {
+  return Object.fromEntries(
+    Object.entries(out).map(([key, list]) => [
+      key,
+      list.map((ix) => ({
+        ...ix,
+        anchor: anchorFromInteraction(ix, cs),
+        kind: threadKindFromKey(ix.threadKey),
+      })),
+    ]),
+  );
+}
+
 function seedFromHunkOpts(
   hunkId: string,
   opts: HunkOpts,
@@ -224,7 +245,7 @@ function seedFromHunkOpts(
 function seedState(cs: ChangeSet, opts: HunkOpts = {}): ReviewState {
   // Single-hunk fixtures: seed against the cs's first hunk.
   const hunk = cs.files[0].hunks[0];
-  return initialState([cs], seedFromHunkOpts(hunk.id, opts));
+  return initialState([cs], withAnchors(seedFromHunkOpts(hunk.id, opts), cs));
 }
 
 function makeLines(n: number): DiffLine[] {
@@ -858,6 +879,48 @@ describe("selectIngestSignals", () => {
 
   // Pre-cutover rows reach the selector with no kind at all. Until the
   // backfill has run everywhere, they must still render.
+  // Position comes from the anchor. The key still carries one too, so the only
+  // way to tell which is being read is to make them disagree: key says line 1,
+  // anchor says line 2.
+  it("positions an annotation by its anchor, not by its key", () => {
+    const base = stateWith({ aiNotes: { 1: { severity: "info", summary: "x" } } });
+    const key = lineNoteReplyKey(HUNK_ID, 1);
+    const state: ReviewState = {
+      ...base,
+      interactions: {
+        [key]: base.interactions[key].map((ix) => ({
+          ...ix,
+          anchor: { type: "block" as const, file: "cs1/f1.ts", lo: 3, hi: 3,
+                    origin: { type: "committed" as const, sha: "cs1" } },
+        })),
+      },
+    };
+    const signals = selectIngestSignals(state);
+    expect(signals.aiNoteByLine[`${HUNK_ID}:2`]?.summary).toBe("x");
+    expect(signals.aiNoteByLine[`${HUNK_ID}:1`]).toBeUndefined();
+  });
+
+  it("drops an annotation whose anchor no longer resolves against the diff", () => {
+    const base = stateWith({ aiNotes: { 1: { severity: "info", summary: "x" } } });
+    const key = lineNoteReplyKey(HUNK_ID, 1);
+    const state: ReviewState = {
+      ...base,
+      interactions: {
+        [key]: base.interactions[key].map((ix) => ({
+          ...ix,
+          anchor: { type: "block" as const, file: "gone.ts", lo: 1, hi: 1,
+                    origin: { type: "committed" as const, sha: "cs1" } },
+        })),
+      },
+    };
+    expect(selectIngestSignals(state).aiNoteByLine).toEqual({});
+  });
+
+  it("positions a hunk summary by the hunk its anchor lands in", () => {
+    const signals = selectIngestSignals(stateWith({ aiSummary: "s" }));
+    expect(signals.aiSummaryByHunk).toEqual({ [HUNK_ID]: "s" });
+  });
+
   it("falls back to the key prefix for a row carrying no kind", () => {
     const base = stateWith({ aiNotes: { 1: { severity: "info", summary: "x" } } });
     const key = lineNoteReplyKey(HUNK_ID, 1);
