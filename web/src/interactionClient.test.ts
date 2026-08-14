@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import {
+  backfillAnchors,
   fetchInteractions,
   upsertInteraction,
   deleteInteraction,
@@ -8,7 +9,7 @@ import {
   unenqueueInteraction,
 } from "./interactionClient";
 import { ApiError } from "./apiClient";
-import type { ChangeSet } from "./types";
+import type { ChangeSet, Interaction } from "./types";
 
 vi.mock("./apiUrl", () => ({
   apiUrl: (path: string) => Promise.resolve(path),
@@ -29,7 +30,7 @@ describe("fetchInteractions", () => {
     const stub = makeFetch(true, 200, { interactions: [] });
     vi.stubGlobal("fetch", stub);
 
-    await fetchInteractions("cs-1");
+    await fetchInteractions(changeset());
 
     expect(stub).toHaveBeenCalledOnce();
     const [url] = stub.mock.calls[0] as [string];
@@ -38,7 +39,7 @@ describe("fetchInteractions", () => {
 
   it("returns an empty array when server returns no interactions", async () => {
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [] }));
-    const result = await fetchInteractions("cs-1");
+    const { interactions: result } = await fetchInteractions(changeset());
     expect(result).toEqual([]);
   });
 
@@ -64,7 +65,7 @@ describe("fetchInteractions", () => {
     };
 
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
-    const [ix] = await fetchInteractions("cs-1");
+    const { interactions: [ix] } = await fetchInteractions(changeset());
 
     // Hot fields pass through.
     expect(ix.id).toBe("ix-1");
@@ -116,7 +117,7 @@ describe("fetchInteractions", () => {
     };
 
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
-    const [ix] = await fetchInteractions("cs-1");
+    const { interactions: [ix] } = await fetchInteractions(changeset());
 
     expect(ix.anchor).toEqual(anchor);
     // Expand phase — the old field is still the one readers use.
@@ -141,7 +142,7 @@ describe("fetchInteractions", () => {
     };
 
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
-    const [ix] = await fetchInteractions("cs-1");
+    const { interactions: [ix] } = await fetchInteractions(changeset());
 
     expect(ix.anchor).toBeNull();
   });
@@ -163,7 +164,7 @@ describe("fetchInteractions", () => {
     };
 
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
-    const [ix] = await fetchInteractions("cs-1");
+    const { interactions: [ix] } = await fetchInteractions(changeset());
 
     expect(ix.id).toBe("ix-2");
     expect(ix.anchorPath).toBeUndefined();
@@ -187,7 +188,7 @@ describe("fetchInteractions", () => {
     };
 
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
-    const [ix] = await fetchInteractions("cs-1");
+    const { interactions: [ix] } = await fetchInteractions(changeset());
     expect(ix.threadKey).toBe("");
   });
 
@@ -195,7 +196,7 @@ describe("fetchInteractions", () => {
     const stub = makeFetch(true, 200, { interactions: [] });
     vi.stubGlobal("fetch", stub);
 
-    await fetchInteractions("pr:github.com:owner:repo:42");
+    await fetchInteractions({ ...changeset(), id: "pr:github.com:owner:repo:42" });
 
     const [url] = stub.mock.calls[0] as [string];
     expect(url).toBe(
@@ -205,7 +206,7 @@ describe("fetchInteractions", () => {
 
   it("throws ApiError on non-2xx", async () => {
     vi.stubGlobal("fetch", makeFetch(false, 400, { error: "missing required query param: changesetId" }));
-    await expect(fetchInteractions("")).rejects.toBeInstanceOf(ApiError);
+    await expect(fetchInteractions({ ...changeset(), id: "" })).rejects.toBeInstanceOf(ApiError);
   });
 });
 
@@ -235,6 +236,150 @@ function changeset() {
     },
   } as unknown as ChangeSet;
 }
+
+describe("fetchInteractions anchor backfill", () => {
+  function row(over: Record<string, unknown> = {}) {
+    return {
+      id: "ix-1",
+      threadKey: "user:cs-1/foo.ts#h1:1:c1",
+      target: "line",
+      intent: "comment",
+      author: "alice",
+      authorRole: "user",
+      body: "looks good",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      changesetId: "cs-1",
+      worktreePath: null,
+      agentQueueStatus: null,
+      payload: {},
+      anchor: null,
+      ...over,
+    };
+  }
+
+  const DERIVED = {
+    type: "block",
+    file: "foo.ts",
+    lo: 11,
+    hi: 11,
+    origin: { type: "committed", sha: "abc1230000000000" },
+  };
+
+  it("derives an anchor for a row stored before the cutover", async () => {
+    vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [row()] }));
+
+    const { interactions: [ix] } = await fetchInteractions(changeset());
+
+    expect(ix.anchor).toEqual(DERIVED);
+  });
+
+  // A stored anchor records where the comment was written. Recomputing it
+  // from the thread key against today's diff would silently move it.
+  it("keeps a stored anchor rather than recomputing it", async () => {
+    const stored = { ...DERIVED, lo: 99, hi: 99 };
+    vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [row({ anchor: stored })] }));
+
+    const { interactions: [ix] } = await fetchInteractions(changeset());
+
+    expect(ix.anchor).toEqual(stored);
+  });
+
+  it("leaves the anchor null when the thread key no longer resolves", async () => {
+    vi.stubGlobal("fetch", makeFetch(true, 200, {
+      interactions: [row({ threadKey: "user:cs-1/gone.ts#h9:1:c1" })],
+    }));
+
+    const { interactions: [ix] } = await fetchInteractions(changeset());
+
+    expect(ix.anchor).toBeNull();
+  });
+});
+
+describe("fetchInteractions unanchored set", () => {
+  it("reports which rows arrived without a stored anchor", async () => {
+    const base = {
+      target: "line", intent: "comment", author: "alice", authorRole: "user",
+      body: "b", createdAt: "2026-01-01T00:00:00.000Z", changesetId: "cs-1",
+      worktreePath: null, agentQueueStatus: null, payload: {},
+      threadKey: "user:cs-1/foo.ts#h1:1:c1",
+    };
+    vi.stubGlobal("fetch", makeFetch(true, 200, {
+      interactions: [
+        { ...base, id: "stored", anchor: { type: "block", file: "foo.ts", lo: 1, hi: 1, origin: { type: "committed", sha: "s" } } },
+        { ...base, id: "missing", anchor: null },
+      ],
+    }));
+
+    const { unanchored } = await fetchInteractions(changeset());
+
+    expect([...unanchored]).toEqual(["missing"]);
+  });
+});
+
+describe("backfillAnchors", () => {
+  const DERIVED = {
+    type: "block" as const,
+    file: "foo.ts",
+    lo: 11,
+    hi: 11,
+    origin: { type: "committed" as const, sha: "abc1230000000000" },
+  };
+
+  function ix(over: Partial<Interaction> = {}): Interaction {
+    return {
+      id: "ix-1",
+      threadKey: "user:cs-1/foo.ts#h1:1:c1",
+      target: "line",
+      intent: "comment",
+      author: "alice",
+      authorRole: "user",
+      body: "looks good",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      ...over,
+    } as Interaction;
+  }
+
+  it("persists a derived anchor for a row that had none stored", async () => {
+    const stub = makeFetch(true, 200, { ok: true });
+    vi.stubGlobal("fetch", stub);
+
+    await backfillAnchors([ix({ anchor: DERIVED })], changeset(), new Set(["ix-1"]));
+
+    expect(stub).toHaveBeenCalledOnce();
+    const [, init] = stub.mock.calls[0] as [string, RequestInit];
+    const sent = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(sent.id).toBe("ix-1");
+    expect(sent.anchor).toEqual(DERIVED);
+  });
+
+  it("writes nothing for rows that already had a stored anchor", async () => {
+    const stub = makeFetch(true, 200, { ok: true });
+    vi.stubGlobal("fetch", stub);
+
+    await backfillAnchors([ix({ anchor: DERIVED })], changeset(), new Set());
+
+    expect(stub).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing for a row whose key still does not resolve", async () => {
+    const stub = makeFetch(true, 200, { ok: true });
+    vi.stubGlobal("fetch", stub);
+
+    await backfillAnchors([ix({ anchor: null })], changeset(), new Set(["ix-1"]));
+
+    expect(stub).not.toHaveBeenCalled();
+  });
+
+  // A row owned by another identity 409s on rewrite. That is the server
+  // refusing correctly, not a failure worth surfacing or retrying.
+  it("resolves despite a 409 on a row owned by another identity", async () => {
+    vi.stubGlobal("fetch", makeFetch(false, 409, { error: "author mismatch" }));
+
+    await expect(
+      backfillAnchors([ix({ anchor: DERIVED })], changeset(), new Set(["ix-1"])),
+    ).resolves.toBeUndefined();
+  });
+});
 
 // ─── upsertInteraction ────────────────────────────────────────────────────────
 

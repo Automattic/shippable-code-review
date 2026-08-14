@@ -45,7 +45,7 @@ import {
 import { useTheme } from "./useTheme";
 import { useWorktreeLiveReload } from "./useWorktreeLiveReload";
 import { fetchWorktreeChangeset, type LoadOpts } from "./worktreeChangeset";
-import { fetchInteractions } from "./interactionClient";
+import { backfillAnchors, fetchInteractions } from "./interactionClient";
 import { useInteractionSync } from "./useInteractionSync";
 import { useProgressSync } from "./useProgressSync";
 import { reportStat } from "./reportStat";
@@ -312,13 +312,19 @@ export default function App() {
   useEffect(() => {
     if (!activeCsId || appliedCsIds.current.has(activeCsId)) return;
     let cancelled = false;
-    fetchInteractions(activeCsId)
-      .then((fetched) => {
+    const csForFetch = changesetsRef.current.find((c) => c.id === activeCsId);
+    if (!csForFetch) return;
+    fetchInteractions(csForFetch)
+      .then(({ interactions: fetched, unanchored }) => {
         if (cancelled) return;
         appliedCsIds.current.add(activeCsId);
         if (fetched.length === 0) return;
         const cs = changesetsRef.current.find((c) => c.id === activeCsId);
         if (!cs) return;
+        // Make the anchors derived during the fetch durable, so they survive
+        // threadKey's removal. Fire-and-forget: a review must not wait on it,
+        // and a failed write just means the next load derives again.
+        void backfillAnchors(fetched, cs, unanchored);
         const byThread: Record<string, Interaction[]> = {};
         for (const ix of fetched) {
           (byThread[ix.threadKey] ??= []).push(ix);
