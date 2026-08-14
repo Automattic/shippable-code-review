@@ -187,10 +187,21 @@ exercise it in the browser before merge, not just in tests.
   - `selectIngestSignals` read across every changeset, not the one on screen.
 - **Still key-shaped, and can only go at contract:** the `commentThreadSpan`
   key fallback; `firstTargetForKey`/`replyTarget` (they compute `target`, which
-  contract deletes); `reloadChangeset`'s own `rekey`; and `persist.ts`'s draft
-  pruning — a persisted draft is a bare `key → body` pair with no interaction
-  behind it, so it has no anchor to route through. **Contract must give drafts
-  a stored anchor or they will all be pruned on load.**
+  contract deletes); `reloadChangeset`'s own `rekey`. **Drafts are done** — see
+  below.
+- **A persisted draft carries its own anchor** (snapshot v10). A draft is a
+  comment that hasn't been sent, so it is positioned the way a comment is:
+  `drafts` is `key → {body, anchor}` and the load-time prune resolves the
+  anchor rather than parsing the key. Considered and rejected: making drafts
+  memory-only (they would stop surviving a refresh, and batched GitHub-style
+  review would want them back as first-class objects), and keeping the map
+  string-shaped with no prune (it grows for the life of the browser profile).
+  Reading v9 still works — a draft string becomes a body with no anchor.
+  This also fixed two live bugs in `replyKeyTargetsValidHunk`: it stripped
+  only the trailing segment, so `user:<hunk>:<lineIdx>:<id>` compared as
+  `<hunk>:<lineIdx>` and **every user comment draft was dropped on load**;
+  and it had no file-line case, so a draft on an unchanged line was dropped
+  every time as well.
 - **Socket suites cannot run in the agent sandbox.** `listen EPERM` on
   127.0.0.1, so all 7 HTTP-binding server suites (60 tests, including
   `interaction-endpoints.test.ts`) time out at 10s. They need a run outside it;
