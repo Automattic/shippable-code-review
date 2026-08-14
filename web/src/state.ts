@@ -37,7 +37,7 @@ import {
 import { enrichWithFileContent } from "./expandContext";
 import { newReviewerInteractionId } from "./interactions";
 import { threadKindFromKey, threadKindOf } from "./interactionKind";
-import { anchorFromInteraction } from "./interactionAnchor";
+import { anchorFromInteraction, hunkLineForAnchor } from "./interactionAnchor";
 import { pickNextForFile, pickNextForChangeset } from "./quiz";
 import { fromFileRanges, type FileRanges, type Range } from "./readLineRanges";
 
@@ -1153,6 +1153,49 @@ export interface CommentStop {
   lineIdx: number;
 }
 
+/** Where a thread seats its stop: on a line of a hunk, or — when it sits
+ *  outside every hunk — on the file as a whole. Null when nothing can seat it. */
+type StopSite =
+  | { kind: "line"; hunkId: string; lineIdx: number }
+  | { kind: "file"; fileId: string };
+
+/**
+ * A thread's stop position. The anchor decides; the key is only asked when no
+ * entry carries a block anchor, since a reply anchors to what it answers and
+ * makes no claim about code. A block thread stops on the *first* line of its
+ * range — where the reviewer starts reading it, not where it renders.
+ */
+function stopSiteFor(
+  list: Interaction[],
+  threadKey: string,
+  cs: ChangeSet,
+): StopSite | null {
+  for (const ix of list) {
+    const anchor = ix.anchor;
+    if (anchor?.type !== "block") continue;
+    const file = cs.files.find((f) => f.path === anchor.file);
+    if (!file) return null;
+    const at = hunkLineForAnchor(anchor, cs);
+    return at
+      ? { kind: "line", hunkId: at.hunkId, lineIdx: at.loIdx }
+      : { kind: "file", fileId: file.id };
+  }
+  const parsed = parseReplyKey(threadKey);
+  if (!parsed) return null;
+  switch (parsed.kind) {
+    case "user":
+    case "note":
+      return { kind: "line", hunkId: parsed.hunkId, lineIdx: parsed.lineIdx };
+    case "block":
+      return { kind: "line", hunkId: parsed.hunkId, lineIdx: parsed.lo };
+    case "userFile":
+    case "blockFile":
+      return { kind: "file", fileId: parsed.fileId };
+    default:
+      return null;
+  }
+}
+
 /**
  * Order: changeset file order → hunk order → line index. Stops come from
  * `user:` and `block:` interaction keys; `parseReplyKey` handles the
@@ -1181,28 +1224,14 @@ export function buildCommentStops(
   const fileLineFileIds = new Set<string>();
   for (const [key, list] of Object.entries(interactions)) {
     if (list.length === 0) continue;
-    const parsed = parseReplyKey(key);
-    if (!parsed) continue;
-    if (parsed.kind === "user") {
-      addIdx(parsed.hunkId, parsed.lineIdx);
-    } else if (parsed.kind === "block") {
-      addIdx(parsed.hunkId, parsed.lo);
-    } else if (parsed.kind === "userFile" || parsed.kind === "blockFile") {
-      fileLineFileIds.add(parsed.fileId);
-    }
-  }
-
-  // AI note stops come from the interactions store too — every
-  // `note:hunkId:lineIdx` thread is an AI annotation (or its replies). Same
-  // key shape as user comments, just a different prefix.
-  for (const key of Object.keys(interactions)) {
-    if (!key.startsWith("note:")) continue;
-    const tail = key.slice("note:".length);
-    const cut = tail.lastIndexOf(":");
-    if (cut < 0) continue;
-    const idx = Number(tail.slice(cut + 1));
-    if (Number.isNaN(idx)) continue;
-    addIdx(tail.slice(0, cut), idx);
+    // Comments and AI annotations are the two kinds that sit on a line. A
+    // summary or a verdict is about a whole hunk and has never been a stop.
+    const kind = threadKindOf(list, key);
+    if (kind !== "comment" && kind !== "annotation") continue;
+    const site = stopSiteFor(list, key, cs);
+    if (!site) continue;
+    if (site.kind === "line") addIdx(site.hunkId, site.lineIdx);
+    else fileLineFileIds.add(site.fileId);
   }
 
   const detachedPaths = new Set<string>();
