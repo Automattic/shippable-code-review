@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { newReviewerInteractionId, selectInteractions } from "./interactions";
+import {
+  newReviewerInteractionId,
+  selectIngestSignals,
+  selectInteractions,
+} from "./interactions";
 import {
   ackedNotesToInteractions,
   firstTargetForKey,
@@ -691,5 +695,178 @@ describe("newReviewerInteractionId", () => {
     const ids = new Set<string>();
     for (let i = 0; i < 1000; i++) ids.add(newReviewerInteractionId());
     expect(ids.size).toBe(1000);
+  });
+});
+
+// ── selectIngestSignals ──────────────────────────────────────────────────
+//
+// Characterisation first: this function had no direct coverage, and the
+// routing underneath it is about to move off the threadKey prefix and onto
+// the typed `kind`. These pin the behaviour so the move can't change it.
+
+describe("selectIngestSignals", () => {
+  function stateWith(opts: HunkOpts): ReviewState {
+    const cs = makeChangeset("cs1", [makeFile("cs1/f1", [makeHunk(HUNK_ID, 3)])]);
+    return seedState(cs, opts);
+  }
+
+  it("projects an AI line note onto its hunk:lineIdx key", () => {
+    const signals = selectIngestSignals(
+      stateWith({ aiNotes: { 1: { severity: "warning", summary: "careful" } } }),
+    );
+    expect(signals.aiNoteByLine).toEqual({
+      [`${HUNK_ID}:1`]: { severity: "warning", summary: "careful" },
+    });
+  });
+
+  it("splits a note body into summary and detail at the blank line", () => {
+    const signals = selectIngestSignals(
+      stateWith({ aiNotes: { 0: { severity: "info", summary: "s", detail: "d" } } }),
+    );
+    expect(signals.aiNoteByLine[`${HUNK_ID}:0`]).toEqual({
+      severity: "info",
+      summary: "s",
+      detail: "d",
+    });
+  });
+
+  it("projects an AI hunk summary onto its hunk id", () => {
+    const signals = selectIngestSignals(stateWith({ aiSummary: "does three things" }));
+    expect(signals.aiSummaryByHunk).toEqual({ [HUNK_ID]: "does three things" });
+  });
+
+  it("projects a teammate approval as verdict: approve", () => {
+    const signals = selectIngestSignals(
+      stateWith({ teammateReview: { user: "dana", verdict: "approve" } }),
+    );
+    expect(signals.teammateByHunk).toEqual({
+      [HUNK_ID]: { user: "dana", verdict: "approve", note: undefined },
+    });
+  });
+
+  it("projects a teammate comment as verdict: comment, carrying the note", () => {
+    const signals = selectIngestSignals(
+      stateWith({ teammateReview: { user: "dana", verdict: "comment", note: "hm" } }),
+    );
+    expect(signals.teammateByHunk[HUNK_ID]).toEqual({
+      user: "dana",
+      verdict: "comment",
+      note: "hm",
+    });
+  });
+
+  it("returns empty lookups when nothing was ingested", () => {
+    const signals = selectIngestSignals(stateWith({}));
+    expect(signals).toEqual({
+      aiNoteByLine: {},
+      aiSummaryByHunk: {},
+      teammateByHunk: {},
+    });
+  });
+
+  // Only the head of a note thread is the annotation; later entries are
+  // replies to it and must not overwrite what the line renders.
+  it("takes the AI head of a note thread, not a later reply", () => {
+    const base = stateWith({ aiNotes: { 1: { severity: "info", summary: "first" } } });
+    const key = lineNoteReplyKey(HUNK_ID, 1);
+    const state: ReviewState = {
+      ...base,
+      interactions: {
+        ...base.interactions,
+        [key]: [
+          ...base.interactions[key],
+          {
+            id: "later",
+            threadKey: key,
+            kind: "annotation",
+            target: "reply",
+            intent: "comment",
+            author: "ai",
+            authorRole: "ai",
+            body: "second",
+            createdAt: "2026-01-02T00:00:00.000Z",
+          },
+        ],
+      },
+    };
+    expect(selectIngestSignals(state).aiNoteByLine[`${HUNK_ID}:1`].summary).toBe("first");
+  });
+
+  // A human ack on a note thread is not the annotation.
+  it("ignores a note thread that has no AI-authored entry", () => {
+    const key = lineNoteReplyKey(HUNK_ID, 1);
+    const cs = makeChangeset("cs1", [makeFile("cs1/f1", [makeHunk(HUNK_ID, 3)])]);
+    const state: ReviewState = {
+      ...initialState([cs]),
+      interactions: {
+        [key]: [
+          {
+            id: "ack-1",
+            threadKey: key,
+            kind: "annotation",
+            target: "reply",
+            intent: "ack",
+            author: "you",
+            authorRole: "user",
+            body: "",
+            createdAt: "2026-01-02T00:00:00.000Z",
+          },
+        ],
+      },
+    };
+    expect(selectIngestSignals(state).aiNoteByLine).toEqual({});
+  });
+
+  // Routing reads the typed kind, not the key prefix. Both agree while the
+  // key still carries one, so the only way to tell which is being read is to
+  // make them disagree.
+  it("does not project a note-keyed thread whose kind says it is a comment", () => {
+    const base = stateWith({ aiNotes: { 1: { severity: "info", summary: "x" } } });
+    const key = lineNoteReplyKey(HUNK_ID, 1);
+    const state: ReviewState = {
+      ...base,
+      interactions: {
+        [key]: base.interactions[key].map((ix) => ({ ...ix, kind: "comment" as const })),
+      },
+    };
+    expect(selectIngestSignals(state).aiNoteByLine).toEqual({});
+  });
+
+  it("does not project a hunkSummary-keyed thread whose kind says it is a comment", () => {
+    const base = stateWith({ aiSummary: "s" });
+    const key = hunkSummaryReplyKey(HUNK_ID);
+    const state: ReviewState = {
+      ...base,
+      interactions: {
+        [key]: base.interactions[key].map((ix) => ({ ...ix, kind: "comment" as const })),
+      },
+    };
+    expect(selectIngestSignals(state).aiSummaryByHunk).toEqual({});
+  });
+
+  it("does not project a teammate-keyed thread whose kind says it is a comment", () => {
+    const base = stateWith({ teammateReview: { user: "dana", verdict: "approve" } });
+    const key = teammateReplyKey(HUNK_ID);
+    const state: ReviewState = {
+      ...base,
+      interactions: {
+        [key]: base.interactions[key].map((ix) => ({ ...ix, kind: "comment" as const })),
+      },
+    };
+    expect(selectIngestSignals(state).teammateByHunk).toEqual({});
+  });
+
+  // Pre-cutover rows reach the selector with no kind at all. Until the
+  // backfill has run everywhere, they must still render.
+  it("falls back to the key prefix for a row carrying no kind", () => {
+    const base = stateWith({ aiNotes: { 1: { severity: "info", summary: "x" } } });
+    const key = lineNoteReplyKey(HUNK_ID, 1);
+    const state: ReviewState = {
+      ...base,
+      interactions: {
+        [key]: base.interactions[key].map((ix) => ({ ...ix, kind: undefined })),
+      },
+    };
+    expect(selectIngestSignals(state).aiNoteByLine[`${HUNK_ID}:1`].summary).toBe("x");
   });
 });
