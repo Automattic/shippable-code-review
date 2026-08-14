@@ -406,15 +406,16 @@ export function buildDiffViewModel({
           ? Math.max(selForHunk.anchor, selForHunk.head)
           : -1;
 
-        // Lines carrying at least one user comment thread — prefix-scan
-        // `user:<hunkId>:<lineIdx>:<id>` keys, since the id segment makes
-        // each comment its own key.
+        // Lines carrying at least one user comment thread. A range comment has
+        // never lit a glyph — only spans that resolve to a single line do.
         const userCommentLines = new Set<number>();
         for (const [k, list] of Object.entries(replies)) {
           if ((list?.length ?? 0) === 0) continue;
-          const parsed = parseReplyKey(k);
-          if (parsed?.kind === "user" && parsed.hunkId === hunk.id)
-            userCommentLines.add(parsed.lineIdx);
+          const entries = list as Interaction[];
+          if (threadKindOf(entries, k) !== "comment") continue;
+          const span = commentThreadSpan(entries, null, k, changeset);
+          if (!span || span.hunkId !== hunk.id) continue;
+          if (span.loIdx === span.hiIdx) userCommentLines.add(span.loIdx);
         }
 
         // Build per-line view models.
