@@ -8,6 +8,7 @@ import {
   unenqueueInteraction,
 } from "./interactionClient";
 import { ApiError } from "./apiClient";
+import type { ChangeSet } from "./types";
 
 vi.mock("./apiUrl", () => ({
   apiUrl: (path: string) => Promise.resolve(path),
@@ -90,6 +91,61 @@ describe("fetchInteractions", () => {
     expect(ix).not.toHaveProperty("payload");
   });
 
+  it("carries the stored anchor back onto the Interaction", async () => {
+    const anchor = {
+      type: "block",
+      file: "src/foo.ts",
+      lo: 11,
+      hi: 14,
+      origin: { type: "committed", sha: "abc1230000000000" },
+    };
+    const serverRow = {
+      id: "ix-a",
+      threadKey: "user:h1:3:c1",
+      target: "line",
+      intent: "comment",
+      author: "alice",
+      authorRole: "user",
+      body: "looks good",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      changesetId: "cs-1",
+      worktreePath: null,
+      agentQueueStatus: null,
+      payload: {},
+      anchor,
+    };
+
+    vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
+    const [ix] = await fetchInteractions("cs-1");
+
+    expect(ix.anchor).toEqual(anchor);
+    // Expand phase — the old field is still the one readers use.
+    expect(ix.threadKey).toBe("user:h1:3:c1");
+  });
+
+  it("leaves anchor null for a row stored before the cutover", async () => {
+    const serverRow = {
+      id: "ix-b",
+      threadKey: "user:h1:3:c1",
+      target: "line",
+      intent: "comment",
+      author: "alice",
+      authorRole: "user",
+      body: "looks good",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      changesetId: "cs-1",
+      worktreePath: null,
+      agentQueueStatus: null,
+      payload: {},
+      anchor: null,
+    };
+
+    vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
+    const [ix] = await fetchInteractions("cs-1");
+
+    expect(ix.anchor).toBeNull();
+  });
+
   it("handles an empty payload (no optional fields)", async () => {
     const serverRow = {
       id: "ix-2",
@@ -153,6 +209,33 @@ describe("fetchInteractions", () => {
   });
 });
 
+// Minimal worktree-backed changeset: one file, one hunk, one added line at 11.
+function changeset() {
+  return {
+    id: "cs-1",
+    files: [
+      {
+        id: "cs-1/foo.ts",
+        path: "foo.ts",
+        hunks: [
+          {
+            id: "cs-1/foo.ts#h1",
+            lines: [
+              { kind: "context", text: "ctx", oldNo: 10, newNo: 10 },
+              { kind: "add", text: "added", newNo: 11 },
+            ],
+          },
+        ],
+      },
+    ],
+    worktreeSource: {
+      worktreePath: "/Users/me/wt",
+      commitSha: "abc1230000000000",
+      branch: "head",
+    },
+  } as unknown as ChangeSet;
+}
+
 // ─── upsertInteraction ────────────────────────────────────────────────────────
 
 describe("upsertInteraction", () => {
@@ -172,7 +255,7 @@ describe("upsertInteraction", () => {
       anchorPath: "src/foo.ts",
     };
 
-    await upsertInteraction(ix, "cs-1");
+    await upsertInteraction(ix, changeset());
 
     expect(stub).toHaveBeenCalledOnce();
     const [url, init] = stub.mock.calls[0] as [string, RequestInit];
@@ -199,7 +282,7 @@ describe("upsertInteraction", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
     };
 
-    await upsertInteraction(ix, "cs-1", "/Users/me/wt");
+    await upsertInteraction(ix, changeset(), "/Users/me/wt");
 
     const [, init] = stub.mock.calls[0] as [string, RequestInit];
     const sent = JSON.parse(init.body as string) as Record<string, unknown>;
@@ -221,7 +304,7 @@ describe("upsertInteraction", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
     };
 
-    await upsertInteraction(ix, "cs-1");
+    await upsertInteraction(ix, changeset());
 
     const [, init] = stub.mock.calls[0] as [string, RequestInit];
     const sent = JSON.parse(init.body as string) as Record<string, unknown>;
@@ -240,7 +323,7 @@ describe("upsertInteraction", () => {
       body: "test",
       createdAt: "2026-01-01T00:00:00.000Z",
     };
-    await expect(upsertInteraction(ix, "cs-1")).resolves.toBeUndefined();
+    await expect(upsertInteraction(ix, changeset())).resolves.toBeUndefined();
   });
 
   it("throws ApiError on non-2xx", async () => {
@@ -255,7 +338,7 @@ describe("upsertInteraction", () => {
       body: "test",
       createdAt: "2026-01-01T00:00:00.000Z",
     };
-    await expect(upsertInteraction(ix, "cs-1")).rejects.toBeInstanceOf(ApiError);
+    await expect(upsertInteraction(ix, changeset())).rejects.toBeInstanceOf(ApiError);
   });
 });
 
@@ -359,3 +442,48 @@ describe("unenqueueInteraction", () => {
     );
   });
 });
+
+describe("upsertInteraction anchor dual-write", () => {
+  const ix = {
+    id: "ix-1",
+    threadKey: "user:cs-1/foo.ts#h1:1:c1",
+    target: "line" as const,
+    intent: "comment" as const,
+    author: "alice",
+    authorRole: "user" as const,
+    body: "looks good",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  it("derives the anchor from the changeset and sends it beside threadKey", async () => {
+    const stub = makeFetch(true, 200, { ok: true });
+    vi.stubGlobal("fetch", stub);
+
+    await upsertInteraction(ix, changeset());
+
+    const [, init] = stub.mock.calls[0] as [string, RequestInit];
+    const sent = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(sent.anchor).toEqual({
+      type: "block",
+      file: "foo.ts",
+      lo: 11,
+      hi: 11,
+      origin: { type: "committed", sha: "abc1230000000000" },
+    });
+    // Expand phase — the old field still goes over the wire unchanged.
+    expect(sent.threadKey).toBe("user:cs-1/foo.ts#h1:1:c1");
+    expect(sent.changesetId).toBe("cs-1");
+  });
+
+  it("sends a null anchor when the thread key no longer resolves", async () => {
+    const stub = makeFetch(true, 200, { ok: true });
+    vi.stubGlobal("fetch", stub);
+
+    await upsertInteraction({ ...ix, threadKey: "user:cs-1/gone.ts#h9:1:c1" }, changeset());
+
+    const [, init] = stub.mock.calls[0] as [string, RequestInit];
+    const sent = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(sent.anchor).toBeNull();
+  });
+});
+

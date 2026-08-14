@@ -231,6 +231,60 @@ describe("POST /api/interactions", () => {
 
 // ─── POST /api/interactions/enqueue ─────────────────────────────────────────
 
+describe("POST /api/interactions anchor", () => {
+  const ANCHOR = {
+    type: "block",
+    file: "src/a.ts",
+    lo: 11,
+    hi: 14,
+    origin: { type: "committed", sha: "abc1230000000000" },
+  };
+
+  it("stores a typed anchor and returns it alongside the thread key", async () => {
+    await postJson(`${baseUrl}/api/interactions`,
+      makeInteraction({ anchor: ANCHOR, threadKey: "user:h1:3:c1" }));
+
+    const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
+    expect(body.interactions[0].anchor).toEqual(ANCHOR);
+    expect(body.interactions[0].threadKey).toBe("user:h1:3:c1");
+  });
+
+  it("stores a null anchor when the client sends none", async () => {
+    await postJson(`${baseUrl}/api/interactions`, makeInteraction());
+
+    const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
+    expect(body.interactions[0].anchor).toBeNull();
+  });
+
+  // The column holds one JSON object. Anything else is dropped rather than
+  // stored and left to fail at read time.
+  it("drops a non-object anchor instead of storing it", async () => {
+    const { status } = await postJson(`${baseUrl}/api/interactions`,
+      makeInteraction({ anchor: "user:h1:3:c1" }));
+
+    expect(status).toBe(200);
+    const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
+    expect(body.interactions[0].anchor).toBeNull();
+  });
+
+  it("drops an array anchor", async () => {
+    await postJson(`${baseUrl}/api/interactions`, makeInteraction({ anchor: [ANCHOR] }));
+
+    const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
+    expect(body.interactions[0].anchor).toBeNull();
+  });
+
+  it("replaces the stored anchor when the same id is re-posted", async () => {
+    await postJson(`${baseUrl}/api/interactions`, makeInteraction({ anchor: ANCHOR }));
+    await postJson(`${baseUrl}/api/interactions`,
+      makeInteraction({ anchor: { ...ANCHOR, lo: 40, hi: 40 } }));
+
+    const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
+    expect(body.interactions).toHaveLength(1);
+    expect(body.interactions[0].anchor).toEqual({ ...ANCHOR, lo: 40, hi: 40 });
+  });
+});
+
 describe("POST /api/interactions/enqueue", () => {
   it("returns 400 on invalid JSON", async () => {
     const res = await fetch(`${baseUrl}/api/interactions/enqueue`, {

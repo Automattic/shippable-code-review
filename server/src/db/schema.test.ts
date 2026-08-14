@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 6", () => {
-      expect(SCHEMA_HEAD).toBe(6);
+    it("is 7", () => {
+      expect(SCHEMA_HEAD).toBe(7);
     });
   });
 
@@ -258,6 +258,67 @@ describe("schema migrations", () => {
         .prepare("SELECT author_id FROM interactions WHERE id = ?")
         .get("ix-noau") as { author_id: string | null };
       expect(row.author_id).toBeNull();
+    });
+  });
+
+  describe("schema v7 - interactions.anchor_json", () => {
+    it("adds a nullable anchor_json column that round-trips a serialised anchor", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      const anchor = JSON.stringify({
+        type: "block",
+        file: "foo.ts",
+        lo: 11,
+        hi: 11,
+        origin: { type: "committed", sha: "abc1230000000000" },
+      });
+      db.prepare(`
+        INSERT INTO interactions
+          (id, target, intent, author, author_role, body, created_at, payload_json, anchor_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run("ix-an", "line", "ask", "Alice", "user", "hi", "2026-01-01T00:00:00.000Z", "{}", anchor);
+
+      const row = db
+        .prepare("SELECT anchor_json FROM interactions WHERE id = ?")
+        .get("ix-an") as { anchor_json: string };
+      expect(JSON.parse(row.anchor_json)).toEqual({
+        type: "block",
+        file: "foo.ts",
+        lo: 11,
+        hi: 11,
+        origin: { type: "committed", sha: "abc1230000000000" },
+      });
+    });
+
+    // Expand phase: threadKey is still the field everything reads. A row
+    // written by an older client must stay legal, not merely survive.
+    it("leaves anchor_json null when omitted on insert", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+
+      db.prepare(
+        "INSERT INTO interactions (id, target, intent, author, author_role, body, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      ).run("ix-noan", "line", "ask", "Bob", "hi", "user", "2026-01-01T00:00:00.000Z", "{}");
+
+      const row = db
+        .prepare("SELECT anchor_json FROM interactions WHERE id = ?")
+        .get("ix-noan") as { anchor_json: string | null };
+      expect(row.anchor_json).toBeNull();
+    });
+
+    it("backfills existing rows with a null anchor rather than dropping them", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+      db.prepare(
+        "INSERT INTO interactions (id, target, intent, author, author_role, body, created_at, payload_json, thread_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      ).run("ix-old", "line", "ask", "Carol", "user", "older row", "2026-01-01T00:00:00.000Z", "{}", "user:h1:0:c1");
+
+      const row = db
+        .prepare("SELECT thread_key, anchor_json FROM interactions WHERE id = ?")
+        .get("ix-old") as { thread_key: string; anchor_json: string | null };
+      expect(row.thread_key).toBe("user:h1:0:c1");
+      expect(row.anchor_json).toBeNull();
     });
   });
 

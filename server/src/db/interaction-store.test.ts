@@ -30,6 +30,7 @@ function makeIx(over: Partial<StoredInteraction> = {}): StoredInteraction {
     agentQueueStatus: null,
     authorId: null,
     payload: { anchorPath: "src/a.ts", anchorLineNo: 12 },
+    anchor: null,
     ...over,
   };
 }
@@ -161,6 +162,56 @@ describe("upsertInteraction", () => {
     // changesetId and payload also update
     expect(rows[0].changesetId).toBe("cs-updated");
     expect(rows[0].payload).toEqual({ anchorPath: "src/b.ts", anchorLineNo: 99 });
+  });
+});
+
+describe("upsertInteraction anchor_json", () => {
+  const ANCHOR = {
+    type: "block",
+    file: "src/a.ts",
+    lo: 11,
+    hi: 14,
+    origin: { type: "committed", sha: "abc1230000000000" },
+  };
+
+  it("round-trips a typed anchor through the anchor_json column", () => {
+    upsertInteraction(makeIx({ anchor: ANCHOR }));
+
+    const [read] = getInteractionsByChangeset("cs-1");
+    expect(read!.anchor).toEqual(ANCHOR);
+  });
+
+  // Expand phase: both fields are written, and thread_key stays the one
+  // readers use. A row must be able to carry each independently.
+  it("keeps thread_key alongside the anchor", () => {
+    upsertInteraction(makeIx({ anchor: ANCHOR }));
+
+    const [read] = getInteractionsByChangeset("cs-1");
+    expect(read!.threadKey).toBe("user:hunk-1:3");
+    expect(read!.anchor).toEqual(ANCHOR);
+  });
+
+  it("reads back null for a row stored without an anchor", () => {
+    upsertInteraction(makeIx({ anchor: null }));
+
+    const [read] = getInteractionsByChangeset("cs-1");
+    expect(read!.anchor).toBeNull();
+  });
+
+  it("replaces the anchor on re-upsert when the position moves", () => {
+    upsertInteraction(makeIx({ anchor: ANCHOR }));
+    upsertInteraction(makeIx({ anchor: { ...ANCHOR, lo: 40, hi: 40 } }));
+
+    const [read] = getInteractionsByChangeset("cs-1");
+    expect(read!.anchor).toEqual({ ...ANCHOR, lo: 40, hi: 40 });
+  });
+
+  it("clears a stored anchor when a re-upsert carries none", () => {
+    upsertInteraction(makeIx({ anchor: ANCHOR }));
+    upsertInteraction(makeIx({ anchor: null }));
+
+    const [read] = getInteractionsByChangeset("cs-1");
+    expect(read!.anchor).toBeNull();
   });
 });
 

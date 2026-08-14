@@ -73,6 +73,7 @@ function legacyRow(overrides: Partial<StoredInteraction> = {}): StoredInteractio
     agentQueueStatus: null,
     authorId: null,
     payload: {},
+    anchor: null,
     ...overrides,
   };
 }

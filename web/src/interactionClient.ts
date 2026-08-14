@@ -3,7 +3,9 @@
 // can check err.status === 404 to distinguish "not found" from other failures.
 
 import { getJson, postJson, deleteJson } from "./apiClient";
-import type { Interaction } from "./types";
+import { anchorFromInteraction } from "./interactionAnchor";
+import type { Anchor } from "./primitives/anchor";
+import type { ChangeSet, Interaction } from "./types";
 
 // Server shape returned by GET /api/interactions. Mirrors StoredInteraction
 // from server/src/db/interaction-store.ts — kept local to avoid a shared
@@ -21,6 +23,7 @@ interface StoredInteraction {
   worktreePath: string | null;
   agentQueueStatus: "pending" | "delivered" | null;
   payload: Record<string, unknown>;
+  anchor: Anchor | null;
 }
 
 // Map a server row → web Interaction. The server stores optional fields
@@ -41,11 +44,15 @@ function storedToInteraction(row: StoredInteraction): Interaction {
     authorRole: row.authorRole as Interaction["authorRole"],
     body: row.body,
     createdAt: row.createdAt,
+    // Spread before `anchor` so a stale payload key could never shadow the
+    // column the migrate phase will read.
+    //
     // Safe to spread payload directly and cast the whole object: the server's
     // PAYLOAD_FIELDS allowlist (interaction-endpoints.ts) constrains exactly
     // which keys can land in payload, so none of them collide with the hot
     // columns above. Revisit if payload scope expands beyond that allowlist.
     ...row.payload,
+    anchor: row.anchor ?? null,
   } as Interaction;
 }
 
@@ -60,10 +67,16 @@ export async function fetchInteractions(changesetId: string): Promise<Interactio
 /** Persist (insert or update) one interaction. The server collects optional
  *  fields into payload itself, so we send everything flat plus changesetId.
  *  `worktreePath` is passed when the changeset is worktree-backed, so the
- *  comment is stamped to that worktree at creation — not only on enqueue. */
+ *  comment is stamped to that worktree at creation — not only on enqueue.
+ *
+ *  Takes the whole changeset, not just its id, because the anchor is derived
+ *  here: this is the one boundary every persisted interaction crosses, so
+ *  deriving at the call sites instead would make it forgettable. Null when the
+ *  thread key no longer resolves against the diff — better an un-anchored row
+ *  than an invented position. */
 export async function upsertInteraction(
   interaction: Interaction,
-  changesetId: string,
+  changeset: ChangeSet,
   worktreePath?: string,
 ): Promise<void> {
   // Spread sends transient fields like enqueueError over the wire; the server's
@@ -71,7 +84,8 @@ export async function upsertInteraction(
   // this is safe and no explicit omission is needed here.
   await postJson<{ ok: true }>("/api/interactions", {
     ...interaction,
-    changesetId,
+    changesetId: changeset.id,
+    anchor: anchorFromInteraction(interaction, changeset),
     ...(worktreePath ? { worktreePath } : {}),
   });
 }

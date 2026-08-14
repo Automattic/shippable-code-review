@@ -339,7 +339,7 @@ export default function App() {
   const interactionSyncedDispatch = useInteractionSync(
     state,
     dispatch,
-    activeCsId,
+    activeCs ?? null,
     activeCs?.worktreeSource?.worktreePath ?? null,
   );
   // Mirror review-progress gestures (file/changeset sign-off, debounced

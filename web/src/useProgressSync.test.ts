@@ -524,7 +524,7 @@ describe("useProgressSync composed with useInteractionSync", () => {
     const rawDispatch = vi.fn();
 
     const { result } = renderHook(() => {
-      const interactionDispatch = useInteractionSync(state, rawDispatch, CS_ID, null);
+      const interactionDispatch = useInteractionSync(state, rawDispatch, cs, null);
       return useProgressSync(state, interactionDispatch, CS_ID);
     });
 
@@ -546,7 +546,7 @@ describe("useProgressSync composed with useInteractionSync", () => {
     const rawDispatch = vi.fn();
 
     const { result } = renderHook(() => {
-      const interactionDispatch = useInteractionSync(state, rawDispatch, CS_ID, null);
+      const interactionDispatch = useInteractionSync(state, rawDispatch, cs, null);
       return useProgressSync(state, interactionDispatch, CS_ID);
     });
 

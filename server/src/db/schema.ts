@@ -3,7 +3,7 @@ import type { SqliteDb } from "./adapter.ts";
 // The `interactions` table and a `schema_meta` version row. `runMigrations`
 // applies ordered forward steps from the stored version up to `SCHEMA_HEAD`.
 
-export const SCHEMA_HEAD = 6;
+export const SCHEMA_HEAD = 7;
 
 type Migration = (db: SqliteDb) => void;
 
@@ -145,6 +145,13 @@ const MIGRATIONS: Migration[] = [
         PRIMARY KEY (user_id, key)
       )
     `);
+  },
+  // v6 → v7: the typed anchor that replaces thread_key as the positioning
+  // field. Nullable and unindexed: this is the expand half of the cutover, so
+  // both columns are written and thread_key is still what readers use. Existing
+  // rows keep a null anchor until the migrate step backfills them.
+  (db) => {
+    db.exec("ALTER TABLE interactions ADD COLUMN anchor_json TEXT");
   },
 ];
 
