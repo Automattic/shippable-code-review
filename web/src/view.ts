@@ -228,6 +228,32 @@ export interface BuildDiffViewModelArgs {
 }
 
 /**
+ * The line a thread sits on when it sits outside every hunk of `file` — the
+ * surface for comments on unchanged lines. Null when the thread belongs to
+ * another file, or to a hunk, where it renders inline on its line instead.
+ *
+ * The anchor decides. Falling back to the key restricts this to `userFile:`
+ * threads, which is what it has always taken; an anchored range on unchanged
+ * lines now lands here too, having previously rendered nowhere at all.
+ */
+function fileLineOutsideHunks(
+  list: Interaction[],
+  threadKey: string,
+  file: DiffFile,
+  changeset: ChangeSet,
+): number | null {
+  for (const ix of list) {
+    const anchor = ix.anchor;
+    if (anchor?.type !== "block") continue;
+    if (anchor.file !== file.path) return null;
+    return hunkLineForAnchor(anchor, changeset) ? null : anchor.hi;
+  }
+  const parsed = parseReplyKey(threadKey);
+  if (parsed?.kind !== "userFile" || parsed.fileId !== file.id) return null;
+  return parsed.newNo;
+}
+
+/**
  * Group comment threads by the post-change line they sit on, for full-file
  * rendering. A thread lands on the `newNo` its anchor names. Del-line threads
  * (anchored to the base side) and cross-file threads have no `newNo` on this
@@ -1395,8 +1421,8 @@ export function buildInspectorViewModel({
   const fileLineThreads: DetachedThreadRowItem[] = [];
   for (const [threadKey, list] of Object.entries(replies)) {
     if (!list || list.length === 0) continue;
-    const parsed = parseReplyKey(threadKey);
-    if (parsed?.kind !== "userFile" || parsed.fileId !== file.id) continue;
+    const lineNo = fileLineOutsideHunks(list, threadKey, file, changeset);
+    if (lineNo === null) continue;
     const merged = [...list].sort((a, b) =>
       a.createdAt.localeCompare(b.createdAt),
     );
@@ -1410,7 +1436,7 @@ export function buildInspectorViewModel({
       threadKey,
       replies: merged,
       anchorPath: head.anchorPath ?? file.path,
-      anchorLineNo: head.anchorLineNo ?? parsed.newNo,
+      anchorLineNo: head.anchorLineNo ?? lineNo,
       snippetLines,
       originType: head.originType ?? "committed",
       originSha: head.originSha ?? "",
