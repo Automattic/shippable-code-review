@@ -12,6 +12,7 @@
 
 import type {
   AskIntent,
+  ChangeSet,
   Interaction,
   InteractionIntent,
   ResponseIntent,
@@ -19,6 +20,7 @@ import type {
 } from "./types";
 import { isAskIntent, isResponseIntent } from "./types";
 import { threadKindOf } from "./interactionKind";
+import { hunkLineForAnchor } from "./interactionAnchor";
 
 /**
  * Mint a fresh reviewer-authored interaction id. Earlier versions used a pure
@@ -146,40 +148,68 @@ export function selectIngestSignals(state: ReviewState): IngestSignals {
   const aiSummaryByHunk: Record<string, string> = {};
   const teammateByHunk: Record<string, TeammateSignal> = {};
 
+  // Signals render against the changeset on screen, so that is the one their
+  // positions resolve against. Threads belonging to any other loaded changeset
+  // drop out here rather than later: their hunks aren't rendered, so nothing
+  // would look them up anyway.
+  const cs = state.changesets.find((c) => c.id === state.cursor.changesetId);
+  if (!cs) return { aiNoteByLine, aiSummaryByHunk, teammateByHunk };
+
   const { byThreadKey } = projectByThread(state);
   for (const [threadKey, list] of Object.entries(byThreadKey)) {
     if (list.length === 0) continue;
     const kind = threadKindOf(list, threadKey);
+    if (kind === null || kind === "comment") continue;
+
+    // Where the thread sits, in the hunk coordinates the render layer keys by.
+    // Null when the anchor names a file or line this diff no longer has.
+    const at = positionOf(list, cs);
+    if (!at) continue;
 
     if (kind === "annotation") {
       const ai = list.find((ix) => ix.authorRole === "ai");
       if (!ai) continue;
-      const lookupKey = threadKey.slice("note:".length); // `${hunkId}:${lineIdx}`
-      aiNoteByLine[lookupKey] = toAiNoteSignal(ai, intentToSeverity(ai.intent));
+      aiNoteByLine[`${at.hunkId}:${at.loIdx}`] = toAiNoteSignal(
+        ai,
+        intentToSeverity(ai.intent),
+      );
       continue;
     }
 
     if (kind === "summary") {
       const ai = list.find((ix) => ix.authorRole === "ai");
       if (!ai) continue;
-      aiSummaryByHunk[threadKey.slice("hunkSummary:".length)] = ai.body;
+      aiSummaryByHunk[at.hunkId] = ai.body;
       continue;
     }
 
-    if (kind === "verdict") {
-      // Head of a verdict thread is the ingest verdict (target !== "reply");
-      // any later entries are replies on it.
-      const teammate = list.find((ix) => ix.target !== "reply");
-      if (!teammate) continue;
-      teammateByHunk[threadKey.slice("teammate:".length)] = {
-        user: teammate.author,
-        verdict: teammate.intent === "ack" ? "approve" : "comment",
-        note: teammate.body || undefined,
-      };
-    }
+    // Head of a verdict thread is the ingest verdict (target !== "reply");
+    // any later entries are replies on it.
+    const teammate = list.find((ix) => ix.target !== "reply");
+    if (!teammate) continue;
+    teammateByHunk[at.hunkId] = {
+      user: teammate.author,
+      verdict: teammate.intent === "ack" ? "approve" : "comment",
+      note: teammate.body || undefined,
+    };
   }
 
   return { aiNoteByLine, aiSummaryByHunk, teammateByHunk };
+}
+
+/** The thread's position, from the first entry carrying a resolvable anchor.
+ *  Entries on one thread share a position, so the first that resolves answers
+ *  for all. */
+function positionOf(
+  list: Interaction[],
+  cs: ChangeSet,
+): { hunkId: string; loIdx: number } | null {
+  for (const ix of list) {
+    if (!ix.anchor) continue;
+    const at = hunkLineForAnchor(ix.anchor, cs);
+    if (at) return at;
+  }
+  return null;
 }
 
 function toAiNoteSignal(
