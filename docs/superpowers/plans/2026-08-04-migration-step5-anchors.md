@@ -1,0 +1,166 @@
+# Migration step 5 — interaction model cutover
+
+Status: **spec agreed 2026-08-04; tasks not yet written.**
+Branch `feat/migration-step5-anchors`, cut from `feat/migration-step2-progress`
+at `d53cc8c`.
+
+Authority: `docs/plans/v1-incremental-migration.md`. Where it carries a dated
+decision, that wins over `product-analysis/v1-architecture.md`, which it amends
+in place.
+
+## What success looks like
+
+A comment knows what it's attached to as typed data, not a parsed string; the
+intent and role vocabularies are the ones v1 actually uses; a changeset keeps
+its identity across range and dirty loads; and a blocker stays visibly
+unresolved until somebody renders a verdict.
+
+## Goal + non-goals
+
+**Goal.** All five workstreams the plan schedules for step 5, on one branch.
+
+**Non-goals.**
+- **v8 seed bridge removal — blocked.** The plan puts it here "after one
+  release of coexistence"; `v0.1.6` (2026-07-16) predates step 2, which is
+  still unmerged. Removing it now strands review progress for anyone upgrading
+  from v0.1.6 whose only copy lives in `localStorage["shippable:review:v1"]`.
+  Five-line deletion once a release ships with step 2 in it.
+- Recents off embedded ChangeSets; prompts into the server `prompts` table.
+  Listed under the same step, unrelated work.
+- `symbol` anchors; context re-anchoring / FNV fingerprinting (primitives plan
+  defers to phases 6 and 9). Display-name resolution (deferred from step 3).
+
+## Already decided — implement, don't relitigate
+
+| Decision | Source |
+|---|---|
+| `request → comment`, `ack → accept`, historical asks-on-interactions → `respond` | plan `:137` |
+| `ResponseIntent = accept \| reject \| respond`; primitives already carry it | plan `:112-135` |
+| Roles unify to `human \| ai`; remap `user → human`, `agent → ai` | plan `:169-173` |
+| No `hunk` anchor — "once parsed, ranges are sufficient" | arch `§1.1:39` |
+| No `threadKey`, `target`, or `parentId` — anchor is the sole positioning field | arch `§1.2:101-102` |
+| Asks root on code/changeset; responses root on an interaction | arch `§1.2:90-91` |
+| Changeset ids keep the `wt-*` scheme | plan `:176` |
+
+## Decided in this session (2026-08-04)
+
+- **`unack` → `respond`**, `ack` → `accept`. The ack/unack toggle becomes
+  accept/respond. Closes the plan's open question at `:200-206`.
+- **Mixed-side block selections anchor to the head sha**, with the deleted
+  lines treated as context. A selection spanning a `-old`/`+new` pair covers
+  lines that co-exist in no single file version; `LineSelection` is
+  `{hunkId, anchor, head}` over the unified `hunk.lines` (`types.ts:249`), so
+  this is the common case, not an edge. No §1.1 amendment — flat `lo`/`hi`
+  stands, and the **origin sha disambiguates the side**: del-line comments and
+  deletion-only hunks (`@@ -1,3 +0,0 @@`, real: `parseDiff.edges.test.ts:122`)
+  anchor to the base sha, everything else to the head.
+- **There is one AI role, not two.** Verified: nothing outside tests produces
+  `authorRole: "ai"` — every producer sets `agent` (`state.ts:1383,1427,1446,1467`,
+  `agent-queue.ts:398,410`), and the only `"ai"` readers are
+  `interactions.ts:153,161` and `ReplyThread.tsx:71`. The live AI path is MCP,
+  already sending `X-Shippable-User-Role: ai` (`mcp-server/src/handler.ts:14`).
+  So `user | ai | agent` collapses to `human | ai` with no information loss.
+- **Migrated rows get synthesised checks.** Pre-checks agent rows can't satisfy
+  `validateInteractionWrite`'s complete-`Checks` requirement. Backfill every
+  `CheckKey` as `{result: "no", note: "migrated from pre-checks data"}` and
+  `rationale: "migrated"`. **"no", not "yes"** — this product's whole premise is
+  evidence over claims, and a synthesised "yes" would be a fabricated one.
+- **`author_id` backfill collapses to two identities.** Human-authored rows →
+  the single local human user; AI-authored rows → one canonical AI user. Note
+  this also absorbs the plan's `:225-228` concern that MCP mints a fresh agent
+  id per process, leaving orphan `users` rows — for attribution purposes they
+  collapse here rather than waiting for step 6's GC.
+
+## The five workstreams
+
+### 1. Anchor cutover
+
+Seven live threadKey kinds (`types.ts:710-717`) → `Anchor`:
+
+| threadKey | → Anchor |
+|---|---|
+| `user:<hunk>:<lineIdx>:<id>` | `block` lo=hi, origin from payload |
+| `block:<hunk>:<lo>:<hi>:<id>` | `block` lo..hi, origin from payload |
+| `userFile:<fileId>:<newNo>` | `block` lo=hi (already file coords) |
+| `blockFile:<fileId>:<lo>:<hi>` | `block` lo..hi (already file coords) |
+| `note:<hunk>:<lineIdx>` | `block` lo=hi, origin `committed{changeset sha}` |
+| `hunkSummary:<hunk>` | `block` spanning the hunk, same origin |
+| `teammate:<hunk>` | `block` spanning the hunk, same origin |
+| reply (`parentId`) | `interaction`, resolved via `resolveRootAnchor` |
+
+`payload_json` already carries `anchorPath/anchorHash/anchorContext/
+anchorLineNo/originSha/originType` (`interaction-store.ts:32-34`), so
+user-authored rows build an origin directly. `authorRole !== "user"` rows are
+stripped on persist and regenerated from ingest (`types.ts:583-585`); they take
+`committed{sha}` from the changeset they were generated against.
+
+Blast radius ~30 files: `state.ts` (50 hits), `view.ts` (38),
+`interactions.ts` (14), `interaction-store.ts` (5), 12 components, the detach
+bridge, `agent-queue.ts`'s `renderInteraction`. Contraction turns each into a
+compile error — `tsc` enumerates the work.
+
+### 2. Intent remap
+
+Per plan `:137` plus this session's `unack → respond`.
+`deriveCurrentResponse` (`interactions.ts:222-240`) implements per-author
+`unack` cancellation today; with `unack` gone, that logic folds into
+workstream 5 rather than surviving.
+
+### 3. Role remap + `author_id` contract
+
+`user → human`, `agent → ai` over `interactions.author_role`, plus the
+two-identity `author_id` backfill above.
+
+**Ordering hazard.** `selectIngestSignals` finds annotations via
+`authorRole === "ai"` — a filter that matches *nothing* today. The moment
+`agent → ai` lands, it starts matching every agent row, so an agent's reply on
+a `note:` thread could render as the annotation itself. Workstream 1 rewrites
+that function anyway; the role remap must not land before it does. Reflected in
+the commit order below.
+
+### 4. Changeset id contract
+
+Per plan `:190-197`:
+- extend `deriveChangesetId` to cover range and dirty forms;
+- SQL-remap `changesets.id` and `interactions.changeset_id` from `source_json`
+  (pure pass over everything ingested post-step-4; pre-step-4 rows mostly lack
+  a workdir and stay unmigrated by explicit decision);
+- client localStorage key remap on first load.
+
+Riskiest workstream — it rewrites primary keys on two tables. Own commit, own
+rollback note.
+
+### 5. Resolution semantics
+
+Per plan `:122-127`. A thread rooted in a `blocker` (or any AI finding) is
+**unresolved until a verdict reply exists**; `respond` never resolves it;
+`question`-rooted threads resolve by being answered. Drives `n`/`N` navigation
+and the sign-off surface. The one workstream with visible behaviour change —
+exercise it in the browser before merge, not just in tests.
+
+## Commit shape
+
+Nine commits, each green:
+
+1. expand: dual-write `anchor_json` beside `threadKey`
+2. migrate: backfill anchors; readers switch
+3. contract: delete `threadKey`/`target`/`parentId`
+4. intent remap + migration
+5. role remap + `author_id` backfill *(after 1–3, per the ordering hazard)*
+6. `deriveChangesetId` extension
+7. changeset-id SQL remap + client key remap
+8. resolution semantics
+9. plan/docs update — record the step-5 decisions, mark the step done
+
+## Migrations
+
+Step 2 took v6. Workstreams 3 and 4 need real schema work (v7). The anchor
+backfill is data-only inside `payload_json` unless `anchor_json` should be an
+indexed column — open, and cheap to defer.
+
+## Verification
+
+`npm run states` over `anchor`, `intent`, `interaction`, and `sign-off` before
+and after, so the behaviour delta is legible rather than inferred. Full gates
+per AGENTS.md: server typecheck, web lint, both suites, web build. Socket
+suites need an out-of-sandbox run.
