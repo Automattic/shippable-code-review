@@ -14,6 +14,8 @@ import {
 } from "./state";
 import type { Action } from "./state";
 import { captureAnchorContext } from "./anchor";
+import { anchorFromInteraction } from "./interactionAnchor";
+import type { Anchor } from "./primitives/anchor";
 import type {
   ChangeSet,
   DetachedInteraction,
@@ -194,9 +196,11 @@ function addReplyAction(
 }
 import {
   blockCommentKey,
+  hunkSummaryReplyKey,
   lineNoteReplyKey,
   noteKey,
   parseReplyKey,
+  teammateReplyKey,
   userCommentKey,
   userFileCommentKey,
 } from "./types";
@@ -462,8 +466,21 @@ function csWithComments(): {
       { kind: "context", text: "c", oldNo: 3, newNo: 3 },
     ],
   };
+  // h2's lines must not repeat h1's numbers: a file's two hunks cover
+  // different parts of it, and an anchor names a file line. Sharing 1-3 made
+  // every anchor in f1 resolve to h1.
+  const f1h2: Hunk = {
+    ...makeHunk("cs1/f1#h2", 3),
+    oldStart: 10,
+    newStart: 10,
+    lines: [
+      { kind: "context", text: "j", oldNo: 10, newNo: 10 },
+      { kind: "context", text: "k", oldNo: 11, newNo: 11 },
+      { kind: "context", text: "l", oldNo: 12, newNo: 12 },
+    ],
+  };
   const cs = makeChangeset("cs1", [
-    makeFile("cs1/f1", [f1h1, makeHunk("cs1/f1#h2", 3)]),
+    makeFile("cs1/f1", [f1h1, f1h2]),
     makeFile("cs1/f2", [makeHunk("cs1/f2#h1", 2)]),
   ]);
   const dummyReply = (id: string): UserInteractionLiteral => ({
@@ -496,7 +513,25 @@ function csWithComments(): {
       [userCommentKey("cs1/f1#h1", 2, "c1")]: [],
     }),
   );
-  return { cs, interactions };
+  return { cs, interactions: anchorEach(interactions, cs) };
+}
+
+/** Reconcile each entry's `threadKey` with the key it is filed under and give
+ *  it the anchor the client would derive — so a fixture can't assert a
+ *  position the real path wouldn't produce. */
+function anchorEach(
+  interactions: Record<string, Interaction[]>,
+  cs: ChangeSet,
+): Record<string, Interaction[]> {
+  return Object.fromEntries(
+    Object.entries(interactions).map(([key, list]) => [
+      key,
+      list.map((ix) => {
+        const withKey = { ...ix, threadKey: key };
+        return { ...withKey, anchor: anchorFromInteraction(withKey, cs) };
+      }),
+    ]),
+  );
 }
 
 describe("firstTargetForKey", () => {
@@ -590,6 +625,135 @@ describe("buildCommentStops", () => {
     expect(buildCommentStops(cs, interactions)).toEqual([
       { fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 0 },
     ]);
+  });
+
+  // ── positioned by anchor ─────────────────────────────────────────────────
+
+  function stopsFor(
+    key: string,
+    anchor: Anchor | null,
+    cs = makeChangeset("cs1", [makeFile("cs1/f1", [makeHunk("cs1/f1#h1", 3)])]),
+  ) {
+    const map = mkUserInteractionMap({
+      [key]: [{ id: "u1", author: "you", body: "x", createdAt: "2026-04-30T00:00:00.000Z" }],
+    });
+    return buildCommentStops(cs, {
+      [key]: map[key].map((ix) => ({ ...ix, anchor })),
+    });
+  }
+
+  function blockAt(lo: number, hi: number, file = "cs1/f1.ts"): Anchor {
+    return { type: "block", file, lo, hi, origin: { type: "committed", sha: "cs1" } };
+  }
+
+  it("seats a stop where the anchor points, not where the key does", () => {
+    expect(stopsFor(userCommentKey("cs1/f1#h1", 0, "c1"), blockAt(3, 3))).toEqual([
+      { fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 2 },
+    ]);
+  });
+
+  it("seats a stop for a thread whose key names a hunk the diff no longer has", () => {
+    expect(stopsFor(userCommentKey("cs1/f1#hGONE", 0, "c1"), blockAt(2, 2))).toEqual([
+      { fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 1 },
+    ]);
+  });
+
+  it("seats a block thread on the first line of its range", () => {
+    expect(stopsFor(blockCommentKey("cs1/f1#h1", 0, 2, "c1"), blockAt(1, 3))).toEqual([
+      { fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 0 },
+    ]);
+  });
+
+  it("gives a file stop to a thread anchored outside every hunk", () => {
+    // The file is in the changeset; line 99 is in none of its hunks. The key
+    // names a hunk that is gone, so only the anchor can seat this.
+    expect(stopsFor(userCommentKey("cs1/f1#hGONE", 0, "c1"), blockAt(99, 99))).toEqual([
+      { fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 0 },
+    ]);
+  });
+
+  it("skips a thread anchored to a file the changeset does not have", () => {
+    expect(stopsFor(userCommentKey("cs1/f1#h1", 0, "c1"), blockAt(2, 2, "cs1/gone.ts"))).toEqual([]);
+  });
+
+  it("seats a reply's thread by its head's anchor", () => {
+    const key = userCommentKey("cs1/f1#hGONE", 0, "c1");
+    const cs = makeChangeset("cs1", [makeFile("cs1/f1", [makeHunk("cs1/f1#h1", 3)])]);
+    const map = mkUserInteractionMap({
+      [key]: [
+        { id: "u1", author: "you", body: "x", createdAt: "2026-04-30T00:00:00.000Z" },
+        { id: "u2", author: "you", body: "y", createdAt: "2026-04-30T00:00:01.000Z" },
+      ],
+    });
+    const stops = buildCommentStops(cs, {
+      [key]: [
+        { ...map[key][0], anchor: blockAt(3, 3) },
+        { ...map[key][1], anchor: { type: "interaction", interactionId: "u1" } },
+      ],
+    });
+    expect(stops).toEqual([{ fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 2 }]);
+  });
+
+  it("looks past a leading reply anchor to the head's", () => {
+    const key = userCommentKey("cs1/f1#hGONE", 0, "c1");
+    const cs = makeChangeset("cs1", [makeFile("cs1/f1", [makeHunk("cs1/f1#h1", 3)])]);
+    const map = mkUserInteractionMap({
+      [key]: [
+        { id: "u1", author: "you", body: "x", createdAt: "2026-04-30T00:00:00.000Z" },
+        { id: "u2", author: "you", body: "y", createdAt: "2026-04-30T00:00:01.000Z" },
+      ],
+    });
+    const stops = buildCommentStops(cs, {
+      [key]: [
+        { ...map[key][0], anchor: { type: "interaction", interactionId: "u2" } },
+        { ...map[key][1], anchor: blockAt(3, 3) },
+      ],
+    });
+    expect(stops).toEqual([{ fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 2 }]);
+  });
+
+  // A summary or a verdict is about a whole hunk, and n / N has never stopped
+  // on one. Their anchors span the hunk and would otherwise seat a stop on it.
+  it("seats no stop for a hunk summary or a teammate verdict", () => {
+    const cs = makeChangeset("cs1", [makeFile("cs1/f1", [makeHunk("cs1/f1#h1", 3)])]);
+    const head = (id: string, key: string): Interaction => ({
+      id,
+      threadKey: key,
+      target: "block",
+      intent: "comment",
+      author: "ai",
+      authorRole: "ai",
+      body: "s",
+      createdAt: "0001-01-01T00:00:00.000Z",
+      anchor: blockAt(1, 3),
+    });
+    const summaryKey = hunkSummaryReplyKey("cs1/f1#h1");
+    const verdictKey = teammateReplyKey("cs1/f1#h1");
+    expect(
+      buildCommentStops(cs, {
+        [summaryKey]: [head("s1", summaryKey)],
+        [verdictKey]: [head("t1", verdictKey)],
+      }),
+    ).toEqual([]);
+  });
+
+  it("seats an AI annotation by its anchor too", () => {
+    const key = lineNoteReplyKey("cs1/f1#hGONE", 0);
+    const cs = makeChangeset("cs1", [makeFile("cs1/f1", [makeHunk("cs1/f1#h1", 3)])]);
+    const stops = buildCommentStops(cs, {
+      [key]: [{
+        id: `ai:${key}`,
+        threadKey: key,
+        target: "line",
+        intent: "comment",
+        author: "ai",
+        authorRole: "ai",
+        body: "n",
+        createdAt: "0001-01-01T00:00:00.000Z",
+        anchor: blockAt(2, 2),
+      }],
+    });
+    expect(stops).toEqual([{ fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 1 }]);
   });
 
   it("skips detached threads that are anchorless or point at a missing file", () => {
