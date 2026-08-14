@@ -584,6 +584,12 @@ export type InteractionIntent = AskIntent | ResponseIntent;
  *  annotation pipeline; `agent` is the live dialogue agent. */
 export type InteractionAuthorRole = "user" | "ai" | "agent";
 
+/** What a thread *is*: an AI line annotation, an AI hunk summary, a teammate's
+ *  verdict, or a human comment. Carried by the `threadKey` prefix until the
+ *  cutover; a field of its own after it, because an anchor can't tell an
+ *  annotation and a comment on the same line apart. */
+export type ThreadKind = "annotation" | "summary" | "verdict" | "comment";
+
 /** Agent's self-reported confidence in a top-level comment. */
 export type Confidence = "low" | "medium" | "high";
 
