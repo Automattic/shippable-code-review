@@ -155,9 +155,10 @@ export function anchorFromInteraction(ix: Interaction, cs: ChangeSet): Anchor | 
  * The render tree is organised by (hunkId, lineIdx) while an anchor is in file
  * coordinates, so every reader that positions a thread needs this translation.
  *
- * Resolves `hi`, matching the existing render rule that a block thread sits on
- * its last line so the projection and the cursor-line render agree
- * (view.ts:1481). Returns null for anchors that name no code — an unresolved
+ * Both endpoints come back as hunk indices. Readers that position a thread on
+ * a single line use `hiIdx`, matching the existing render rule that a block
+ * thread sits on its last line so the projection and the cursor-line render
+ * agree (view.ts:1481). Returns null for anchors that name no code — an unresolved
  * reply, a whole file, the changeset — and for a position this diff no longer
  * contains.
  *
@@ -168,7 +169,7 @@ export function anchorFromInteraction(ix: Interaction, cs: ChangeSet): Anchor | 
 export function hunkLineForAnchor(
   anchor: Anchor,
   cs: ChangeSet,
-): { hunkId: string; lineIdx: number } | null {
+): { hunkId: string; loIdx: number; hiIdx: number } | null {
   if (anchor.type !== "block") return null;
 
   const file = cs.files.find((f) => f.path === anchor.file);
@@ -184,9 +185,15 @@ export function hunkLineForAnchor(
       wt.baseSha !== wt.commitSha) ||
       anchor.origin.sha === `${cs.id}^`);
 
+  const noOf = (l: DiffLine) => (base ? l.oldNo : l.newNo);
   for (const h of file.hunks) {
-    const idx = h.lines.findIndex((l) => (base ? l.oldNo : l.newNo) === anchor.hi);
-    if (idx !== -1) return { hunkId: h.id, lineIdx: idx };
+    const hiIdx = h.lines.findIndex((l) => noOf(l) === anchor.hi);
+    if (hiIdx === -1) continue;
+    // `lo` may name a line this side dropped — a mixed range spans its
+    // head-side numbers, so its low end can sit past a deleted line. Collapse
+    // to the high end rather than reporting a range the hunk doesn't have.
+    const loIdx = h.lines.findIndex((l) => noOf(l) === anchor.lo);
+    return { hunkId: h.id, loIdx: loIdx === -1 ? hiIdx : loIdx, hiIdx };
   }
   return null;
 }

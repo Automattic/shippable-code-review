@@ -394,7 +394,8 @@ describe("hunkLineForAnchor", () => {
 
     expect(hunkLineForAnchor(anchor, changeset())).toEqual({
       hunkId: "cs1/foo.ts#h1",
-      lineIdx: 1,
+      loIdx: 1,
+      hiIdx: 1,
     });
   });
 
@@ -406,13 +407,14 @@ describe("hunkLineForAnchor", () => {
 
     expect(hunkLineForAnchor(anchor, changeset())).toEqual({
       hunkId: "cs1/foo.ts#h1",
-      lineIdx: 2,
+      loIdx: 2,
+      hiIdx: 2,
     });
   });
 
   // Existing render code anchors a block thread to its last line so the
   // projection and the cursor-line render agree (view.ts:1481).
-  it("resolves a range to the index of its last line", () => {
+  it("resolves a range back to both of its hunk indices", () => {
     const anchor = anchorFromInteraction(
       interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 3, 4, "c3") }),
       changeset(),
@@ -420,7 +422,24 @@ describe("hunkLineForAnchor", () => {
 
     expect(hunkLineForAnchor(anchor, changeset())).toEqual({
       hunkId: "cs1/foo.ts#h1",
-      lineIdx: 4,
+      loIdx: 3,
+      hiIdx: 4,
+    });
+  });
+
+  // A mixed range spans its head-side numbers, so `lo` can name a line the
+  // base side dropped. Collapsing to the high end beats reporting a range the
+  // hunk does not have.
+  it("collapses to the high end when lo names no line on this side", () => {
+    const anchor = anchorFromInteraction(
+      interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 5, 6, "c4") }),
+      changeset(),
+    )!;
+
+    expect(hunkLineForAnchor(anchor, changeset())).toEqual({
+      hunkId: "cs1/foo.ts#h1",
+      loIdx: 5,
+      hiIdx: 6,
     });
   });
 
@@ -469,10 +488,7 @@ describe("hunkLineForAnchor", () => {
     const cs = changeset();
     const anchor = anchorFromInteraction(interaction({ threadKey }), cs)!;
 
-    expect(hunkLineForAnchor(anchor, cs)).toEqual({
-      hunkId: "cs1/foo.ts#h1",
-      lineIdx: expectedIdx,
-    });
+    expect(hunkLineForAnchor(anchor, cs)?.hiIdx).toBe(expectedIdx);
   });
 });
 
@@ -498,7 +514,8 @@ describe("hunkLineForAnchor without a worktree source", () => {
     expect(anchor).toMatchObject({ origin: { type: "committed", sha: "cs1^" } });
     expect(hunkLineForAnchor(anchor, cs)).toEqual({
       hunkId: "cs1/foo.ts#h1",
-      lineIdx: 2,
+      loIdx: 2,
+      hiIdx: 2,
     });
   });
 
@@ -509,7 +526,8 @@ describe("hunkLineForAnchor without a worktree source", () => {
 
     expect(hunkLineForAnchor(anchor, cs)).toEqual({
       hunkId: "cs1/foo.ts#h1",
-      lineIdx: 1,
+      loIdx: 1,
+      hiIdx: 1,
     });
   });
 });
