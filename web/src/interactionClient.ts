@@ -56,12 +56,55 @@ function storedToInteraction(row: StoredInteraction): Interaction {
   } as Interaction;
 }
 
-/** Fetch all interactions for a changeset, oldest-first. */
-export async function fetchInteractions(changesetId: string): Promise<Interaction[]> {
+/** Fetch all interactions for a changeset, oldest-first.
+ *
+ *  Rows written before the cutover have no stored anchor; one is derived here
+ *  so callers see a positioned interaction either way. A *stored* anchor is
+ *  never recomputed — it records where the comment was written, and re-deriving
+ *  it against today's diff would silently move it. Deriving is pure; use
+ *  `backfillAnchors` to make the derived ones durable. */
+export async function fetchInteractions(
+  changeset: ChangeSet,
+): Promise<{ interactions: Interaction[]; unanchored: Set<string> }> {
   const { interactions } = await getJson<{ interactions: StoredInteraction[] }>(
-    `/api/interactions?changesetId=${encodeURIComponent(changesetId)}`,
+    `/api/interactions?changesetId=${encodeURIComponent(changeset.id)}`,
   );
-  return interactions.map(storedToInteraction);
+  const rows = interactions.map(storedToInteraction);
+  // Which rows arrived without a stored anchor is not recoverable once they
+  // are derived, and `backfillAnchors` needs it to avoid rewriting every row
+  // on every load. Report it rather than making the caller guess.
+  const unanchored = new Set(rows.filter((ix) => !ix.anchor).map((ix) => ix.id));
+  return {
+    interactions: rows.map((ix) =>
+      ix.anchor ? ix : { ...ix, anchor: anchorFromInteraction(ix, changeset) },
+    ),
+    unanchored,
+  };
+}
+
+/** Persist anchors derived by `fetchInteractions` for rows that had none.
+ *
+ *  `unanchored` is the set of ids that came back without a stored anchor —
+ *  passed in rather than re-derived so this can't rewrite a row that already
+ *  had one. Rows still unresolvable are skipped: the thread key names a hunk
+ *  this diff no longer has, and inventing a position is worse than leaving the
+ *  row un-anchored for the contract step to report.
+ *
+ *  Failures are swallowed. A 409 means the row belongs to another identity and
+ *  the server is refusing correctly; anything else leaves the row for the next
+ *  load to retry. Neither is worth interrupting a review over. */
+export async function backfillAnchors(
+  interactions: Interaction[],
+  changeset: ChangeSet,
+  unanchored: Set<string>,
+): Promise<void> {
+  const pending = interactions.filter((ix) => unanchored.has(ix.id) && ix.anchor);
+  const wtPath = changeset.worktreeSource?.worktreePath;
+  await Promise.all(
+    pending.map((ix) =>
+      upsertInteraction(ix, changeset, wtPath).catch(() => undefined),
+    ),
+  );
 }
 
 /** Persist (insert or update) one interaction. The server collects optional
