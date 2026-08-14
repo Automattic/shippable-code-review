@@ -775,6 +775,119 @@ describe("filterActiveLineThreads", () => {
   });
 });
 
+describe("buildDiffViewModel — user-comment glyph", () => {
+  // idx 0 → newNo 5, idx 1 → newNo 6 (add), idx 2 → newNo 7.
+  function glyphFile(): DiffFile {
+    return {
+      id: "f1",
+      path: "a.ts",
+      language: "ts",
+      status: "modified",
+      hunks: [{
+        id: "f1#h1",
+        header: "@@",
+        oldStart: 5, oldCount: 3, newStart: 5, newCount: 3,
+        lines: [
+          { kind: "context", text: "e", oldNo: 5, newNo: 5 },
+          { kind: "add", text: "f", newNo: 6 },
+          { kind: "context", text: "g", oldNo: 6, newNo: 7 },
+        ],
+      }],
+    };
+  }
+
+  function glyphCs(file: DiffFile): ChangeSet {
+    return {
+      id: "cs1", title: "t", author: "a", branch: "head", base: "base",
+      createdAt: "2026-05-11T00:00:00Z", description: "", files: [file],
+    };
+  }
+
+  /** Which hunk-line indices carry the user-comment glyph. */
+  function glyphIdxs(replies: Record<string, Interaction[]>): number[] {
+    const file = glyphFile();
+    const vm = buildDiffViewModel({
+      file,
+      changeset: glyphCs(file),
+      currentHunkId: "f1#h1",
+      cursorLineIdx: 0,
+      read: {},
+      isFileReviewed: false,
+      acked: new Set(),
+      replies,
+      expandLevelAbove: {},
+      expandLevelBelow: {},
+      fileFullyExpanded: false,
+      filePreviewing: false,
+    });
+    return vm.hunks[0].lines.flatMap((l, i) => (l.hasUserComment ? [i] : []));
+  }
+
+  function at(key: string, anchor: Anchor | null): Record<string, Interaction[]> {
+    return { [key]: [{ ...reply("u1"), threadKey: key, anchor }] };
+  }
+
+  function blockAnchorAt(lo: number, hi: number): Anchor {
+    return { type: "block", file: "a.ts", lo, hi, origin: { type: "committed", sha: "cs1" } };
+  }
+
+  // ── behaviour that predates anchors ──────────────────────────────────────
+  it("marks the line a single-line comment sits on", () => {
+    expect(glyphIdxs(at(userCommentKey("f1#h1", 1, "c1"), null))).toEqual([1]);
+  });
+
+  it("marks no line for a thread with no messages", () => {
+    expect(glyphIdxs({ [userCommentKey("f1#h1", 1, "c1")]: [] })).toEqual([]);
+  });
+
+  // A backfilled annotation carries a single-line anchor just like a comment
+  // does; only its kind tells them apart, and it has its own glyph.
+  it("marks no line for an AI annotation", () => {
+    expect(glyphIdxs(at(lineNoteReplyKey("f1#h1", 1), blockAnchorAt(6, 6)))).toEqual([]);
+  });
+
+  it("marks no line for a hunk summary or a teammate verdict", () => {
+    expect(glyphIdxs(at(hunkSummaryReplyKey("f1#h1"), blockAnchorAt(5, 7)))).toEqual([]);
+    expect(glyphIdxs(at(teammateReplyKey("f1#h1"), blockAnchorAt(5, 7)))).toEqual([]);
+  });
+
+  // Pre-existing gap, preserved deliberately: a range comment has never lit a
+  // glyph. Worth fixing, but not inside a positioning cutover.
+  it("marks no line for a multi-line block comment", () => {
+    expect(glyphIdxs(at(blockCommentKey("f1#h1", 0, 2, "c1"), null))).toEqual([]);
+  });
+
+  it("marks no line for a comment on a hunk this file no longer has", () => {
+    expect(glyphIdxs(at(userCommentKey("gone#h9", 1, "c1"), null))).toEqual([]);
+  });
+
+  // ── positioned by anchor ─────────────────────────────────────────────────
+  it("marks the line the anchor names, not the one the key names", () => {
+    const idxs = glyphIdxs(at(userCommentKey("f1#h1", 1, "c1"), blockAnchorAt(5, 5)));
+    expect(idxs).toEqual([0]);
+  });
+
+  it("marks a line whose thread key names a hunk that is gone", () => {
+    const idxs = glyphIdxs(at(userCommentKey("gone#h9", 0, "c1"), blockAnchorAt(7, 7)));
+    expect(idxs).toEqual([2]);
+  });
+
+  it("marks nothing when the anchor names a line this diff no longer shows", () => {
+    expect(glyphIdxs(at(userCommentKey("f1#h1", 1, "c1"), blockAnchorAt(99, 99)))).toEqual([]);
+  });
+
+  it("marks the head's line for a reply that anchors to its parent", () => {
+    const key = userCommentKey("gone#h9", 0, "c1");
+    const idxs = glyphIdxs({
+      [key]: [
+        { ...reply("u1"), threadKey: key, anchor: blockAnchorAt(6, 6) },
+        { ...reply("u2"), threadKey: key, anchor: { type: "interaction", interactionId: "u1" } },
+      ],
+    });
+    expect(idxs).toEqual([1]);
+  });
+});
+
 describe("buildDiffViewModel — full-file comment threads", () => {
   function fileWithFullContent(): DiffFile {
     const hunk: Hunk = {
