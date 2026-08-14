@@ -8,6 +8,7 @@ import type {
 } from "../types";
 import type { SymbolIndex } from "../symbols";
 import { openExternal } from "../openExternal";
+import { threadKindOf } from "../interactionKind";
 import { RichText } from "./RichText";
 
 interface Props {
@@ -65,11 +66,12 @@ export function ReplyThread({
 }: Props) {
   // The Inspector card above the thread already shows ingest-sourced
   // heads (AI note, AI hunk summary, teammate review); skip them here so
-  // they don't render twice. Teammate verdicts are identified structurally
-  // as the head of a `teammate:` thread (target !== "reply").
+  // they don't render twice. A verdict is identified by the thread's kind
+  // and by being its head (target !== "reply").
   const rows = interactions.filter((ix) => {
     if (ix.authorRole === "ai") return false;
-    if (ix.threadKey.startsWith("teammate:") && ix.target !== "reply") return false;
+    if (threadKindOf([ix], ix.threadKey) === "verdict" && ix.target !== "reply")
+      return false;
     return true;
   });
 
