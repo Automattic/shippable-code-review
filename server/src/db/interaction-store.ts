@@ -317,6 +317,10 @@ export function postAgentInteraction(input: AgentInteractionInput): void {
       null, // agent_queue_status — not part of the pull lifecycle
       input.authorId ?? null,
       JSON.stringify(input.payload),
+      // anchor_json — agent rows carry no client-derived anchor. Passed
+      // explicitly rather than relying on the adapter to pad a short
+      // parameter list.
+      null,
     );
 }
 
