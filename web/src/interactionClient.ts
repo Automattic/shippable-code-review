@@ -64,8 +64,8 @@ function storedToInteraction(row: StoredInteraction): Interaction {
  *  Rows written before the cutover have no stored anchor; one is derived here
  *  so callers see a positioned interaction either way. A *stored* anchor is
  *  never recomputed — it records where the comment was written, and re-deriving
- *  it against today's diff would silently move it. Deriving is pure; use
- *  `backfillAnchors` to make the derived ones durable. */
+ *  it against today's diff would silently move it. Same for a stored kind.
+ *  Deriving is pure; use `backfillAnchors` to make the derived ones durable. */
 export async function fetchInteractions(
   changeset: ChangeSet,
 ): Promise<{ interactions: Interaction[]; unanchored: Set<string> }> {
@@ -73,14 +73,20 @@ export async function fetchInteractions(
     `/api/interactions?changesetId=${encodeURIComponent(changeset.id)}`,
   );
   const rows = interactions.map(storedToInteraction);
-  // Which rows arrived without a stored anchor is not recoverable once they
+  // Which rows arrived incomplete is not recoverable once the missing halves
   // are derived, and `backfillAnchors` needs it to avoid rewriting every row
-  // on every load. Report it rather than making the caller guess.
-  const unanchored = new Set(rows.filter((ix) => !ix.anchor).map((ix) => ix.id));
+  // on every load. A row can carry one field and not the other — anything
+  // written between the two expand commits does — so the anchor alone can't
+  // decide membership.
+  const unanchored = new Set(
+    rows.filter((ix) => !ix.anchor || !ix.kind).map((ix) => ix.id),
+  );
   return {
-    interactions: rows.map((ix) =>
-      ix.anchor ? ix : { ...ix, anchor: anchorFromInteraction(ix, changeset) },
-    ),
+    interactions: rows.map((ix) => ({
+      ...ix,
+      anchor: ix.anchor ?? anchorFromInteraction(ix, changeset),
+      kind: ix.kind ?? threadKindFromKey(ix.threadKey),
+    })),
     unanchored,
   };
 }
@@ -101,7 +107,9 @@ export async function backfillAnchors(
   changeset: ChangeSet,
   unanchored: Set<string>,
 ): Promise<void> {
-  const pending = interactions.filter((ix) => unanchored.has(ix.id) && ix.anchor);
+  const pending = interactions.filter(
+    (ix) => unanchored.has(ix.id) && (ix.anchor || ix.kind),
+  );
   const wtPath = changeset.worktreeSource?.worktreePath;
   await Promise.all(
     pending.map((ix) =>
