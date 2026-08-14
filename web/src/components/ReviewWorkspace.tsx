@@ -159,6 +159,7 @@ import {
   persistInlineComments,
 } from "../inlineComments";
 import { useLigatures } from "../useLigatures";
+import type { DraftComment } from "../persist";
 import {
   getStoredHideNonActiveComments,
   persistHideNonActiveComments,
@@ -192,9 +193,9 @@ interface Props {
    *  which manages its own upsert→enqueue sequence; going through the synced
    *  dispatch there would fire a concurrent duplicate upsert. */
   rawDispatch: Dispatch<Action>;
-  drafts: Record<string, string>;
+  drafts: Record<string, DraftComment>;
   setDrafts: (
-    updater: (prev: Record<string, string>) => Record<string, string>,
+    updater: (prev: Record<string, DraftComment>) => Record<string, DraftComment>,
   ) => void;
   themeId: ThemeId;
   setThemeId: (id: ThemeId) => void;
@@ -1193,8 +1194,20 @@ function ReviewWorkspaceInner({
     setDraft({ key, anchor: null, isRange: false });
   const handleStartNewComment = () => setDraft(newCommentDraft());
   const handleCloseDraft = () => setDraft(null);
+  /** Where a draft sits. A new comment carries the anchor the entry point
+   *  built for it; a reply takes its thread head's, since that is the code it
+   *  is about. Persisted with the body so the draft survives a reload the way
+   *  the comment it becomes would. */
+  const draftAnchorFor = (key: string): Anchor | null => {
+    if (draft?.key === key && draft.anchor) return draft.anchor;
+    for (const ix of state.interactions[key] ?? []) {
+      if (ix.anchor?.type === "block") return ix.anchor;
+    }
+    return null;
+  };
+
   const handleChangeDraft = (key: string, body: string) =>
-    setDrafts((prev) => ({ ...prev, [key]: body }));
+    setDrafts((prev) => ({ ...prev, [key]: { body, anchor: draftAnchorFor(key) } }));
 
   const handleSubmitReply = (key: string, body: string) => {
     const createdAt = new Date();
@@ -1634,7 +1647,7 @@ function ReviewWorkspaceInner({
   > = {
     vm: inspectorViewModel,
     symbols: symbolIndex,
-    draftFor: (key: string) => drafts[key] ?? "",
+    draftFor: (key: string) => drafts[key]?.body ?? "",
     deliveredById,
     worktreePath: activeWorktreeSource?.worktreePath ?? null,
     onJump: jumpTo,
@@ -2167,7 +2180,7 @@ function ReviewWorkspaceInner({
             onNextComment={() => dispatch({ type: "MOVE_TO_COMMENT", delta: 1 })}
             lineHasAiNote={lineHasAiNote}
             symbols={symbolIndex}
-            draftBodies={drafts}
+            drafts={drafts}
             onJump={jumpTo}
             onJumpToBlock={handleJumpToBlock}
             onToggleAck={handleToggleAck}
