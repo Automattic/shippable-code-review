@@ -208,6 +208,44 @@ exercise it in the browser before merge, not just in tests.
   everything else — server typecheck, 570 server unit tests, the web suite,
   lint, build — is green.
 
+## `target` cannot be deleted at contract (2026-08-17)
+
+Attempted and reverted. `target` is not redundant with the anchor, and not
+redundant with the intent either.
+
+Two rows are indistinguishable without it:
+
+| row | `target` | `intent` | anchor |
+|---|---|---|---|
+| ack on an AI annotation — a **reply** | `reply` | `ack` | block, on the annotated line |
+| teammate approval — a thread **head** | `block` | `ack` | block, spanning the hunk |
+
+Both carry a response-vocabulary intent and a block anchor. `interactions.ts:192`
+reads the second as `verdict: teammate.intent === "ack" ? "approve" : "comment"`,
+so the intent is load-bearing there; and `state.ts:465` gives the first a block
+anchor because it is positioned on the line it annotates. A predicate over
+(intent, anchor) classifies the teammate head as a reply and breaks
+`selectIngestSignals` — caught by *projects a teammate approval as verdict:
+approve*.
+
+Note this also contradicts `types.ts:682`'s stated validity rule, which says a
+`block` target implies an ask intent. The teammate approval head violates it.
+
+**Two ways out, both outside contract:**
+1. **Intent remap (workstream 2).** `ack → accept` for the annotation reply,
+   and the teammate approval head needs an intent that isn't a response —
+   it asserts something about code, it does not answer an interaction. Decide
+   this when designing the remap, not before.
+2. **Acks root on the annotation** (`interaction` anchor), per arch §1.2:90-91.
+   Blocked today: at TOGGLE_ACK time the AI note is not yet a stored
+   interaction in `state.interactions`, so there is no id to root on. A stale
+   id across reloads would be harmless — nothing positions off a reply anchor —
+   but an absent one is fatal.
+
+**Amended commit order.** Contract (3) deletes `threadKey` and `parentId`.
+`target` moves to the intent remap (4), which is where its replacement gets
+designed.
+
 ## Direction: drop pasted-diff support
 
 Decided 2026-08-14, **not step 5 work**. Paste is the only source with no shas,
