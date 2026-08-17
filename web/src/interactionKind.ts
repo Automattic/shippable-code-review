@@ -6,6 +6,7 @@
 // comment on the same line produce the same anchor, and on a one-line hunk a
 // summary produces the same anchor as an annotation.
 
+import { isResponseIntent } from "./types";
 import type { Interaction, ThreadKind } from "./types";
 
 /** Read the kind out of a legacy `threadKey`. Null for shapes with no kind —
@@ -40,4 +41,22 @@ export function threadKindOf(
     if (ix.kind) return ix.kind;
   }
   return threadKindFromKey(threadKey);
+}
+
+/**
+ * True when the interaction responds to another interaction rather than to
+ * code. A response intent says so outright — an ack answers an AI annotation
+ * but anchors to the annotated line, so its anchor alone would read as a
+ * thread head. Only a response can carry one: both write boundaries reject a
+ * `line`/`block` target paired with a response intent
+ * (`isValidInteractionPair`, and `AskIntent` on the agent's top-level post).
+ *
+ * An ask can be a response too — a follow-up question — and there the
+ * interaction it roots on is what says so. Rows stored before the cutover
+ * have neither and fall back to the `target` that used to carry it.
+ */
+export function isReply(ix: Interaction): boolean {
+  if (isResponseIntent(ix.intent)) return true;
+  if (ix.anchor) return ix.anchor.type === "interaction";
+  return ix.target === "reply";
 }

@@ -630,6 +630,27 @@ describe("ReplyThread — two-level thread layout (user comment head + nested re
     expect(container.querySelector(".thread__label")).toBeNull();
   });
 
+  // What makes a row the head is that it roots on code. `target` is the field
+  // going away, so a stale one must not outvote the anchor.
+  it("treats a row anchored to another interaction as a reply, not the head", () => {
+    const head = userIx({ id: "h1", target: "line", body: "the real head" });
+    const stale = userIx({
+      id: "s1",
+      target: "line",
+      body: "answers the head",
+      anchor: { type: "interaction", interactionId: "h1" },
+    });
+
+    // Reply first, so picking "the first row with a line/block target" picks
+    // the wrong one.
+    const { container } = renderThread([stale, head]);
+
+    expect(container.querySelector(".thread__head")!.textContent).toContain("the real head");
+    const listItems = container.querySelectorAll(".thread__list .reply");
+    expect(listItems.length).toBe(1);
+    expect(listItems[0].textContent).toContain("answers the head");
+  });
+
   it("note threads (no head in rows) still render flat reply list unchanged", () => {
     // An AI note head is filtered out by rows; only reply entries remain.
     const noteReply = replyIx({
