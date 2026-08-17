@@ -1,4 +1,5 @@
 import "./ReplyThread.css";
+import { isReply } from "../interactionKind";
 import { useEffect, useRef, useState } from "react";
 import type {
   Cursor,
@@ -72,9 +73,7 @@ export function ReplyThread({
   // nested replies (target "reply"). When there is no head in rows — note
   // threads whose head was filtered out above, or drafting states —
   // fall back to the flat reply list so those paths are unchanged.
-  const headIx = rows.find(
-    (ix) => ix.target === "line" || ix.target === "block",
-  ) ?? null;
+  const headIx = rows.find((ix) => !isReply(ix)) ?? null;
   const replyRows = headIx ? rows.filter((ix) => ix !== headIx) : rows;
 
   // Inline two-step delete: clicking "× delete" arms the row instead of
