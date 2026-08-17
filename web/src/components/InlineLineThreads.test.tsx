@@ -80,7 +80,6 @@ function vmWith(over: Partial<InspectorViewModel>): InspectorViewModel {
     aiSummaryIsDrafting: false,
     aiSummaryJumpTarget: null,
 
-    teammate: null,
 
     userCommentCountLabel: "none",
     userCommentRows: [],

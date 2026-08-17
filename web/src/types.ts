@@ -557,13 +557,13 @@ export interface PrConversationItem {
 
 // ── Review interactions (unified primitive) ──────────────────────────────
 // See docs/plans/typed-review-interactions.md. One Interaction subsumes
-// every reviewer signal — local user comment, AI note, teammate verdict,
-// agent reply, agent-started top-level comment — in one shape.
+// every reviewer signal — local user comment, AI note, agent reply,
+// agent-started top-level comment — in one shape.
 
 /** What the interaction attaches to. Topology, not intent.
  *  `reply` covers replies to any parent — the parent's provenance is recoverable
- *  from the `threadKey` prefix (`note:` / `hunkSummary:` / `teammate:` / `user:` /
- *  `block:`) and the head interaction's `authorRole`. */
+ *  from the `threadKey` prefix (`note:` / `hunkSummary:` / `user:` / `block:`)
+ *  and the head interaction's `authorRole`. */
 export type InteractionTarget = "line" | "block" | "reply";
 
 /** Asks start a thread on code, or restate the thread's ask in a reply. */
@@ -578,17 +578,16 @@ export type ResponseIntent = "ack" | "unack" | "accept" | "reject";
 export type InteractionIntent = AskIntent | ResponseIntent;
 
 /** Category of actor. `user` covers everyone human (local reviewer,
- *  PR-imported reviewers, teammate-ingest); the specific provenance lives
- *  in `author` (display name) and the `threadKey` prefix
- *  (`teammate:` flags an ingest-sourced verdict head). `ai` is the static
- *  annotation pipeline; `agent` is the live dialogue agent. */
+ *  PR-imported reviewers); the specific provenance lives in `author`
+ *  (display name). `ai` is the static annotation pipeline; `agent` is the
+ *  live dialogue agent. */
 export type InteractionAuthorRole = "user" | "ai" | "agent";
 
-/** What a thread *is*: an AI line annotation, an AI hunk summary, a teammate's
- *  verdict, or a human comment. Carried by the `threadKey` prefix until the
- *  cutover; a field of its own after it, because an anchor can't tell an
- *  annotation and a comment on the same line apart. */
-export type ThreadKind = "annotation" | "summary" | "verdict" | "comment";
+/** What a thread *is*: an AI line annotation, an AI hunk summary, or a human
+ *  comment. Carried by the `threadKey` prefix until the cutover; a field of
+ *  its own after it, because an anchor can't tell an annotation and a comment
+ *  on the same line apart. */
+export type ThreadKind = "annotation" | "summary" | "comment";
 
 /** Agent's self-reported confidence in a top-level comment. */
 export type Confidence = "low" | "medium" | "high";
@@ -624,7 +623,7 @@ export interface Interaction {
    *  the agent channel can link a reply to the comment it answers. */
   parentId?: string;
 
-  /** What the thread is — annotation / summary / verdict / comment. Carried by
+  /** What the thread is — annotation / summary / comment. Carried by
    *  the `threadKey` prefix until the cutover; derived at the persist boundary
    *  during the expand phase. Null on rows stored before it, and on key shapes
    *  that carry no kind (`agent-detached:`). */
@@ -692,11 +691,8 @@ export function lineNoteReplyKey(hunkId: string, lineIdx: number): string {
 export function hunkSummaryReplyKey(hunkId: string): string {
   return `hunkSummary:${hunkId}`;
 }
-export function teammateReplyKey(hunkId: string): string {
-  return `teammate:${hunkId}`;
-}
 /**
- * Fresh user-started comment on a line (not a reply to AI/teammate). The
+ * Fresh user-started comment on a line (not a reply to an AI thread). The
  * trailing `id` segment makes each comment its own thread — two comments on
  * the same line no longer collapse into one.
  */
@@ -740,8 +736,7 @@ export type ParsedReplyKey =
   | { kind: "block"; hunkId: string; lo: number; hi: number; lineIdx: number; id: string }
   | { kind: "userFile"; fileId: string; newNo: number; lineIdx: 0 }
   | { kind: "blockFile"; fileId: string; lo: number; hi: number; lineIdx: 0 }
-  | { kind: "hunkSummary"; hunkId: string; lineIdx: 0 }
-  | { kind: "teammate"; hunkId: string; lineIdx: 0 };
+  | { kind: "hunkSummary"; hunkId: string; lineIdx: 0 };
 
 /**
  * Single source of truth for splitting reply keys back into their parts.
@@ -823,9 +818,6 @@ export function parseReplyKey(key: string): ParsedReplyKey | null {
     case "hunkSummary":
       if (rest.length === 0) return null;
       return { kind: "hunkSummary", hunkId: rest, lineIdx: 0 };
-    case "teammate":
-      if (rest.length === 0) return null;
-      return { kind: "teammate", hunkId: rest, lineIdx: 0 };
     default:
       return null;
   }

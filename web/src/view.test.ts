@@ -23,7 +23,6 @@ import {
   blockCommentKey,
   hunkSummaryReplyKey,
   lineNoteReplyKey,
-  teammateReplyKey,
   userCommentKey,
   userFileCommentKey,
 } from "./types";
@@ -90,9 +89,8 @@ describe("buildSidebarViewModel commentCount", () => {
       [lineNoteReplyKey(NORMAL_HUNK, 1)]: [reply("b"), reply("c")],
       [blockCommentKey(NORMAL_HUNK, 2, 4, "c1")]: [reply("d")],
       [hunkSummaryReplyKey(NORMAL_HUNK)]: [reply("e")],
-      [teammateReplyKey(NORMAL_HUNK)]: [reply("f")],
     });
-    expect(counts.get("f-normal")).toBe(6);
+    expect(counts.get("f-normal")).toBe(5);
     expect(counts.get("f-pr")).toBe(0);
   });
 
@@ -104,9 +102,8 @@ describe("buildSidebarViewModel commentCount", () => {
       [lineNoteReplyKey(PR_HUNK, 1)]: [reply("b")],
       [blockCommentKey(PR_HUNK, 2, 3, "c1")]: [reply("c")],
       [hunkSummaryReplyKey(PR_HUNK)]: [reply("d")],
-      [teammateReplyKey(PR_HUNK)]: [reply("e")],
     });
-    expect(counts.get("f-pr")).toBe(5);
+    expect(counts.get("f-pr")).toBe(4);
     expect(counts.get("f-normal")).toBe(0);
   });
 
@@ -119,46 +116,9 @@ describe("buildSidebarViewModel commentCount", () => {
     expect(counts.get("f-pr")).toBe(0);
   });
 
-  // The head of a verdict thread is the ingest verdict itself, not local
-  // activity. Every other fixture here is target: "reply", so this branch had
-  // nothing exercising it.
-  it("does not count the verdict head of a teammate thread", () => {
-    const head: Interaction = { ...reply("v"), target: "block" };
-    const counts = commentCountByFileId({
-      [teammateReplyKey(NORMAL_HUNK)]: [head, reply("r")],
-    });
-    expect(counts.get("f-normal")).toBe(1);
-  });
 
-  it("counts an agent-authored entry on a verdict thread", () => {
-    const head: Interaction = { ...reply("v"), target: "block" };
-    const agent: Interaction = { ...reply("a"), target: "block", authorRole: "agent" };
-    const counts = commentCountByFileId({
-      [teammateReplyKey(NORMAL_HUNK)]: [head, agent],
-    });
-    expect(counts.get("f-normal")).toBe(1);
-  });
 
-  // Routing reads the typed kind; the two only disagree if made to.
-  it("excludes the head of a verdict-kinded thread on a non-teammate key", () => {
-    const head: Interaction = {
-      ...reply("v"), target: "block", kind: "verdict",
-    };
-    const counts = commentCountByFileId({
-      [userCommentKey(NORMAL_HUNK, 0, "c1")]: [head, { ...reply("r"), kind: "verdict" }],
-    });
-    expect(counts.get("f-normal")).toBe(1);
-  });
 
-  it("counts the head of a comment-kinded thread on a teammate key", () => {
-    const head: Interaction = {
-      ...reply("v"), target: "block", kind: "comment",
-    };
-    const counts = commentCountByFileId({
-      [teammateReplyKey(NORMAL_HUNK)]: [head, { ...reply("r"), kind: "comment" }],
-    });
-    expect(counts.get("f-normal")).toBe(2);
-  });
 
   // ── anchor-positioned counting ────────────────────────────────────────────
   // The key's hunk id is what routed a thread to a file. An anchor names the
@@ -616,7 +576,6 @@ describe("buildLineThreadsProjection", () => {
           [`${HUNK_B}:1`]: { severity: "warning", summary: "watch out" },
         },
         aiSummaryByHunk: {},
-        teammateByHunk: {},
       },
     );
     const b1 = entries.find((e) => e.hunkId === HUNK_B && e.lineIdx === 1);
@@ -846,9 +805,8 @@ describe("buildDiffViewModel — user-comment glyph", () => {
     expect(glyphIdxs(at(lineNoteReplyKey("f1#h1", 1), blockAnchorAt(6, 6)))).toEqual([]);
   });
 
-  it("marks no line for a hunk summary or a teammate verdict", () => {
+  it("marks no line for a hunk summary", () => {
     expect(glyphIdxs(at(hunkSummaryReplyKey("f1#h1"), blockAnchorAt(5, 7)))).toEqual([]);
-    expect(glyphIdxs(at(teammateReplyKey("f1#h1"), blockAnchorAt(5, 7)))).toEqual([]);
   });
 
   // Pre-existing gap, preserved deliberately: a range comment has never lit a

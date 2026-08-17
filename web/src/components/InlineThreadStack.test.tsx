@@ -23,7 +23,7 @@ const EMPTY_SYMBOLS = new Map() as SymbolIndex;
 const NOOP = () => undefined;
 
 // A view model that populates every body section: an AI note row, a user
-// comment row, a hunk summary, a teammate verdict, and a detached thread.
+// comment row, a hunk summary, and a detached thread.
 function richViewModel(): InspectorViewModel {
   return {
     locationLabel: "src/foo.ts:12",
@@ -68,22 +68,6 @@ function richViewModel(): InspectorViewModel {
       lineIdx: 0,
     },
 
-    teammate: {
-      user: "mina",
-      verdict: "approve",
-      verdictGlyph: "✓",
-      note: "Looks good to me.",
-      verdictClass: "info",
-      replyKey: "teammate:hunk1",
-      replies: [],
-      isDrafting: false,
-      jumpTarget: {
-        changesetId: "cs",
-        fileId: "f",
-        hunkId: "hunk1",
-        lineIdx: 0,
-      },
-    },
 
     userCommentCountLabel: "1 thread",
     userCommentRows: [
@@ -179,8 +163,6 @@ describe("InlineThreadStack — sections=all", () => {
     expect(screen.getByText("Possible null deref")).toBeTruthy();
     expect(screen.getByText("AI on this hunk (summary)")).toBeTruthy();
     expect(screen.getByText("This hunk reworks the parser.")).toBeTruthy();
-    expect(screen.getByText("Teammate")).toBeTruthy();
-    expect(screen.getByText(/@mina/)).toBeTruthy();
     expect(screen.getByText("Your comments")).toBeTruthy();
     expect(screen.getByText("Detached")).toBeTruthy();
     expect(screen.getByTestId("detached-card")).toBeTruthy();
@@ -200,10 +182,9 @@ describe("InlineThreadStack — + comment CTA", () => {
 });
 
 describe("InlineThreadStack — sections=hunk-level", () => {
-  it("renders hunk summary and teammate but omits line-anchored sections", () => {
+  it("renders the hunk summary but omits line-anchored sections", () => {
     renderStack({ sections: "hunk-level" });
     expect(screen.getByText("AI on this hunk (summary)")).toBeTruthy();
-    expect(screen.getByText("Teammate")).toBeTruthy();
     expect(screen.queryByText("AI concerns in this hunk")).toBeNull();
     expect(screen.queryByText("Your comments")).toBeNull();
     expect(screen.queryByText("Detached")).toBeNull();

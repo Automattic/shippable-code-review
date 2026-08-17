@@ -18,8 +18,6 @@ export function threadKindFromKey(key: string): ThreadKind | null {
       return "annotation";
     case "hunkSummary":
       return "summary";
-    case "teammate":
-      return "verdict";
     case "user":
     case "block":
     case "userFile":

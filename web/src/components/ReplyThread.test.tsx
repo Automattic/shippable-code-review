@@ -630,54 +630,17 @@ describe("ReplyThread — two-level thread layout (user comment head + nested re
     expect(container.querySelector(".thread__label")).toBeNull();
   });
 
-  // The Inspector card above the thread already renders the verdict, so its
-  // head is dropped here. Identified by the thread's kind — the key prefix
-  // that used to carry it is going away.
-  it("drops the head of a verdict thread, keeping its replies", () => {
-    const head = userIx({
-      id: "v1", threadKey: "teammate:cs/f#h", target: "block", body: "LGTM",
-    });
-    const rep = replyIx({ id: "rep1", threadKey: "teammate:cs/f#h", body: "thanks" });
-
-    const { container } = renderThread([head, rep]);
-
-    expect(container.textContent).not.toContain("LGTM");
-    expect(container.querySelectorAll(".thread__list .reply").length).toBe(1);
-  });
-
-  it("drops a verdict head that is not on a teammate key", () => {
-    const head = userIx({
-      id: "v1", threadKey: "user:cs/f#h:0:c1", target: "block",
-      kind: "verdict", body: "LGTM",
-    });
-
-    const { container } = renderThread([head]);
-
-    expect(container.textContent).not.toContain("LGTM");
-  });
-
-  it("keeps a comment head that is on a teammate key", () => {
-    const head = userIx({
-      id: "c1", threadKey: "teammate:cs/f#h", target: "block",
-      kind: "comment", body: "an ordinary comment",
-    });
-
-    const { container } = renderThread([head]);
-
-    expect(container.textContent).toContain("an ordinary comment");
-  });
-
-  it("note/teammate threads (no head in rows) still render flat reply list unchanged", () => {
-    // A teammate: thread head is filtered out by rows; only reply entries remain.
-    const teammateReply = replyIx({
+  it("note threads (no head in rows) still render flat reply list unchanged", () => {
+    // An AI note head is filtered out by rows; only reply entries remain.
+    const noteReply = replyIx({
       id: "rep1",
-      threadKey: "teammate:cs/f#h:0",
+      threadKey: "note:cs/f#h:0",
       authorRole: "user",
       target: "reply",
       body: "a follow-up",
     });
 
-    const { container } = renderThread([teammateReply]);
+    const { container } = renderThread([noteReply]);
 
     // No thread__head — we're on the no-head path
     expect(container.querySelector(".thread__head")).toBeNull();

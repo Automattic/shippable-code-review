@@ -38,7 +38,7 @@ export interface StoredInteraction {
    *  and opaque to storage. Null on rows written before the cutover, and on
    *  anything whose thread key no longer resolves against its changeset. */
   anchor: unknown;
-  /** What the thread *is* — annotation / summary / verdict / comment. The
+  /** What the thread *is* — annotation / summary / comment. The
    *  client's ThreadKind, carried as an opaque string. Its own column rather
    *  than a payload field because an anchor can't distinguish an AI annotation
    *  from a human comment on the same line. Null on pre-cutover rows. */

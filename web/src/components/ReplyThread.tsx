@@ -8,13 +8,13 @@ import type {
 } from "../types";
 import type { SymbolIndex } from "../symbols";
 import { openExternal } from "../openExternal";
-import { threadKindOf } from "../interactionKind";
+
 import { RichText } from "./RichText";
 
 interface Props {
   /**
    * Interactions on this thread. May include user-authored entries, agent
-   * responses, and (for AI/teammate-headed threads) the head Interaction
+   * responses, and (for AI-headed threads) the head Interaction
    * itself — the renderer skips ingest-sourced heads since the surrounding
    * Inspector card already shows them above the thread.
    */
@@ -64,20 +64,13 @@ export function ReplyThread({
   onJump,
   deliveredById,
 }: Props) {
-  // The Inspector card above the thread already shows ingest-sourced
-  // heads (AI note, AI hunk summary, teammate review); skip them here so
-  // they don't render twice. A verdict is identified by the thread's kind
-  // and by being its head (target !== "reply").
-  const rows = interactions.filter((ix) => {
-    if (ix.authorRole === "ai") return false;
-    if (threadKindOf([ix], ix.threadKey) === "verdict" && ix.target !== "reply")
-      return false;
-    return true;
-  });
+  // The Inspector card above the thread already shows ingest-sourced heads
+  // (AI note, AI hunk summary); skip them here so they don't render twice.
+  const rows = interactions.filter((ix) => ix.authorRole !== "ai");
 
   // Split rows into the thread head (user comment, target line/block) and its
-  // nested replies (target "reply"). When there is no head in rows — note/
-  // teammate threads whose head was filtered out above, or drafting states —
+  // nested replies (target "reply"). When there is no head in rows — note
+  // threads whose head was filtered out above, or drafting states —
   // fall back to the flat reply list so those paths are unchanged.
   const headIx = rows.find(
     (ix) => ix.target === "line" || ix.target === "block",
@@ -226,7 +219,7 @@ export function ReplyThread({
           )}
         </>
       ) : (
-        // No-head path: note/teammate threads (head filtered out) — render flat.
+        // No-head path: note threads (head filtered out) — render flat.
         <>
           {replyRows.length > 0 && (
             <div className="thread__label">replies ({replyRows.length})</div>

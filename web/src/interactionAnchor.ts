@@ -102,9 +102,8 @@ function indicesFor(parsed: ParsedReplyKey, hunk: Hunk): [number, number] {
   switch (parsed.kind) {
     case "block":
       return [parsed.lo, parsed.hi];
-    // A summary or verdict is about the hunk, so it spans every line of it.
+    // A summary is about the hunk, so it spans every line of it.
     case "hunkSummary":
-    case "teammate":
       return [0, hunk.lines.length - 1];
     default:
       return [parsed.lineIdx, parsed.lineIdx];
@@ -159,8 +158,7 @@ export function anchorFromInteraction(ix: Interaction, cs: ChangeSet): Anchor | 
     case "user":
     case "block":
     case "note":
-    case "hunkSummary":
-    case "teammate": {
+    case "hunkSummary": {
       const found = findHunk(cs, parsed.hunkId);
       if (!found) return null;
       const [loIdx, hiIdx] = indicesFor(parsed, found.hunk);

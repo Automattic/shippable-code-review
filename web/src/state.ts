@@ -24,7 +24,6 @@ import {
   mintCommentId,
   noteKey,
   parseReplyKey,
-  teammateReplyKey,
   userCommentKey,
   userFileCommentKey,
 } from "./types";
@@ -696,7 +695,7 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
     }
     case "MERGE_PR_INTERACTIONS": {
       // Strip prior PR-sourced entries first so refresh doesn't duplicate.
-      // Other interactions (user, AI, teammate, agent) are preserved
+      // Other interactions (user, AI, agent) are preserved
       // untouched.
       const cleaned: Record<string, Interaction[]> = {};
       for (const [key, list] of Object.entries(state.interactions)) {
@@ -1067,8 +1066,6 @@ function rekey(
     }
     case "hunkSummary":
       return hunkSummaryReplyKey(newHunkId);
-    case "teammate":
-      return teammateReplyKey(newHunkId);
   }
 }
 
@@ -1674,7 +1671,7 @@ export function replyTarget(): InteractionTarget {
 /**
  * Target for the *head* of a thread (the first user-authored
  * Interaction on a `user:`/`block:` key). For `note:`/`hunkSummary:`/
- * `teammate:` keys the head is supplied by ingest carriers, so any
+ * keys the head is supplied by ingest carriers, so any
  * user-stored entry is by definition a reply — those routes return
  * `replyTarget` semantics.
  */
@@ -1892,7 +1889,7 @@ export function selectAckedNotes(
 /**
  * Concatenate Interaction maps, preserving per-thread arrays. `a` entries
  * come first; `b` entries append. Used at boot/load when ingest-derived
- * Interactions (AI / teammate) need to be merged with user-authored ones.
+ * Interactions (AI) need to be merged with user-authored ones.
  */
 export function mergeInteractionMaps(
   a: Record<string, Interaction[]>,

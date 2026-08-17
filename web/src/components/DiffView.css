@@ -179,7 +179,7 @@
   color: var(--fg-dim);
   border-bottom: 1px solid var(--border);
   /* Stick just below the file-path strip (which is sticky at top: 0).
-     Keeps the hunk's coverage %, AI/teammate badges, and def/ref pills
+     Keeps the hunk's coverage %, AI badges, and def/ref pills
      visible as the reviewer scrolls through a long hunk. */
   position: sticky;
   top: 32px;
@@ -214,14 +214,6 @@
 .badge--ai {
   color: var(--magenta);
   border-color: var(--magenta);
-}
-.badge--approve {
-  color: var(--green);
-  border-color: var(--green);
-}
-.badge--comment {
-  color: var(--yellow);
-  border-color: var(--yellow);
 }
 /* The interaction badges on a non-current hunk move the cursor on click.
    Reset only the UA <button> traits that differ from the <span> badge —
@@ -400,7 +392,7 @@
 .line-inline-threads:empty {
   display: none;
 }
-/* Hunk-level threads (AI summary + teammate verdict) below the hunk body.
+/* Hunk-level threads (AI summary) below the hunk body.
    Spans the full hunk width rather than indenting under the code column
    like `.line-inline-threads`. Border-top separates it from the body above. */
 .hunk__inline-threads {
