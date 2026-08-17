@@ -1651,6 +1651,59 @@ describe("TOGGLE_ACK", () => {
     expect(ackedSet(s2).has(noteKey("cs1/f1#h1", 2))).toBe(false);
   });
 
+  // The acked set is keyed by position, and the key is where that position
+  // used to come from. An annotation that moved is still acked, at its new
+  // line — the ack rides the thread, and the thread rides its anchor.
+  it("positions an acked note by its anchor, not by its key", () => {
+    const key = lineNoteReplyKey("cs1/gone#h9", 5);
+    const s: ReviewState = {
+      ...s0,
+      interactions: {
+        [key]: [{
+          id: "ack1",
+          threadKey: key,
+          target: "reply",
+          intent: "ack",
+          author: "you",
+          authorRole: "user",
+          body: "",
+          createdAt: "2026-04-30T00:00:00.000Z",
+          kind: "annotation",
+          anchor: {
+            type: "block", file: "cs1/f1.ts", lo: 1, hi: 1,
+            origin: { type: "committed", sha: "cs1" },
+          },
+        }],
+      },
+    };
+    expect(ackedSet(s)).toEqual(new Set([noteKey("cs1/f1#h1", 0)]));
+  });
+
+  it("drops an acked note whose anchor no longer resolves", () => {
+    const key = lineNoteReplyKey("cs1/f1#h1", 2);
+    const s: ReviewState = {
+      ...s0,
+      interactions: {
+        [key]: [{
+          id: "ack1",
+          threadKey: key,
+          target: "reply",
+          intent: "ack",
+          author: "you",
+          authorRole: "user",
+          body: "",
+          createdAt: "2026-04-30T00:00:00.000Z",
+          kind: "annotation",
+          anchor: {
+            type: "block", file: "cs1/f1.ts", lo: 99, hi: 99,
+            origin: { type: "committed", sha: "cs1" },
+          },
+        }],
+      },
+    };
+    expect(ackedSet(s)).toEqual(new Set());
+  });
+
   it("still reads a pre-cutover thread carrying no kind at all", () => {
     const s1 = reducer(s0, { type: "TOGGLE_ACK", hunkId: "cs1/f1#h1", lineIdx: 2 });
     const key = lineNoteReplyKey("cs1/f1#h1", 2);
