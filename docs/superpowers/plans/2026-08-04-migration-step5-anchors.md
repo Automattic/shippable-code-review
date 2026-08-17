@@ -246,6 +246,37 @@ Note this also contradicts `types.ts:682`'s stated validity rule, which says a
 `target` moves to the intent remap (4), which is where its replacement gets
 designed.
 
+## Contract needs no data migration (2026-08-17)
+
+`fetchInteractions` already derives `anchor` and `kind` for **every** row it
+loads, against the changeset it is loading them for, and `backfillAnchors`
+makes that durable. So the client boundary — not a schema migration — is what
+guarantees an anchor. A server-side backfill was considered and is unnecessary;
+`diff_files.file_json` would have supported one, at the cost of a second copy
+of `spanFor`/`originFor`/`parseReplyKey` in the server package.
+
+**What contract actually changes.** `threadKey`, `target` and `parentId` stay
+in the DB and on the wire (`StoredInteraction`); they come off the *domain*
+type. `fetchInteractions` is the one place that reads them, to derive the
+anchor and the thread kind for rows written before the cutover.
+
+**Thread identity needs no re-key either.** Post-contract a thread id is an
+opaque string. For a legacy thread, the old `threadKey` *is* that string — it
+is unique per thread and simply stops being parsed. New threads take the
+minted `c1` id. Nothing has to be rewritten.
+
+**A row whose anchor won't derive becomes detached**, rather than falling back
+to a key that names the same missing hunk. That is what `detachedInteractions`
+is for, and the key fallback was never recovering anything the anchor couldn't.
+
+**The key fallback is now fixture-only.** Removing `commentThreadSpan`'s
+fallback leaves 14 failures, all in `view.test.ts` / `detachBridge.test.ts`
+fixtures that build interactions by hand without anchors. The last live path —
+an open-but-empty reply composer, which had `anchor: null` until the first
+keystroke — is fixed (c0b1094). Deleting the fallback is a fixture-update job,
+not a behaviour change; the fixtures should run through `anchorFromInteraction`
+the way `anchorEach`/`anchored` already do elsewhere.
+
 ## Direction: drop pasted-diff support
 
 Decided 2026-08-14, **not step 5 work**. Paste is the only source with no shas,
