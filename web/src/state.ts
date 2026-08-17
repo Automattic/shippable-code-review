@@ -22,6 +22,7 @@ import {
   isValidInteractionPair,
   lineNoteReplyKey,
   mintCommentId,
+  noteKey,
   parseReplyKey,
   teammateReplyKey,
   userCommentKey,
@@ -1866,6 +1867,7 @@ export function selectAckedNotes(
   user: string = "you",
 ): Set<string> {
   const out = new Set<string>();
+  const cs = activeChangeset(state);
   for (const [threadKey, list] of Object.entries(state.interactions)) {
     if (threadKindOf(list, threadKey) !== "annotation") continue;
     let latest: "ack" | "unack" | null = null;
@@ -1877,7 +1879,12 @@ export function selectAckedNotes(
         break;
       }
     }
-    if (latest === "ack") out.add(threadKey.slice("note:".length));
+    if (latest !== "ack") continue;
+    // The set is keyed by position, so it has to be read from the anchor: an
+    // annotation that moved is still acked, at its new line.
+    const site = cs ? stopSiteFor(list, threadKey, cs) : null;
+    if (site?.kind === "line") out.add(noteKey(site.hunkId, site.lineIdx));
+    else if (!cs) out.add(threadKey.slice("note:".length));
   }
   return out;
 }
@@ -1921,11 +1928,11 @@ export function ackedNotesToInteractions(
 ): Record<string, Interaction[]> {
   if (acked.size === 0) return existing;
   const out: Record<string, Interaction[]> = { ...existing };
-  for (const noteKey of acked) {
-    const colon = noteKey.lastIndexOf(":");
+  for (const acknowledged of acked) {
+    const colon = acknowledged.lastIndexOf(":");
     if (colon < 0) continue;
-    const hunkId = noteKey.slice(0, colon);
-    const lineIdx = Number(noteKey.slice(colon + 1));
+    const hunkId = acknowledged.slice(0, colon);
+    const lineIdx = Number(acknowledged.slice(colon + 1));
     if (!Number.isFinite(lineIdx)) continue;
     const threadKey = lineNoteReplyKey(hunkId, lineIdx);
     const ack: Interaction = {
