@@ -783,6 +783,29 @@ describe("ReviewWorkspace — + comment mints a thread per click", () => {
     expect(latest).toBeTruthy();
   });
 
+  // The composer positions from the draft's anchor, so it needs one from the
+  // moment it opens — not from the first keystroke.
+  it("gives a freshly-opened reply composer the thread's anchor", () => {
+    let latest: ReviewState = initialState([]);
+    let drafts: Record<string, DraftComment> = {};
+    render(
+      <StatefulWorkspace onState={(s) => (latest = s)} onDrafts={(d) => (drafts = d)} />,
+    );
+
+    submitComment("head comment");
+    const key = userThreadKeys(latest)[0];
+    const headAnchor = latest.interactions[key][0].anchor;
+
+    fireEvent.click(screen.getByRole("button", { name: "+ reply" }));
+    // A single character is enough to read back what the composer opened with.
+    fireEvent.change(screen.getByPlaceholderText("Write a reply…"), {
+      target: { value: "x" },
+    });
+
+    expect(drafts[key].anchor).toEqual(headAnchor);
+    expect(headAnchor).toMatchObject({ type: "block" });
+  });
+
   it("stores a reply draft with its thread head's anchor", () => {
     let latest: ReviewState = initialState([]);
     let drafts: Record<string, DraftComment> = {};

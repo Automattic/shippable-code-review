@@ -1190,10 +1190,6 @@ function ReviewWorkspaceInner({
   const handleToggleAck = (hunkId: string, lineIdx: number) =>
     dispatch({ type: "TOGGLE_ACK", hunkId, lineIdx });
 
-  const handleStartDraft = (key: string) =>
-    setDraft({ key, anchor: null, isRange: false });
-  const handleStartNewComment = () => setDraft(newCommentDraft());
-  const handleCloseDraft = () => setDraft(null);
   /** Where a draft sits. A new comment carries the anchor the entry point
    *  built for it; a reply takes its thread head's, since that is the code it
    *  is about. Persisted with the body so the draft survives a reload the way
@@ -1206,6 +1202,10 @@ function ReviewWorkspaceInner({
     return null;
   };
 
+  const handleStartDraft = (key: string) =>
+    setDraft({ key, anchor: draftAnchorFor(key), isRange: false });
+  const handleStartNewComment = () => setDraft(newCommentDraft());
+  const handleCloseDraft = () => setDraft(null);
   const handleChangeDraft = (key: string, body: string) =>
     setDrafts((prev) => ({ ...prev, [key]: { body, anchor: draftAnchorFor(key) } }));
 
