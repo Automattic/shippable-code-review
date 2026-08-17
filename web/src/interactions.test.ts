@@ -28,7 +28,6 @@ import {
   hunkSummaryReplyKey,
   lineNoteReplyKey,
   noteKey,
-  teammateReplyKey,
   userCommentKey,
 } from "./types";
 
@@ -147,11 +146,6 @@ interface AiNote {
 interface HunkOpts {
   aiNotes?: Record<number, AiNote>;
   aiSummary?: string;
-  teammateReview?: {
-    user: string;
-    verdict: "approve" | "comment";
-    note?: string;
-  };
 }
 
 const INGEST_TS = "0001-01-01T00:00:00.000Z";
@@ -162,11 +156,6 @@ function aiNoteIntent(severity: AiNote["severity"]): InteractionIntent {
   return "comment";
 }
 
-function teammateVerdictIntent(
-  verdict: "approve" | "comment",
-): InteractionIntent {
-  return verdict === "approve" ? "ack" : "comment";
-}
 
 // Ingest-derived interactions reach the store with an anchor on them. Run the
 // fixtures through the same derivation the client uses rather than hand-writing
@@ -220,21 +209,6 @@ function seedFromHunkOpts(
         author: "ai",
         authorRole: "ai",
         body: opts.aiSummary,
-        createdAt: INGEST_TS,
-      },
-    ];
-  }
-  if (opts.teammateReview) {
-    const threadKey = teammateReplyKey(hunkId);
-    out[threadKey] = [
-      {
-        id: `teammate:${threadKey}`,
-        threadKey,
-        target: "block",
-        intent: teammateVerdictIntent(opts.teammateReview.verdict),
-        author: opts.teammateReview.user,
-        authorRole: "user",
-        body: opts.teammateReview.note ?? "",
         createdAt: INGEST_TS,
       },
     ];
@@ -392,37 +366,6 @@ describe("selectInteractions — AI annotations", () => {
     expect(thread[1].target).toBe("reply");
     expect(thread[1].authorRole).toBe("user");
     expect(thread[1].body).toBe("");
-  });
-});
-
-// ── Teammate reviews ─────────────────────────────────────────────────────
-
-describe("selectInteractions — teammate reviews", () => {
-  function csWithTeammate(verdict: "approve" | "comment", note?: string): ReviewState {
-    const hunk = makeHunk(HUNK_ID, 3);
-    const cs = makeChangeset("cs1", [makeFile("cs1/f1", [hunk])]);
-    return seedState(cs, {
-      teammateReview: { user: "luiz", verdict, note },
-    });
-  }
-
-  it("projects approve verdict as intent: ack", () => {
-    const [ix] = selectInteractions(csWithTeammate("approve")).all;
-    expect(ix.intent).toBe("ack");
-    expect(ix.authorRole).toBe("user");
-    expect(ix.target).toBe("block");
-    expect(ix.author).toBe("luiz");
-    expect(ix.threadKey).toBe(teammateReplyKey(HUNK_ID));
-  });
-
-  it("projects comment verdict as intent: comment, body from note", () => {
-    const [ix] = selectInteractions(csWithTeammate("comment", "lgtm with caveats")).all;
-    expect(ix.intent).toBe("comment");
-    expect(ix.body).toBe("lgtm with caveats");
-  });
-
-  it("uses empty body when no note", () => {
-    expect(selectInteractions(csWithTeammate("approve")).all[0].body).toBe("");
   });
 });
 
@@ -592,11 +535,9 @@ describe("selectInteractions — indexed views", () => {
     const sel = selectInteractions(
       seedState(cs, {
         aiNotes: { 1: note },
-        teammateReview: { user: "t", verdict: "approve" },
       }),
     );
     expect(sel.byIntent.request).toHaveLength(1);
-    expect(sel.byIntent.ack).toHaveLength(1);
     expect(sel.byIntent.comment).toHaveLength(0);
   });
 
@@ -756,32 +697,13 @@ describe("selectIngestSignals", () => {
     expect(signals.aiSummaryByHunk).toEqual({ [HUNK_ID]: "does three things" });
   });
 
-  it("projects a teammate approval as verdict: approve", () => {
-    const signals = selectIngestSignals(
-      stateWith({ teammateReview: { user: "dana", verdict: "approve" } }),
-    );
-    expect(signals.teammateByHunk).toEqual({
-      [HUNK_ID]: { user: "dana", verdict: "approve", note: undefined },
-    });
-  });
 
-  it("projects a teammate comment as verdict: comment, carrying the note", () => {
-    const signals = selectIngestSignals(
-      stateWith({ teammateReview: { user: "dana", verdict: "comment", note: "hm" } }),
-    );
-    expect(signals.teammateByHunk[HUNK_ID]).toEqual({
-      user: "dana",
-      verdict: "comment",
-      note: "hm",
-    });
-  });
 
   it("returns empty lookups when nothing was ingested", () => {
     const signals = selectIngestSignals(stateWith({}));
     expect(signals).toEqual({
       aiNoteByLine: {},
       aiSummaryByHunk: {},
-      teammateByHunk: {},
     });
   });
 
@@ -865,17 +787,6 @@ describe("selectIngestSignals", () => {
     expect(selectIngestSignals(state).aiSummaryByHunk).toEqual({});
   });
 
-  it("does not project a teammate-keyed thread whose kind says it is a comment", () => {
-    const base = stateWith({ teammateReview: { user: "dana", verdict: "approve" } });
-    const key = teammateReplyKey(HUNK_ID);
-    const state: ReviewState = {
-      ...base,
-      interactions: {
-        [key]: base.interactions[key].map((ix) => ({ ...ix, kind: "comment" as const })),
-      },
-    };
-    expect(selectIngestSignals(state).teammateByHunk).toEqual({});
-  });
 
   // Pre-cutover rows reach the selector with no kind at all. Until the
   // backfill has run everywhere, they must still render.

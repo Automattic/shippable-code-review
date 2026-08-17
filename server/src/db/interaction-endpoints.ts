@@ -39,7 +39,7 @@ const PAYLOAD_FIELDS = [
   "parentId",
 ] as const;
 
-const THREAD_KINDS = ["annotation", "summary", "verdict", "comment"];
+const THREAD_KINDS = ["annotation", "summary", "comment"];
 
 function isThreadKind(v: unknown): v is string {
   return typeof v === "string" && THREAD_KINDS.includes(v);

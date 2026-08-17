@@ -60,7 +60,6 @@ function minimalViewModel() {
     aiSummaryReplies: [],
     aiSummaryIsDrafting: false,
     aiSummaryJumpTarget: null,
-    teammate: null,
     userCommentCountLabel: "none",
     userCommentRows: [],
     showNewCommentCta: false,

@@ -2,7 +2,7 @@
  * Re-export Inspector's interaction-thread styles so any host of
  * InlineThreadStack / InlineLineThreads carries the dependency explicitly.
  *
- * The thread body (notes, user comments, hunk summary, teammate, detached)
+ * The thread body (notes, user comments, hunk summary, detached)
  * uses the shared `inspector__sec`, `inspector__sec-h`, `notes`, and
  * `ainote*` classes, which are defined in Inspector.css and also drive
  * Inspector's own chrome (location card, PR-conversation disclosure).

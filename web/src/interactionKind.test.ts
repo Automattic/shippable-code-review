@@ -5,7 +5,6 @@ import {
   blockFileCommentKey,
   hunkSummaryReplyKey,
   lineNoteReplyKey,
-  teammateReplyKey,
   userCommentKey,
   userFileCommentKey,
 } from "./types";
@@ -19,9 +18,6 @@ describe("threadKindFromKey", () => {
     expect(threadKindFromKey(hunkSummaryReplyKey("cs1/foo.ts#h1"))).toBe("summary");
   });
 
-  it("reads a teammate verdict from a teammate: key", () => {
-    expect(threadKindFromKey(teammateReplyKey("cs1/foo.ts#h1"))).toBe("verdict");
-  });
 
   it("reads a human comment from each of the four human key shapes", () => {
     expect(threadKindFromKey(userCommentKey("cs1/foo.ts#h1", 2, "c1"))).toBe("comment");

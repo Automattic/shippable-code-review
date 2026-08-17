@@ -43,7 +43,7 @@ function cardClick(jump: () => void) {
  * Which subset of the thread body to render.
  * - "all"        — panel mode; renders both line-anchored and hunk-level sections.
  * - "hunk-level" — inline diff host at the hunk boundary; renders only the
- *                  hunk summary and teammate verdict.
+ *                  hunk summary.
  */
 export type ThreadSections = "all" | "hunk-level";
 
@@ -180,26 +180,6 @@ export function InlineThreadStack({
             }
           />
         )}
-
-      {hunkLevel && vm.teammate !== null && (
-        <TeammateSection
-          teammate={vm.teammate}
-          symbols={symbols}
-          draftBody={draftFor(vm.teammate.replyKey)}
-          deliveredById={deliveredById}
-          onJump={onJump}
-          onStartDraft={() => onStartDraft(vm.teammate!.replyKey)}
-          onCloseDraft={onCloseDraft}
-          onChangeDraft={(body) => onChangeDraft(vm.teammate!.replyKey, body)}
-          onSubmitReply={(body) => onSubmitReply(vm.teammate!.replyKey, body)}
-          onDeleteReply={(replyId) =>
-            onDeleteReply(vm.teammate!.replyKey, replyId)
-          }
-          onRetryReply={(replyId) =>
-            onRetryReply(vm.teammate!.replyKey, replyId)
-          }
-        />
-      )}
 
       {lineAnchored && (
         <UserCommentsSection
@@ -630,68 +610,6 @@ function HunkSummarySection({
         <ReplyThread
           interactions={replies}
           isDrafting={isDrafting}
-          draftBody={draftBody}
-          onStartDraft={onStartDraft}
-          onCloseDraft={onCloseDraft}
-          onChangeDraft={onChangeDraft}
-          onSubmitReply={onSubmitReply}
-          onDeleteReply={onDeleteReply}
-          onRetryReply={onRetryReply}
-          symbols={symbols}
-          onJump={onJump}
-          deliveredById={deliveredById}
-        />
-      </div>
-    </section>
-  );
-}
-
-function TeammateSection({
-  teammate,
-  symbols,
-  draftBody,
-  deliveredById,
-  onJump,
-  onStartDraft,
-  onCloseDraft,
-  onChangeDraft,
-  onSubmitReply,
-  onDeleteReply,
-  onRetryReply,
-}: {
-  teammate: NonNullable<InspectorViewModel["teammate"]>;
-  symbols: SymbolIndex;
-  draftBody: string;
-  deliveredById?: Record<string, DeliveredInteraction>;
-  onJump: (c: Cursor) => void;
-  onStartDraft: () => void;
-  onCloseDraft: () => void;
-  onChangeDraft: (body: string) => void;
-  onSubmitReply: (body: string) => void;
-  onDeleteReply: (replyId: string) => void;
-  onRetryReply: (replyId: string) => void;
-}) {
-  return (
-    <section className="inspector__sec">
-      <div className="inspector__sec-h">Teammate</div>
-      <div
-        className={`ainote ainote--clickable ainote--${teammate.verdictClass}`}
-        onClick={cardClick(() => onJump(teammate.jumpTarget))}
-        title="click to jump to the top of this hunk"
-      >
-        <div className="ainote__head">
-          <span className="ainote__sev">
-            @{teammate.user} {teammate.verdictGlyph}
-          </span>
-        </div>
-        {teammate.note && (
-          <div className="ainote__detail">
-            <RichText text={teammate.note} symbols={symbols} onJump={onJump} />
-          </div>
-        )}
-        <ReplyThread
-          interactions={teammate.replies}
-          isDrafting={teammate.isDrafting}
           draftBody={draftBody}
           onStartDraft={onStartDraft}
           onCloseDraft={onCloseDraft}

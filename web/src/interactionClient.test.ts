@@ -749,13 +749,12 @@ describe("upsertInteraction kind dual-write", () => {
     expect((await sentFor({})).kind).toBe("comment");
     expect((await sentFor({ threadKey: "note:cs-1/foo.ts#h1:1" })).kind).toBe("annotation");
     expect((await sentFor({ threadKey: "hunkSummary:cs-1/foo.ts#h1" })).kind).toBe("summary");
-    expect((await sentFor({ threadKey: "teammate:cs-1/foo.ts#h1" })).kind).toBe("verdict");
   });
 
   // A kind already on the interaction is what the caller meant. Re-deriving it
   // from the key would undo any deliberate change once keys stop carrying one.
   it("prefers a kind already on the interaction over the key prefix", async () => {
-    expect((await sentFor({ kind: "verdict" })).kind).toBe("verdict");
+    expect((await sentFor({ kind: "summary" })).kind).toBe("summary");
   });
 
   it("sends a null kind for a key shape that carries none", async () => {

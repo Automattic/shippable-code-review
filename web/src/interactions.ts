@@ -6,7 +6,7 @@
 //   indexes. The path the inbox view and `n`/`N` walk will read.
 // - `selectIngestSignals` reprojects the per-thread lists into the per-line /
 //   per-hunk lookups view-model builders need to render AI notes, hunk
-//   summaries, and teammate badges.
+//   summaries.
 //
 // See docs/plans/typed-review-interactions.md § Cross-thread aggregation.
 
@@ -114,26 +114,17 @@ export interface AiNoteSignal {
   runRecipe?: { source: string; inputs: Record<string, string> };
 }
 
-export interface TeammateSignal {
-  user: string;
-  verdict: "approve" | "comment";
-  note?: string;
-}
-
 export interface IngestSignals {
   /** keyed by `${hunkId}:${lineIdx}` — same shape as `noteKey()` */
   aiNoteByLine: Record<string, AiNoteSignal>;
   /** keyed by hunkId */
   aiSummaryByHunk: Record<string, string>;
-  /** keyed by hunkId */
-  teammateByHunk: Record<string, TeammateSignal>;
 }
 
 /**
- * Project the AI / teammate Interactions into per-line / per-hunk lookups
- * for the render layer. The view-model builders consume these instead of
- * reading `line.aiNote`, `hunk.aiSummary`, `hunk.teammateReview` (those
- * fields no longer exist).
+ * Project the AI Interactions into per-line / per-hunk lookups for the render
+ * layer. The view-model builders consume these instead of reading
+ * `line.aiNote` / `hunk.aiSummary` (those fields no longer exist).
  *
  * Shares the `projectByThread` first pass with `selectInteractions`, so the
  * store is walked the same way for both — without paying for the heavier
@@ -141,19 +132,17 @@ export interface IngestSignals {
  *
  * Only the *first* AI-authored interaction on a note: / hunkSummary: key is
  * used — subsequent entries on the same key are replies, not annotations.
- * Same for teammate keys.
  */
 export function selectIngestSignals(state: ReviewState): IngestSignals {
   const aiNoteByLine: Record<string, AiNoteSignal> = {};
   const aiSummaryByHunk: Record<string, string> = {};
-  const teammateByHunk: Record<string, TeammateSignal> = {};
 
   // Signals render against the changeset on screen, so that is the one their
   // positions resolve against. Threads belonging to any other loaded changeset
   // drop out here rather than later: their hunks aren't rendered, so nothing
   // would look them up anyway.
   const cs = state.changesets.find((c) => c.id === state.cursor.changesetId);
-  if (!cs) return { aiNoteByLine, aiSummaryByHunk, teammateByHunk };
+  if (!cs) return { aiNoteByLine, aiSummaryByHunk };
 
   const { byThreadKey } = projectByThread(state);
   for (const [threadKey, list] of Object.entries(byThreadKey)) {
@@ -176,25 +165,12 @@ export function selectIngestSignals(state: ReviewState): IngestSignals {
       continue;
     }
 
-    if (kind === "summary") {
-      const ai = list.find((ix) => ix.authorRole === "ai");
-      if (!ai) continue;
-      aiSummaryByHunk[at.hunkId] = ai.body;
-      continue;
-    }
-
-    // Head of a verdict thread is the ingest verdict (target !== "reply");
-    // any later entries are replies on it.
-    const teammate = list.find((ix) => ix.target !== "reply");
-    if (!teammate) continue;
-    teammateByHunk[at.hunkId] = {
-      user: teammate.author,
-      verdict: teammate.intent === "ack" ? "approve" : "comment",
-      note: teammate.body || undefined,
-    };
+    const ai = list.find((ix) => ix.authorRole === "ai");
+    if (!ai) continue;
+    aiSummaryByHunk[at.hunkId] = ai.body;
   }
 
-  return { aiNoteByLine, aiSummaryByHunk, teammateByHunk };
+  return { aiNoteByLine, aiSummaryByHunk };
 }
 
 /** The thread's position, from the first entry carrying a resolvable anchor.
@@ -238,7 +214,7 @@ function intentToSeverity(intent: InteractionIntent): AiNoteSignal["severity"] {
 
 function summariseThread(threadKey: string, interactions: Interaction[]): ThreadSummary {
   const asks = interactions.filter((ix) => isAskIntent(ix.intent));
-  // The first interaction is the thread head; AI/teammate annotations always
+  // The first interaction is the thread head; AI annotations always
   // qualify as asks, and user-started threads always begin with an ask too.
   const originalAsk = (asks[0]?.intent ?? "comment") as AskIntent;
   const currentAsk = (asks[asks.length - 1]?.intent ?? originalAsk) as AskIntent;

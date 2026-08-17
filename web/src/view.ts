@@ -22,7 +22,6 @@ import type {
 import {
   lineNoteReplyKey,
   hunkSummaryReplyKey,
-  teammateReplyKey,
   parseReplyKey,
 } from "./types";
 import { hunkCoverage, fileCoverage } from "./state";
@@ -103,11 +102,6 @@ export interface HunkViewModel {
   // Metadata badges
   aiReviewed: boolean;
   aiSummary?: string;
-  teammateReview?: {
-    user: string;
-    verdict: "approve" | "comment";
-    note?: string;
-  };
   definesSymbols: string[];
   referencesSymbols: string[];
 
@@ -214,7 +208,7 @@ export interface BuildDiffViewModelArgs {
   /** Active shift-extended selection, or null. */
   selection?: LineSelection | null;
   /**
-   * Per-line / per-hunk AI + teammate signals. Built once by the caller via
+   * Per-line / per-hunk AI signals. Built once by the caller via
    * `selectIngestSignals(state)`; the view model reads from these lookups
    * instead of inline fields on the diff structure.
    */
@@ -326,7 +320,6 @@ export function buildDiffViewModel({
 }: BuildDiffViewModelArgs): DiffViewModel {
   const aiNoteByLine = signals?.aiNoteByLine ?? {};
   const aiSummaryByHunk = signals?.aiSummaryByHunk ?? {};
-  const teammateByHunk = signals?.teammateByHunk ?? {};
   const hydrationPending = !!canHydrateExpansion && !file.fullContent;
   const canExpandFile = !!file.fullContent || hydrationPending;
   const canPreview =
@@ -485,7 +478,6 @@ export function buildDiffViewModel({
           isCurrent,
           aiReviewed: hunk.aiReviewed ?? false,
           aiSummary: aiSummaryByHunk[hunk.id],
-          teammateReview: teammateByHunk[hunk.id],
           definesSymbols: hunk.definesSymbols ?? [],
           referencesSymbols: hunk.referencesSymbols ?? [],
           expandAbove,
@@ -533,7 +525,7 @@ export interface SidebarFileItem {
   isCurrent: boolean;
   /**
    * Number of replies posted across this file's hunks — any thread kind
-   * (user/block/note/hunkSummary/teammate). 0 when the file has none.
+   * (user/block/note/hunkSummary). 0 when the file has none.
    */
   commentCount: number;
 }
@@ -564,7 +556,7 @@ export interface BuildSidebarViewModelArgs {
   /**
    * Interaction threads, keyed as in `types.ts` (`user:HUNK:LINE`,
    * `block:HUNK:LO-HI`, `note:HUNK:LINE`, `hunkSummary:HUNK`,
-   * `teammate:HUNK`). Used to compute each file's comment count.
+   * `hunkSummary:HUNK`). Used to compute each file's comment count.
    * Defaults to none.
    */
   interactions?: Record<string, Interaction[]>;
@@ -596,7 +588,7 @@ function threadFileId(
 
 /**
  * Count Interactions whose threads resolve to one of the files.
- * Skips ingest-sourced entries (AI / teammate) so the sidebar number
+ * Skips ingest-sourced entries (AI) so the sidebar number
  * tracks user-driven activity, not the always-on AI annotations.
  */
 function buildCommentCounts(
@@ -607,18 +599,12 @@ function buildCommentCounts(
   for (const f of files) for (const h of f.hunks) hunkToFile.set(h.id, f.id);
   const counts = new Map<string, number>();
   for (const [key, list] of Object.entries(interactions)) {
-    const isVerdictThread = threadKindOf(list, key) === "verdict";
     const fileId = threadFileId(list, key, files, hunkToFile);
     if (!fileId) continue;
-    // Count user-driven activity: local replies and agent posts. The head of
-    // a verdict thread is also `authorRole: "user"` but isn't local activity —
-    // skip it structurally (it's the head, not a reply).
-    const userish = list.filter((ix) => {
-      if (ix.authorRole === "agent") return true;
-      if (ix.authorRole !== "user") return false;
-      if (isVerdictThread && ix.target !== "reply") return false;
-      return true;
-    }).length;
+    // Count user-driven activity: local replies and agent posts.
+    const userish = list.filter(
+      (ix) => ix.authorRole === "agent" || ix.authorRole === "user",
+    ).length;
     if (userish === 0) continue;
     counts.set(fileId, (counts.get(fileId) ?? 0) + userish);
   }
@@ -983,19 +969,6 @@ export interface InspectorViewModel {
   /** Jump target for "click to jump to the top of this hunk". */
   aiSummaryJumpTarget: Cursor | null;
 
-  // ── Teammate review panel (absent when hunk has no teammateReview) ─────
-  teammate: {
-    user: string;
-    verdict: "approve" | "comment";
-    verdictGlyph: string;
-    note?: string;
-    verdictClass: string;
-    replyKey: string;
-    replies: Interaction[];
-    isDrafting: boolean;
-    jumpTarget: Cursor;
-  } | null;
-
   // ── User comments panel ────────────────────────────────────────────────
   /** "none" or "N thread(s)". */
   userCommentCountLabel: string;
@@ -1078,7 +1051,7 @@ export interface BuildInspectorViewModelArgs {
    *  nothing else carries an anchor for it. Null when nothing is drafting. */
   draftAnchor: Anchor | null;
   /**
-   * AI per-line / per-hunk + teammate signals, built by
+   * AI per-line / per-hunk signals, built by
    * `selectIngestSignals(state)`. Defaults to empty when callers haven't
    * threaded a state through (transitional — tests and a couple of
    * fixture harnesses still pass {}).
@@ -1223,7 +1196,6 @@ export function buildInspectorViewModel({
 }: BuildInspectorViewModelArgs): InspectorViewModel {
   const aiNoteByLine = signals?.aiNoteByLine ?? {};
   const aiSummaryByHunk = signals?.aiSummaryByHunk ?? {};
-  const teammateByHunk = signals?.teammateByHunk ?? {};
   // ── Location ────────────────────────────────────────────────────────────
   const lineNo = line.newNo ?? line.oldNo;
   const locationLabel = lineNo ? `${file.path}:${lineNo}` : file.path;
@@ -1271,24 +1243,6 @@ export function buildInspectorViewModel({
   const aiSummary = aiSummaryByHunk[hunk.id] ?? null;
   const aiSummaryJumpTarget: Cursor | null = aiSummary
     ? { ...cursor, hunkId: hunk.id, lineIdx: 0 }
-    : null;
-
-  // ── Teammate ────────────────────────────────────────────────────────────
-  const trKey = teammateReplyKey(hunk.id);
-  const teammateSignal = teammateByHunk[hunk.id];
-  const teammate: InspectorViewModel["teammate"] = teammateSignal
-    ? {
-        user: teammateSignal.user,
-        verdict: teammateSignal.verdict,
-        verdictGlyph: teammateSignal.verdict === "approve" ? "✓" : "💬",
-        note: teammateSignal.note,
-        verdictClass:
-          teammateSignal.verdict === "approve" ? "info" : "question",
-        replyKey: trKey,
-        replies: replies[trKey] ?? [],
-        isDrafting: draftingKey === trKey,
-        jumpTarget: { ...cursor, hunkId: hunk.id, lineIdx: 0 },
-      }
     : null;
 
   // ── User comment threads ────────────────────────────────────────────────
@@ -1468,7 +1422,6 @@ export function buildInspectorViewModel({
     aiSummaryIsDrafting: draftingKey === summaryReplyKey,
     aiSummaryJumpTarget,
 
-    teammate,
 
     userCommentCountLabel,
     userCommentRows,

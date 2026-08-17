@@ -156,8 +156,8 @@ const MIGRATIONS: Migration[] = [
   // v7 → v8: what the thread *is*, split out of the thread_key prefix that
   // carried it. Nullable and unindexed, same as anchor_json: the anchor says
   // where a thread sits, and this says whether it's an AI annotation, an AI
-  // hunk summary, a teammate verdict, or a human comment — which no anchor can
-  // tell apart. Existing rows stay null until the migrate step backfills them.
+  // hunk summary, or a human comment — which no anchor can tell apart.
+  // Existing rows stay null until the migrate step backfills them.
   (db) => {
     db.exec("ALTER TABLE interactions ADD COLUMN kind TEXT");
   },

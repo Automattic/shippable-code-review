@@ -539,7 +539,7 @@ function filterDrafts(
 /**
  * Thread-key shapes (see types.ts):
  *   note:hunkId:lineIdx · user:hunkId:lineIdx · block:hunkId:lo-hi
- *   hunkSummary:hunkId  · teammate:hunkId
+ *   hunkSummary:hunkId
  * The hunkId can contain `/` and `#`, so we split on the first colon to
  * get the prefix and treat the remainder accordingly.
  */
@@ -553,7 +553,6 @@ function replyKeyTargetsValidHunk(
   const rest = key.slice(colon + 1);
   switch (prefix) {
     case "hunkSummary":
-    case "teammate":
       return validHunkIds.has(rest);
     case "note":
     case "user": {

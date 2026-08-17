@@ -200,7 +200,6 @@ import {
   lineNoteReplyKey,
   noteKey,
   parseReplyKey,
-  teammateReplyKey,
   userCommentKey,
   userFileCommentKey,
 } from "./types";
@@ -712,27 +711,25 @@ describe("buildCommentStops", () => {
     expect(stops).toEqual([{ fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 2 }]);
   });
 
-  // A summary or a verdict is about a whole hunk, and n / N has never stopped
-  // on one. Their anchors span the hunk and would otherwise seat a stop on it.
-  it("seats no stop for a hunk summary or a teammate verdict", () => {
+
+  // A summary is about a whole hunk, and n / N has never stopped on one. Its
+  // anchor spans the hunk and would otherwise seat a stop on it.
+  it("seats no stop for a hunk summary", () => {
     const cs = makeChangeset("cs1", [makeFile("cs1/f1", [makeHunk("cs1/f1#h1", 3)])]);
-    const head = (id: string, key: string): Interaction => ({
-      id,
-      threadKey: key,
-      target: "block",
-      intent: "comment",
-      author: "ai",
-      authorRole: "ai",
-      body: "s",
-      createdAt: "0001-01-01T00:00:00.000Z",
-      anchor: blockAt(1, 3),
-    });
     const summaryKey = hunkSummaryReplyKey("cs1/f1#h1");
-    const verdictKey = teammateReplyKey("cs1/f1#h1");
     expect(
       buildCommentStops(cs, {
-        [summaryKey]: [head("s1", summaryKey)],
-        [verdictKey]: [head("t1", verdictKey)],
+        [summaryKey]: [{
+          id: "s1",
+          threadKey: summaryKey,
+          target: "block",
+          intent: "comment",
+          author: "ai",
+          authorRole: "ai",
+          body: "s",
+          createdAt: "0001-01-01T00:00:00.000Z",
+          anchor: blockAt(1, 3),
+        }],
       }),
     ).toEqual([]);
   });

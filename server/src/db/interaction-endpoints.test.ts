@@ -286,8 +286,8 @@ describe("POST /api/interactions anchor", () => {
 });
 
 describe("POST /api/interactions kind", () => {
-  it("stores each of the four thread kinds", async () => {
-    for (const kind of ["annotation", "summary", "verdict", "comment"]) {
+  it("stores each of the three thread kinds", async () => {
+    for (const kind of ["annotation", "summary", "comment"]) {
       await postJson(`${baseUrl}/api/interactions`,
         makeInteraction({ id: `ix-${kind}`, kind }));
     }
@@ -299,7 +299,6 @@ describe("POST /api/interactions kind", () => {
     expect(byId).toEqual({
       "ix-annotation": "annotation",
       "ix-summary": "summary",
-      "ix-verdict": "verdict",
       "ix-comment": "comment",
     });
   });
@@ -331,11 +330,11 @@ describe("POST /api/interactions kind", () => {
 
   it("replaces the stored kind when the same id is re-posted", async () => {
     await postJson(`${baseUrl}/api/interactions`, makeInteraction({ kind: "annotation" }));
-    await postJson(`${baseUrl}/api/interactions`, makeInteraction({ kind: "verdict" }));
+    await postJson(`${baseUrl}/api/interactions`, makeInteraction({ kind: "summary" }));
 
     const { body } = await getJson(`${baseUrl}/api/interactions?changesetId=cs-abc`);
     expect(body.interactions).toHaveLength(1);
-    expect(body.interactions[0].kind).toBe("verdict");
+    expect(body.interactions[0].kind).toBe("summary");
   });
 });
 

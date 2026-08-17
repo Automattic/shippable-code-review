@@ -60,13 +60,6 @@ describe("parseReplyKey", () => {
     });
   });
 
-  it("parses teammate:hunkId", () => {
-    expect(parseReplyKey("teammate:h1")).toEqual({
-      kind: "teammate",
-      hunkId: "h1",
-      lineIdx: 0,
-    });
-  });
 
   it("returns null for malformed input", () => {
     expect(parseReplyKey("bogus")).toBeNull();

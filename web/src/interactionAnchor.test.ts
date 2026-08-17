@@ -13,7 +13,6 @@ import {
   blockFileCommentKey,
   hunkSummaryReplyKey,
   lineNoteReplyKey,
-  teammateReplyKey,
   userCommentKey,
   userFileCommentKey,
 } from "./types";
@@ -315,20 +314,6 @@ describe("anchorFromInteraction", () => {
     });
   });
 
-  it("spans the whole hunk for a teammate verdict", () => {
-    const anchor = anchorFromInteraction(
-      interaction({ threadKey: teammateReplyKey("cs1/foo.ts#h1") }),
-      changeset(),
-    );
-
-    expect(anchor).toEqual({
-      type: "block",
-      file: "foo.ts",
-      lo: 10,
-      hi: 13,
-      origin: { type: "committed", sha: "abc1230000000000" },
-    });
-  });
 
   it("returns null when the key names a hunk this changeset no longer has", () => {
     const anchor = anchorFromInteraction(

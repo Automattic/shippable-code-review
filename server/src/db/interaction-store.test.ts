@@ -605,10 +605,10 @@ describe("upsertInteraction kind", () => {
 
   it("replaces the kind on re-upsert", () => {
     upsertInteraction(makeIx({ kind: "annotation" }));
-    upsertInteraction(makeIx({ kind: "verdict" }));
+    upsertInteraction(makeIx({ kind: "summary" }));
 
     const [read] = getInteractionsByChangeset("cs-1");
-    expect(read!.kind).toBe("verdict");
+    expect(read!.kind).toBe("summary");
   });
 
   it("stores an agent-posted row with a null kind", () => {

@@ -78,7 +78,7 @@ export interface DiffViewMouseHandlers {
   ) => void;
   /**
    * Clicking a non-current hunk's interaction badge (AI-reviewed /
-   * teammate-verdict) — the cursor should move into that hunk so its
+   * hunk summary) — the cursor should move into that hunk so its
    * hunk-level inline threads expand there. The hunk header sits outside
    * `hunk__body`, so this is wired explicitly rather than via the delegated
    * pointer handler.
@@ -592,16 +592,6 @@ function HunkBlock({
         <span className="hunk__badges">
           {hunk.aiReviewed && (
             <Badge kind="ai" onClick={focusHunk}>AI ✓</Badge>
-          )}
-          {hunk.teammateReview && (
-            <Badge
-              kind={hunk.teammateReview.verdict === "approve" ? "approve" : "comment"}
-              title={hunk.teammateReview.note}
-              onClick={focusHunk}
-            >
-              @{hunk.teammateReview.user}{" "}
-              {hunk.teammateReview.verdict === "approve" ? "✓" : "💬"}
-            </Badge>
           )}
           {hunk.definesSymbols.map((s) => (
             <Badge key={s} kind="symbol">def {s}</Badge>
@@ -1192,7 +1182,7 @@ function Badge({
   onClick,
   children,
 }: {
-  kind: "ai" | "approve" | "comment" | "symbol" | "ref";
+  kind: "ai" | "symbol" | "ref";
   title?: string;
   onClick?: () => void;
   children: React.ReactNode;

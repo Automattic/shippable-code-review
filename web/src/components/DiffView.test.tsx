@@ -447,7 +447,6 @@ describe("DiffView inline threads", () => {
       aiSummaryReplies: [],
       aiSummaryIsDrafting: false,
       aiSummaryJumpTarget: null,
-      teammate: null,
       userCommentCountLabel: "1 thread",
       userCommentRows: [
         {
@@ -616,22 +615,6 @@ describe("DiffView inline threads", () => {
       hunkId: "hunk-1",
       lineIdx: 0,
     };
-    vm.teammate = {
-      user: "robin",
-      verdict: "approve",
-      verdictClass: "approve",
-      verdictGlyph: "✓",
-      note: "Looks good",
-      replies: [],
-      isDrafting: false,
-      replyKey: "teammate:hunk-1",
-      jumpTarget: {
-        changesetId: "cs",
-        fileId: "file-inline",
-        hunkId: "hunk-1",
-        lineIdx: 0,
-      },
-    };
     const { container } = render(
       <DiffView
         viewModel={inlineViewModel()}
@@ -655,7 +638,6 @@ describe("DiffView inline threads", () => {
     const children = Array.from(hunkSection.children);
     expect(children.indexOf(body)).toBeLessThan(children.indexOf(block));
     expect(screen.getByText("Hunk-level AI summary")).toBeTruthy();
-    expect(screen.getByText("Teammate")).toBeTruthy();
   });
 
   it("renders no hunk-level threads when the prop is absent", () => {
