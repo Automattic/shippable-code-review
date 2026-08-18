@@ -277,6 +277,66 @@ keystroke — is fixed (c0b1094). Deleting the fallback is a fixture-update job,
 not a behaviour change; the fixtures should run through `anchorFromInteraction`
 the way `anchorEach`/`anchored` already do elsewhere.
 
+## Where this stands (checkpoint 2026-08-18)
+
+Branch `feat/migration-step5-anchors`, pushed through `42cf63e`.
+Gates on every commit: 1054 web tests, `eslint`, `vite build`, server `tsc`.
+Server socket suites can't run in the agent sandbox (`listen EPERM`); they were
+run outside it and pass.
+
+### Done
+
+**Commit 1 (expand) and commit 2 (migrate) are complete.** No reader derives a
+position from a thread key any more. The readers that moved, in order:
+ingest signals · comment rows · full-file threads · drafts · creation stamping ·
+sidebar comment counts · gutter glyph · `n`/`N` comment stops · file-line
+threads · acked notes · the reload re-anchor pass.
+
+Also landed, each found while migrating a reader:
+
+- **Reload moves anchors, not just keys.** `reloadChangeset` rewrote a thread's
+  key to where its content went but left the anchor behind, so a thread that
+  survived a reload rendered at its old position. Origin is re-derived from the
+  new changeset.
+- **Drafts carry an anchor** (snapshot v10, `{body, anchor}`). Fixed two live
+  bugs: the key filter compared `<hunk>:<lineIdx>` against hunk ids, so *every*
+  user comment draft was dropped on load; and it had no file-line case, so a
+  draft on an unchanged line was dropped too.
+- **A reply composer is anchored when it opens**, not on first keystroke.
+- **The teammate verdict surface is deleted** — nothing produced one; the only
+  writer was the Gallery dev-stub fixtures (removed in `4951d92`).
+- **`isReply(ix)`** derives head-vs-reply from intent and anchor;
+  `target` survives only as its pre-cutover fallback.
+
+### Next: finish contract
+
+1. **Delete `commentThreadSpan`'s key fallback.** Eight tests still need it,
+   all fixtures — `detachBridge.test.ts` (1), `view.test.ts`
+   `userCommentRows` (2), the three deliberately-anchorless draft tests,
+   `filterActiveLineThreads` (1), and the glyph test that passes `anchor: null`
+   (1). The pattern to copy is `anchoredReplies` in `view.test.ts`
+   (`buildLineThreadsProjection`) or `anchorEach` in `state.test.ts`. The
+   deliberately-anchorless ones assert the fallback itself and should go.
+   Verify with: insert `return null;` above the `parseReplyKey` line in
+   `commentThreadSpan` and run the suite — that is how the composer bug and
+   these fixtures were found.
+2. Then the same for the other key fallbacks: `threadFileId` (`view.ts`),
+   `stopSiteFor` (`state.ts`), `fileLineOutsideHunks` (`view.ts`).
+3. **Drop the three fields from the domain type** per "Contract needs no data
+   migration" above — the DB and `StoredInteraction` keep them; only
+   `fetchInteractions` reads them.
+
+Then commits 4–9: intent remap (and `target`'s removal, see the `target` note),
+role remap + `author_id`, `deriveChangesetId`, changeset-id remap, resolution
+semantics, docs.
+
+### Still to exercise in a browser
+
+`selectIngestSignals`'s AI-note path is dormant in production — nothing outside
+tests sets `authorRole: "ai"`. It wakes at the `agent → ai` remap, which is why
+that remap must land after the anchor cutover. Exercise it there, in the app,
+not only in tests.
+
 ## Direction: drop pasted-diff support
 
 Decided 2026-08-14, **not step 5 work**. Paste is the only source with no shas,
