@@ -391,6 +391,24 @@ describe("buildLineThreadsProjection", () => {
     lineIdx: 0,
   };
 
+  /** Give each fixture entry the anchor the client would derive, reconciling
+   *  its `threadKey` with the key it is filed under. An entry that sets
+   *  `anchor` itself — including to null — keeps what it set. */
+  function anchoredReplies(
+    replies: Record<string, Interaction[]>,
+  ): Record<string, Interaction[]> {
+    return Object.fromEntries(
+      Object.entries(replies).map(([key, list]) => [
+        key,
+        list.map((ix) => {
+          if ("anchor" in ix) return ix;
+          const withKey = { ...ix, threadKey: key };
+          return { ...withKey, anchor: anchorFromInteraction(withKey, projCs) };
+        }),
+      ]),
+    );
+  }
+
   function project(
     replies: Record<string, Interaction[]>,
     signals?: Parameters<typeof buildLineThreadsProjection>[0]["signals"],
@@ -400,7 +418,7 @@ describe("buildLineThreadsProjection", () => {
       changeset: projCs,
       cursor,
       acked: new Set(),
-      replies,
+      replies: anchoredReplies(replies),
       draftingKey: null,
       draftAnchor: null,
       signals,
