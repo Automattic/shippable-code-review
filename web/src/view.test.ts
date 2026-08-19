@@ -40,8 +40,7 @@ function reply(id: string): Interaction {
   };
 }
 
-// Two files: one with a "normal" csId, one with a PR csId that contains
-// colons (the regression case — see server/src/github/pr-load.ts:189).
+// Two files: one with a "normal" csId, one with a colon-bearing PR csId.
 const NORMAL_HUNK = "cs1/web/src/state.ts#h1";
 const PR_HUNK = "pr:github.com:owner:repo:123/web/src/view.ts#h1";
 
@@ -102,42 +101,17 @@ function commentCountByFileId(
 }
 
 describe("buildSidebarViewModel commentCount", () => {
-  it("counts every reply kind against its file", () => {
+  it("counts every thread kind against the file its anchor names", () => {
+    const anchored = (id: string) => ({ ...reply(id), anchor: blockAnchor("web/src/state.ts") });
     const counts = commentCountByFileId({
-      [userCommentKey(NORMAL_HUNK, 0, "c1")]: [reply("a")],
-      [lineNoteReplyKey(NORMAL_HUNK, 1)]: [reply("b"), reply("c")],
-      [blockCommentKey(NORMAL_HUNK, 2, 4, "c1")]: [reply("d")],
-      [hunkSummaryReplyKey(NORMAL_HUNK)]: [reply("e")],
+      [userCommentKey(NORMAL_HUNK, 0, "c1")]: [anchored("a")],
+      [lineNoteReplyKey(NORMAL_HUNK, 1)]: [anchored("b"), anchored("c")],
+      [blockCommentKey(NORMAL_HUNK, 2, 4, "c1")]: [anchored("d")],
+      [hunkSummaryReplyKey(NORMAL_HUNK)]: [anchored("e")],
     });
     expect(counts.get("f-normal")).toBe(5);
     expect(counts.get("f-pr")).toBe(0);
   });
-
-  it("counts replies whose hunkId contains colons (PR csId regression)", () => {
-    // Pre-fix this returned 0: the parser split on the first two colons and
-    // treated `hunkId` as the literal string `"pr"`, missing every PR file.
-    const counts = commentCountByFileId({
-      [userCommentKey(PR_HUNK, 0, "c1")]: [reply("a")],
-      [lineNoteReplyKey(PR_HUNK, 1)]: [reply("b")],
-      [blockCommentKey(PR_HUNK, 2, 3, "c1")]: [reply("c")],
-      [hunkSummaryReplyKey(PR_HUNK)]: [reply("d")],
-    });
-    expect(counts.get("f-pr")).toBe(4);
-    expect(counts.get("f-normal")).toBe(0);
-  });
-
-  it("ignores replies whose hunk no longer exists", () => {
-    const counts = commentCountByFileId({
-      [userCommentKey("missing-hunk", 0, "c1")]: [reply("a")],
-      [hunkSummaryReplyKey("also-missing")]: [reply("b")],
-    });
-    expect(counts.get("f-normal")).toBe(0);
-    expect(counts.get("f-pr")).toBe(0);
-  });
-
-
-
-
 
   // ── anchor-positioned counting ────────────────────────────────────────────
   // The key's hunk id is what routed a thread to a file. An anchor names the
@@ -198,23 +172,13 @@ describe("buildSidebarViewModel commentCount", () => {
     expect(counts.get("f-normal")).toBe(2);
   });
 
-  it("falls back to the key when no entry carries a block anchor", () => {
+  it("counts nothing for a thread with no block anchor", () => {
     const counts = commentCountByFileId({
       [userCommentKey(NORMAL_HUNK, 0, "c1")]: [
         { ...reply("b"), anchor: { type: "interaction", interactionId: "a" } },
       ],
     });
-    expect(counts.get("f-normal")).toBe(1);
-  });
-
-  it("ignores malformed keys", () => {
-    const counts = commentCountByFileId({
-      "no-colon-anywhere": [reply("a")],
-      "user:": [reply("b")],
-      "unknown:kind:5": [reply("c")],
-    });
     expect(counts.get("f-normal")).toBe(0);
-    expect(counts.get("f-pr")).toBe(0);
   });
 });
 
@@ -1137,7 +1101,7 @@ describe("buildInspectorViewModel fileLineThreads", () => {
       cursor,
       symbols: new Map(),
       acked: new Set(),
-      replies: { [userFileCommentKey("f1", 2)]: [agentFileReply("ag1")] },
+      replies: anchorEach({ [userFileCommentKey("f1", 2)]: [agentFileReply("ag1")] }, inspectorCs),
       draftingKey: null,
       draftAnchor: null,
     });

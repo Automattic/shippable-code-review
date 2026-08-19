@@ -583,7 +583,7 @@ describe("buildCommentStops", () => {
         threadKey: "user:cs1/f1#hGONE:1:c1",
       },
     ]);
-    expect(buildCommentStops(cs, interactions, detached)).toEqual([
+    expect(buildCommentStops(cs, anchorEach(interactions, cs), detached)).toEqual([
       { fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 0 }, // detached-only file
       { fileId: "cs1/f2", hunkId: "cs1/f2#h1", lineIdx: 0 }, // live comment
     ]);
@@ -609,7 +609,7 @@ describe("buildCommentStops", () => {
       },
     ]);
     // Live comment already sits at h1:0; the detached stop dedups into it.
-    expect(buildCommentStops(cs, interactions, detached)).toEqual([
+    expect(buildCommentStops(cs, anchorEach(interactions, cs), detached)).toEqual([
       { fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 0 },
     ]);
   });
@@ -617,11 +617,11 @@ describe("buildCommentStops", () => {
   it("adds a file stop for a userFile thread (anchored outside hunks)", () => {
     const cs = makeChangeset("cs1", [makeFile("cs1/f1", [makeHunk("cs1/f1#h1", 3)])]);
     const interactions = mkUserInteractionMap({
-      [userFileCommentKey("cs1/f1", 2)]: [
+      [userFileCommentKey("cs1/f1", 20)]: [
         { id: "u1", author: "you", body: "x", createdAt: "2026-04-30T00:00:00.000Z" },
       ],
     });
-    expect(buildCommentStops(cs, interactions)).toEqual([
+    expect(buildCommentStops(cs, anchorEach(interactions, cs))).toEqual([
       { fileId: "cs1/f1", hunkId: "cs1/f1#h1", lineIdx: 0 },
     ]);
   });

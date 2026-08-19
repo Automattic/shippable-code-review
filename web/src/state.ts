@@ -1178,16 +1178,12 @@ type StopSite =
   | { kind: "file"; fileId: string };
 
 /**
- * A thread's stop position. The anchor decides; the key is only asked when no
- * entry carries a block anchor, since a reply anchors to what it answers and
- * makes no claim about code. A block thread stops on the *first* line of its
- * range — where the reviewer starts reading it, not where it renders.
+ * A thread's stop position. The anchor decides — a reply anchors to what it
+ * answers and makes no claim about code, so the head speaks for the thread.
+ * A block thread stops on the *first* line of its range — where the reviewer
+ * starts reading it, not where it renders.
  */
-function stopSiteFor(
-  list: Interaction[],
-  threadKey: string,
-  cs: ChangeSet,
-): StopSite | null {
+function stopSiteFor(list: Interaction[], cs: ChangeSet): StopSite | null {
   for (const ix of list) {
     const anchor = ix.anchor;
     if (anchor?.type !== "block") continue;
@@ -1198,26 +1194,12 @@ function stopSiteFor(
       ? { kind: "line", hunkId: at.hunkId, lineIdx: at.loIdx }
       : { kind: "file", fileId: file.id };
   }
-  const parsed = parseReplyKey(threadKey);
-  if (!parsed) return null;
-  switch (parsed.kind) {
-    case "user":
-    case "note":
-      return { kind: "line", hunkId: parsed.hunkId, lineIdx: parsed.lineIdx };
-    case "block":
-      return { kind: "line", hunkId: parsed.hunkId, lineIdx: parsed.lo };
-    case "userFile":
-    case "blockFile":
-      return { kind: "file", fileId: parsed.fileId };
-    default:
-      return null;
-  }
+  return null;
 }
 
 /**
  * Order: changeset file order → hunk order → line index. Stops come from
- * `user:` and `block:` interaction keys; `parseReplyKey` handles the
- * colon-bearing hunk ids that PR csIds introduce.
+ * comment and annotation threads, seated where their anchors resolve.
  *
  * Detached threads (ones that failed to re-anchor on the last reload) have no
  * live line, so a file carrying any is given a single stop on its first hunk.
@@ -1246,7 +1228,7 @@ export function buildCommentStops(
     // summary or a verdict is about a whole hunk and has never been a stop.
     const kind = threadKindOf(list, key);
     if (kind !== "comment" && kind !== "annotation") continue;
-    const site = stopSiteFor(list, key, cs);
+    const site = stopSiteFor(list, cs);
     if (!site) continue;
     if (site.kind === "line") addIdx(site.hunkId, site.lineIdx);
     else fileLineFileIds.add(site.fileId);
@@ -1883,7 +1865,7 @@ export function selectAckedNotes(
     if (latest !== "ack") continue;
     // The set is keyed by position, so it has to be read from the anchor: an
     // annotation that moved is still acked, at its new line.
-    const site = cs ? stopSiteFor(list, threadKey, cs) : null;
+    const site = cs ? stopSiteFor(list, cs) : null;
     if (site?.kind === "line") out.add(noteKey(site.hunkId, site.lineIdx));
     else if (!cs) out.add(threadKey.slice("note:".length));
   }
