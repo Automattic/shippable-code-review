@@ -277,10 +277,11 @@ keystroke — is fixed (c0b1094). Deleting the fallback is a fixture-update job,
 not a behaviour change; the fixtures should run through `anchorFromInteraction`
 the way `anchorEach`/`anchored` already do elsewhere.
 
-## Where this stands (checkpoint 2026-08-18)
+## Where this stands (checkpoint 2026-08-19)
 
-Branch `feat/migration-step5-anchors`, pushed through `42cf63e`.
-Gates on every commit: 1054 web tests, `eslint`, `vite build`, server `tsc`.
+Branch `feat/migration-step5-anchors`, pushed through `42cf63e`; local
+commits beyond that finish the key-fallback deletions (`0b5643c`..`c18b662`).
+Gates on every commit: 1051 web tests, `eslint`, `vite build`, server `tsc`.
 Server socket suites can't run in the agent sandbox (`listen EPERM`); they were
 run outside it and pass.
 
@@ -308,23 +309,40 @@ Also landed, each found while migrating a reader:
 - **`isReply(ix)`** derives head-vs-reply from intent and anchor;
   `target` survives only as its pre-cutover fallback.
 
+**All four key fallbacks are deleted** (`0b5643c`..`c18b662`, 2026-08-19).
+`view.ts` no longer imports `parseReplyKey` at all. What the deletion turned
+up, in order:
+
+- **`MERGE_PR_INTERACTIONS` was the last producer of anchorless rows** —
+  pr-load.ts builds PR interactions server-side with no anchor, so PR review
+  comments positioned purely by key. The reducer now stamps position and kind
+  on install (`stampPosition`), like every other creation path. Found by
+  auditing producers before trusting the fixture list; the neuter-and-run
+  experiment only surfaces test dependencies, not runtime ones.
+- The eight `commentThreadSpan` fixtures plus six more for the other three
+  fallbacks got derived anchors via `anchorEach` (now top-level in both
+  `view.test.ts` and `state.test.ts`). Tests asserting a fallback itself were
+  flipped to assert the new behaviour: a thread with no block anchor counts
+  nothing, seats no stop, lights no glyph.
+- The dedup test in `buildCommentStops` would have gone silently vacuous —
+  with the fallback gone its anchorless live comment seated no stop, and the
+  detached stop alone satisfied the assertion. Anchored, not just kept green.
+- The `userFile:` stop fixture named a line *inside* its only hunk —
+  a position a real file-line thread can never hold. Renumbered outside.
+- Deleted with the parsing they guarded: the commentCount colon-regression
+  and malformed-key tests (`parseReplyKey`'s colon handling stays covered in
+  `types.test.ts`).
+
+Still parsing keys, each deliberate: `anchorFromInteraction` (the creation
+shim — dies with `threadKey` itself), `threadKindFromKey` (kind fallback for
+pre-cutover rows), `reloadChangeset`'s re-key pass, and `selectAckedNotes`'s
+no-changeset branch.
+
 ### Next: finish contract
 
-1. **Delete `commentThreadSpan`'s key fallback.** Eight tests still need it,
-   all fixtures — `detachBridge.test.ts` (1), `view.test.ts`
-   `userCommentRows` (2), the three deliberately-anchorless draft tests,
-   `filterActiveLineThreads` (1), and the glyph test that passes `anchor: null`
-   (1). The pattern to copy is `anchoredReplies` in `view.test.ts`
-   (`buildLineThreadsProjection`) or `anchorEach` in `state.test.ts`. The
-   deliberately-anchorless ones assert the fallback itself and should go.
-   Verify with: insert `return null;` above the `parseReplyKey` line in
-   `commentThreadSpan` and run the suite — that is how the composer bug and
-   these fixtures were found.
-2. Then the same for the other key fallbacks: `threadFileId` (`view.ts`),
-   `stopSiteFor` (`state.ts`), `fileLineOutsideHunks` (`view.ts`).
-3. **Drop the three fields from the domain type** per "Contract needs no data
-   migration" above — the DB and `StoredInteraction` keep them; only
-   `fetchInteractions` reads them.
+**Drop the three fields from the domain type** per "Contract needs no data
+migration" above — the DB and `StoredInteraction` keep them; only
+`fetchInteractions` reads them.
 
 Then commits 4–9: intent remap (and `target`'s removal, see the `target` note),
 role remap + `author_id`, `deriveChangesetId`, changeset-id remap, resolution
