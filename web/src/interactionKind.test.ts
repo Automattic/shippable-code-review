@@ -51,8 +51,6 @@ describe("isReply", () => {
   function ix(over: Partial<Interaction> = {}): Interaction {
     return {
       id: "x",
-      threadKey: userCommentKey("cs1/a.ts#h1", 0, "c1"),
-      target: "line",
       intent: "comment",
       author: "you",
       authorRole: "user",
@@ -80,9 +78,8 @@ describe("isReply", () => {
     expect(isReply(ix({ intent: "blocker", anchor: CODE }))).toBe(false);
   });
 
-  it("falls back to target when the row carries no anchor", () => {
-    expect(isReply(ix({ intent: "comment", target: "reply" }))).toBe(true);
-    expect(isReply(ix({ intent: "comment", target: "line" }))).toBe(false);
-    expect(isReply(ix({ intent: "comment", target: "block" }))).toBe(false);
+  it("reads an ask with no anchor as a head", () => {
+    expect(isReply(ix({ intent: "comment", anchor: null }))).toBe(false);
+    expect(isReply(ix({ intent: "comment" }))).toBe(false);
   });
 });

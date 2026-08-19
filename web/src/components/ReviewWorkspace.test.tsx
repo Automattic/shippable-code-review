@@ -825,7 +825,7 @@ describe("ReviewWorkspace — + comment mints a thread per click", () => {
     expect(drafts[key]).toEqual({ body: "a reply in progress", anchor: headAnchor });
   });
 
-  it("a reply into a thread carries the thread head's id as parentId", () => {
+  it("a reply into a thread anchors to the thread head", () => {
     let latest: ReviewState = initialState([]);
     render(<StatefulWorkspace onState={(s) => (latest = s)} />);
 
@@ -841,16 +841,16 @@ describe("ReviewWorkspace — + comment mints a thread per click", () => {
     const thread = latest.interactions[key];
     expect(thread).toHaveLength(2);
     expect(thread[1].body).toBe("a reply");
-    expect(thread[1].parentId).toBe(headId);
+    expect(thread[1].anchor).toEqual({ type: "interaction", interactionId: headId });
   });
 
-  it("a thread head is created without a parentId", () => {
+  it("a thread head anchors to code, not to another interaction", () => {
     let latest: ReviewState = initialState([]);
     render(<StatefulWorkspace onState={(s) => (latest = s)} />);
 
     submitComment("head comment");
     const key = userThreadKeys(latest)[0];
-    expect(latest.interactions[key][0].parentId).toBeUndefined();
+    expect(latest.interactions[key][0].anchor?.type).toBe("block");
   });
 
   it("a second + comment yields a second thread, not a reply into the first", () => {

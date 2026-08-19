@@ -189,8 +189,6 @@ function nextAction(rand: () => number, state: ReviewState): Action {
       targetKey,
       interaction: {
         id: interactionId,
-        threadKey: targetKey,
-        target: "reply",
         intent: "comment",
         author: "a",
         authorRole: "user",
@@ -406,8 +404,6 @@ describe("invariant: welcome mode (no changesets) ignores everything except LOAD
       targetKey: "k",
       interaction: {
         id: "r",
-        threadKey: "k",
-        target: "reply",
         intent: "comment",
         author: "a",
         authorRole: "user",

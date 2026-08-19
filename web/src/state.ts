@@ -19,7 +19,6 @@ import type {
 import {
   blockCommentKey,
   hunkSummaryReplyKey,
-  isValidInteractionPair,
   lineNoteReplyKey,
   mintCommentId,
   noteKey,
@@ -467,14 +466,13 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       const interaction: Interaction = stampPosition(
         {
           id: newReviewerInteractionId(),
-          threadKey,
-          target: "reply",
           intent: nextIntent,
           author,
           authorRole: "user",
           body: "",
           createdAt: new Date().toISOString(),
         },
+        threadKey,
         activeChangeset(state),
       );
       return {
@@ -486,9 +484,6 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       };
     }
     case "ADD_INTERACTION": {
-      if (!isValidInteractionPair(action.interaction.target, action.interaction.intent)) {
-        return state;
-      }
       const existing = state.interactions[action.targetKey] ?? [];
       return {
         ...state,
@@ -713,7 +708,7 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       const next: Record<string, Interaction[]> = { ...cleaned };
       for (const [key, list] of Object.entries(action.prInteractions)) {
         if (list.length === 0) continue;
-        const stamped = list.map((ix) => stampPosition(ix, prCs));
+        const stamped = list.map((ix) => stampPosition(ix, key, prCs));
         next[key] = next[key] ? [...next[key], ...stamped] : stamped;
       }
       const nextDetached = [...cleanedDetached, ...action.prDetached];
@@ -933,16 +928,19 @@ function reloadChangeset(
       // changeset rather than kept from the payload: the lo/hi are in the new
       // changeset's coordinates now, and the origin is what says which side
       // they read against.
-      const moved = list.map((ix) => {
-        const withKey = { ...ix, threadKey: newKey };
-        return {
-          ...withKey,
-          anchor: anchorFromInteraction(
-            { ...withKey, originSha: undefined, originType: undefined },
-            cs,
-          ),
-        };
-      });
+      const moved = list.map((ix) =>
+        // A reply anchors to what it answers — that link survives any reload.
+        ix.anchor?.type === "interaction"
+          ? ix
+          : {
+              ...ix,
+              anchor: anchorFromInteraction(
+                { ...ix, originSha: undefined, originType: undefined },
+                newKey,
+                cs,
+              ),
+            },
+      );
       nextInteractions[newKey] = [...merged, ...moved];
       continue;
     }
@@ -1411,14 +1409,13 @@ function mergeAgentInteractions(
         interaction: stampPosition(
           {
             id: p.id,
-            threadKey,
-            target: p.target,
             intent: p.intent,
             author: p.author,
             authorRole: "agent",
             body: p.body,
             createdAt: p.postedAt,
           },
+          threadKey,
           activeCs ?? null,
         ),
       });
@@ -1452,14 +1449,11 @@ function mergeAgentInteractions(
         (located.lo === located.hi
           ? userCommentKey(located.hunkId, located.lo, mintCommentId())
           : blockCommentKey(located.hunkId, located.lo, located.hi, mintCommentId()));
-      const target: InteractionTarget = located.lo === located.hi ? "line" : "block";
       resolved.push({
         threadKey,
         interaction: stampPosition(
           {
             id: p.id,
-            threadKey,
-            target,
             intent: p.intent,
             author: p.author,
             authorRole: "agent",
@@ -1467,6 +1461,7 @@ function mergeAgentInteractions(
             createdAt: p.postedAt,
             ...structured,
           },
+          threadKey,
           activeCs ?? null,
         ),
       });
@@ -1480,8 +1475,6 @@ function mergeAgentInteractions(
         interaction: stampPosition(
           {
             id: p.id,
-            threadKey,
-            target: "line",
             intent: p.intent,
             author: p.author,
             authorRole: "agent",
@@ -1493,6 +1486,7 @@ function mergeAgentInteractions(
             anchorHash: fileLine.anchorHash,
             ...structured,
           },
+          threadKey,
           activeCs ?? null,
         ),
       });
@@ -1503,8 +1497,6 @@ function mergeAgentInteractions(
       const detachedKey = `agent-detached:${p.id}`;
       const interaction: Interaction = {
         id: p.id,
-        threadKey: detachedKey,
-        target: p.target,
         intent: p.intent,
         author: p.author,
         authorRole: "agent",
@@ -1643,30 +1635,6 @@ function findLineIdxForLineNo(
     if (no === lineNo) return i;
   }
   return null;
-}
-
-/**
- * Target for any reply (i.e. an interaction added after the thread head).
- * Parent provenance is recoverable from the `threadKey` prefix, so the
- * target itself is just `"reply"`.
- */
-export function replyTarget(): InteractionTarget {
-  return "reply";
-}
-
-/**
- * Target for the *head* of a thread (the first user-authored
- * Interaction on a `user:`/`block:` key). For `note:`/`hunkSummary:`/
- * keys the head is supplied by ingest carriers, so any
- * user-stored entry is by definition a reply — those routes return
- * `replyTarget` semantics.
- */
-export function firstTargetForKey(threadKey: string): InteractionTarget {
-  if (threadKey.startsWith("user:")) return "line";
-  if (threadKey.startsWith("userFile:")) return "line";
-  if (threadKey.startsWith("block:")) return "block";
-  if (threadKey.startsWith("blockFile:")) return "block";
-  return replyTarget();
 }
 
 function reconcileAgentInteractions(
@@ -1814,11 +1782,15 @@ function activeChangeset(state: ReviewState): ChangeSet | null {
  * hasn't crossed — leaving it with nothing to position from until the next
  * load.
  */
-function stampPosition(ix: Interaction, cs: ChangeSet | null): Interaction {
+function stampPosition(
+  ix: Interaction,
+  threadKey: string,
+  cs: ChangeSet | null,
+): Interaction {
   return {
     ...ix,
-    anchor: cs ? anchorFromInteraction(ix, cs) : null,
-    kind: threadKindFromKey(ix.threadKey),
+    anchor: cs ? anchorFromInteraction(ix, threadKey, cs) : null,
+    kind: threadKindFromKey(threadKey),
   };
 }
 
@@ -1920,8 +1892,6 @@ export function ackedNotesToInteractions(
     const threadKey = lineNoteReplyKey(hunkId, lineIdx);
     const ack: Interaction = {
       id: `acked:${threadKey}:${user}`,
-      threadKey,
-      target: "reply",
       intent: "ack",
       author: user,
       authorRole: "user",

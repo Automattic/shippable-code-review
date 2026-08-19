@@ -43,6 +43,28 @@ describe("fetchInteractions", () => {
     expect(result).toEqual([]);
   });
 
+  it("returns the thread key beside the interaction, not on it", async () => {
+    const serverRow = {
+      id: "ix-0",
+      threadKey: "user:cs-1/foo.ts#h1:1:c1",
+      target: "line",
+      intent: "comment",
+      author: "alice",
+      authorRole: "user",
+      body: "b",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      changesetId: "cs-1",
+      worktreePath: null,
+      agentQueueStatus: null,
+      payload: {},
+    };
+    vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
+    const { interactions: [pair] } = await fetchInteractions(changeset());
+    expect(pair.threadKey).toBe("user:cs-1/foo.ts#h1:1:c1");
+    expect(pair.interaction).not.toHaveProperty("threadKey");
+    expect(pair.interaction).not.toHaveProperty("target");
+  });
+
   it("flattens payload fields onto the Interaction and drops storage-only columns", async () => {
     const serverRow = {
       id: "ix-1",
@@ -65,12 +87,10 @@ describe("fetchInteractions", () => {
     };
 
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     // Hot fields pass through.
     expect(ix.id).toBe("ix-1");
-    expect(ix.threadKey).toBe("note:abc");
-    expect(ix.target).toBe("line");
     expect(ix.intent).toBe("comment");
     expect(ix.author).toBe("alice");
     expect(ix.authorRole).toBe("user");
@@ -117,11 +137,9 @@ describe("fetchInteractions", () => {
     };
 
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     expect(ix.anchor).toEqual(anchor);
-    // Expand phase — the old field is still the one readers use.
-    expect(ix.threadKey).toBe("user:h1:3:c1");
   });
 
   it("leaves anchor null for a row stored before the cutover", async () => {
@@ -142,7 +160,7 @@ describe("fetchInteractions", () => {
     };
 
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     expect(ix.anchor).toBeNull();
   });
@@ -164,7 +182,7 @@ describe("fetchInteractions", () => {
     };
 
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     expect(ix.id).toBe("ix-2");
     expect(ix.anchorPath).toBeUndefined();
@@ -188,8 +206,8 @@ describe("fetchInteractions", () => {
     };
 
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [serverRow] }));
-    const { interactions: [ix] } = await fetchInteractions(changeset());
-    expect(ix.threadKey).toBe("");
+    const { interactions: [pair] } = await fetchInteractions(changeset());
+    expect(pair.threadKey).toBe("");
   });
 
   it("encodes a PR-style changesetId containing colons in the URL", async () => {
@@ -268,7 +286,7 @@ describe("fetchInteractions anchor backfill", () => {
   it("derives an anchor for a row stored before the cutover", async () => {
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [row()] }));
 
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     expect(ix.anchor).toEqual(DERIVED);
   });
@@ -279,7 +297,7 @@ describe("fetchInteractions anchor backfill", () => {
     const stored = { ...DERIVED, lo: 99, hi: 99 };
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [row({ anchor: stored })] }));
 
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     expect(ix.anchor).toEqual(stored);
   });
@@ -289,9 +307,21 @@ describe("fetchInteractions anchor backfill", () => {
       interactions: [row({ threadKey: "user:cs-1/gone.ts#h9:1:c1" })],
     }));
 
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     expect(ix.anchor).toBeNull();
+  });
+
+  // A stored reply carries the id of what it answers; anchoring it to the
+  // code would duplicate the head's position and let the two drift apart.
+  it("derives a reply anchor from the stored parentId, not from the key", async () => {
+    vi.stubGlobal("fetch", makeFetch(true, 200, {
+      interactions: [row({ payload: { parentId: "ix-head" } })],
+    }));
+
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
+
+    expect(ix.anchor).toEqual({ type: "interaction", interactionId: "ix-head" });
   });
 });
 
@@ -340,7 +370,7 @@ describe("fetchInteractions kind backfill", () => {
   it("derives a kind for a row stored before the cutover", async () => {
     vi.stubGlobal("fetch", makeFetch(true, 200, { interactions: [row()] }));
 
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     expect(ix.kind).toBe("annotation");
   });
@@ -350,7 +380,7 @@ describe("fetchInteractions kind backfill", () => {
       interactions: [row({ kind: "verdict" })],
     }));
 
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     expect(ix.kind).toBe("verdict");
   });
@@ -362,7 +392,7 @@ describe("fetchInteractions kind backfill", () => {
       interactions: [row({ threadKey: "note:cs-1/gone.ts#h9:1" })],
     }));
 
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     expect(ix.anchor).toBeNull();
     expect(ix.kind).toBe("annotation");
@@ -373,7 +403,7 @@ describe("fetchInteractions kind backfill", () => {
       interactions: [row({ threadKey: "agent-detached:a-1" })],
     }));
 
-    const { interactions: [ix] } = await fetchInteractions(changeset());
+    const { interactions: [{ interaction: ix }] } = await fetchInteractions(changeset());
 
     expect(ix.kind).toBeNull();
   });
@@ -418,30 +448,32 @@ describe("backfillAnchors", () => {
     origin: { type: "committed" as const, sha: "abc1230000000000" },
   };
 
-  function ix(over: Partial<Interaction> = {}): Interaction {
+  function fetched(over: Partial<Interaction> = {}) {
     return {
-      id: "ix-1",
       threadKey: "user:cs-1/foo.ts#h1:1:c1",
-      target: "line",
-      intent: "comment",
-      author: "alice",
-      authorRole: "user",
-      body: "looks good",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      ...over,
-    } as Interaction;
+      interaction: {
+        id: "ix-1",
+        intent: "comment",
+        author: "alice",
+        authorRole: "user",
+        body: "looks good",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        ...over,
+      } as Interaction,
+    };
   }
 
   it("persists a derived anchor for a row that had none stored", async () => {
     const stub = makeFetch(true, 200, { ok: true });
     vi.stubGlobal("fetch", stub);
 
-    await backfillAnchors([ix({ anchor: DERIVED })], changeset(), new Set(["ix-1"]));
+    await backfillAnchors([fetched({ anchor: DERIVED })], changeset(), new Set(["ix-1"]));
 
     expect(stub).toHaveBeenCalledOnce();
     const [, init] = stub.mock.calls[0] as [string, RequestInit];
     const sent = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(sent.id).toBe("ix-1");
+    expect(sent.threadKey).toBe("user:cs-1/foo.ts#h1:1:c1");
     expect(sent.anchor).toEqual(DERIVED);
   });
 
@@ -449,7 +481,7 @@ describe("backfillAnchors", () => {
     const stub = makeFetch(true, 200, { ok: true });
     vi.stubGlobal("fetch", stub);
 
-    await backfillAnchors([ix({ anchor: DERIVED })], changeset(), new Set());
+    await backfillAnchors([fetched({ anchor: DERIVED })], changeset(), new Set());
 
     expect(stub).not.toHaveBeenCalled();
   });
@@ -458,7 +490,7 @@ describe("backfillAnchors", () => {
     const stub = makeFetch(true, 200, { ok: true });
     vi.stubGlobal("fetch", stub);
 
-    await backfillAnchors([ix({ anchor: null })], changeset(), new Set(["ix-1"]));
+    await backfillAnchors([fetched({ anchor: null })], changeset(), new Set(["ix-1"]));
 
     expect(stub).not.toHaveBeenCalled();
   });
@@ -469,7 +501,7 @@ describe("backfillAnchors", () => {
     vi.stubGlobal("fetch", makeFetch(false, 409, { error: "author mismatch" }));
 
     await expect(
-      backfillAnchors([ix({ anchor: DERIVED })], changeset(), new Set(["ix-1"])),
+      backfillAnchors([fetched({ anchor: DERIVED })], changeset(), new Set(["ix-1"])),
     ).resolves.toBeUndefined();
   });
 });
@@ -483,8 +515,6 @@ describe("upsertInteraction", () => {
 
     const ix = {
       id: "ix-1",
-      threadKey: "note:abc",
-      target: "line" as const,
       intent: "comment" as const,
       author: "alice",
       authorRole: "user" as const,
@@ -493,7 +523,7 @@ describe("upsertInteraction", () => {
       anchorPath: "src/foo.ts",
     };
 
-    await upsertInteraction(ix, changeset());
+    await upsertInteraction(ix, "note:abc", changeset());
 
     expect(stub).toHaveBeenCalledOnce();
     const [url, init] = stub.mock.calls[0] as [string, RequestInit];
@@ -511,8 +541,6 @@ describe("upsertInteraction", () => {
 
     const ix = {
       id: "ix-1",
-      threadKey: "note:abc",
-      target: "line" as const,
       intent: "comment" as const,
       author: "alice",
       authorRole: "user" as const,
@@ -520,7 +548,7 @@ describe("upsertInteraction", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
     };
 
-    await upsertInteraction(ix, changeset(), "/Users/me/wt");
+    await upsertInteraction(ix, "note:abc", changeset(), "/Users/me/wt");
 
     const [, init] = stub.mock.calls[0] as [string, RequestInit];
     const sent = JSON.parse(init.body as string) as Record<string, unknown>;
@@ -533,8 +561,6 @@ describe("upsertInteraction", () => {
 
     const ix = {
       id: "ix-1",
-      threadKey: "note:abc",
-      target: "line" as const,
       intent: "comment" as const,
       author: "alice",
       authorRole: "user" as const,
@@ -542,7 +568,7 @@ describe("upsertInteraction", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
     };
 
-    await upsertInteraction(ix, changeset());
+    await upsertInteraction(ix, "note:abc", changeset());
 
     const [, init] = stub.mock.calls[0] as [string, RequestInit];
     const sent = JSON.parse(init.body as string) as Record<string, unknown>;
@@ -553,30 +579,26 @@ describe("upsertInteraction", () => {
     vi.stubGlobal("fetch", makeFetch(true, 200, { ok: true }));
     const ix = {
       id: "ix-1",
-      threadKey: "note:abc",
-      target: "line" as const,
       intent: "comment" as const,
       author: "alice",
       authorRole: "user" as const,
       body: "test",
       createdAt: "2026-01-01T00:00:00.000Z",
     };
-    await expect(upsertInteraction(ix, changeset())).resolves.toBeUndefined();
+    await expect(upsertInteraction(ix, "note:abc", changeset())).resolves.toBeUndefined();
   });
 
   it("throws ApiError on non-2xx", async () => {
     vi.stubGlobal("fetch", makeFetch(false, 400, { error: "invalid target" }));
     const ix = {
       id: "ix-1",
-      threadKey: "note:abc",
-      target: "line" as const,
       intent: "comment" as const,
       author: "alice",
       authorRole: "user" as const,
       body: "test",
       createdAt: "2026-01-01T00:00:00.000Z",
     };
-    await expect(upsertInteraction(ix, changeset())).rejects.toBeInstanceOf(ApiError);
+    await expect(upsertInteraction(ix, "note:abc", changeset())).rejects.toBeInstanceOf(ApiError);
   });
 });
 
@@ -681,55 +703,76 @@ describe("unenqueueInteraction", () => {
   });
 });
 
-describe("upsertInteraction anchor dual-write", () => {
+describe("upsertInteraction wire fields", () => {
+  const KEY = "user:cs-1/foo.ts#h1:1:c1";
+  const BLOCK = {
+    type: "block" as const,
+    file: "foo.ts",
+    lo: 11,
+    hi: 11,
+    origin: { type: "committed" as const, sha: "abc1230000000000" },
+  };
   const ix = {
     id: "ix-1",
-    threadKey: "user:cs-1/foo.ts#h1:1:c1",
-    target: "line" as const,
     intent: "comment" as const,
     author: "alice",
     authorRole: "user" as const,
     body: "looks good",
     createdAt: "2026-01-01T00:00:00.000Z",
+    anchor: BLOCK,
   };
 
-  it("derives the anchor from the changeset and sends it beside threadKey", async () => {
+  async function sentFor(over: Partial<Interaction>, key = KEY) {
     const stub = makeFetch(true, 200, { ok: true });
     vi.stubGlobal("fetch", stub);
-
-    await upsertInteraction(ix, changeset());
-
+    await upsertInteraction({ ...ix, ...over }, key, changeset());
     const [, init] = stub.mock.calls[0] as [string, RequestInit];
-    const sent = JSON.parse(init.body as string) as Record<string, unknown>;
-    expect(sent.anchor).toEqual({
-      type: "block",
-      file: "foo.ts",
-      lo: 11,
-      hi: 11,
-      origin: { type: "committed", sha: "abc1230000000000" },
-    });
-    // Expand phase — the old field still goes over the wire unchanged.
-    expect(sent.threadKey).toBe("user:cs-1/foo.ts#h1:1:c1");
+    return JSON.parse(init.body as string) as Record<string, unknown>;
+  }
+
+  it("sends the anchor the interaction carries beside the thread key", async () => {
+    const sent = await sentFor({});
+    expect(sent.anchor).toEqual(BLOCK);
+    expect(sent.threadKey).toBe(KEY);
     expect(sent.changesetId).toBe("cs-1");
   });
 
-  it("sends a null anchor when the thread key no longer resolves", async () => {
-    const stub = makeFetch(true, 200, { ok: true });
-    vi.stubGlobal("fetch", stub);
-
-    await upsertInteraction({ ...ix, threadKey: "user:cs-1/gone.ts#h9:1:c1" }, changeset());
-
-    const [, init] = stub.mock.calls[0] as [string, RequestInit];
-    const sent = JSON.parse(init.body as string) as Record<string, unknown>;
+  it("sends a null anchor when the interaction carries none", async () => {
+    const sent = await sentFor({ anchor: null });
     expect(sent.anchor).toBeNull();
+  });
+
+  // The domain type no longer carries target/parentId — the wire derives
+  // them: a response or interaction-anchored row is a reply, a multi-line
+  // block anchor a block, everything else a line.
+  it("derives target line for a single-line block anchor", async () => {
+    const sent = await sentFor({});
+    expect(sent.target).toBe("line");
+    expect(sent).not.toHaveProperty("parentId");
+  });
+
+  it("derives target block for a multi-line block anchor", async () => {
+    const sent = await sentFor({ anchor: { ...BLOCK, hi: 14 } });
+    expect(sent.target).toBe("block");
+  });
+
+  it("derives target reply for a response intent", async () => {
+    const sent = await sentFor({ intent: "ack" });
+    expect(sent.target).toBe("reply");
+  });
+
+  it("derives target reply and parentId from an interaction anchor", async () => {
+    const sent = await sentFor({
+      anchor: { type: "interaction", interactionId: "ix-head" },
+    });
+    expect(sent.target).toBe("reply");
+    expect(sent.parentId).toBe("ix-head");
   });
 });
 
 describe("upsertInteraction kind dual-write", () => {
   const ix = {
     id: "ix-1",
-    threadKey: "user:cs-1/foo.ts#h1:1:c1",
-    target: "line" as const,
     intent: "comment" as const,
     author: "alice",
     authorRole: "user" as const,
@@ -737,18 +780,18 @@ describe("upsertInteraction kind dual-write", () => {
     createdAt: "2026-01-01T00:00:00.000Z",
   };
 
-  async function sentFor(over: Partial<Interaction>) {
+  async function sentFor(over: Partial<Interaction>, key = "user:cs-1/foo.ts#h1:1:c1") {
     const stub = makeFetch(true, 200, { ok: true });
     vi.stubGlobal("fetch", stub);
-    await upsertInteraction({ ...ix, ...over }, changeset());
+    await upsertInteraction({ ...ix, ...over }, key, changeset());
     const [, init] = stub.mock.calls[0] as [string, RequestInit];
     return JSON.parse(init.body as string) as Record<string, unknown>;
   }
 
   it("derives the kind from the thread key prefix", async () => {
     expect((await sentFor({})).kind).toBe("comment");
-    expect((await sentFor({ threadKey: "note:cs-1/foo.ts#h1:1" })).kind).toBe("annotation");
-    expect((await sentFor({ threadKey: "hunkSummary:cs-1/foo.ts#h1" })).kind).toBe("summary");
+    expect((await sentFor({}, "note:cs-1/foo.ts#h1:1")).kind).toBe("annotation");
+    expect((await sentFor({}, "hunkSummary:cs-1/foo.ts#h1")).kind).toBe("summary");
   });
 
   // A kind already on the interaction is what the caller meant. Re-deriving it
@@ -758,15 +801,6 @@ describe("upsertInteraction kind dual-write", () => {
   });
 
   it("sends a null kind for a key shape that carries none", async () => {
-    expect((await sentFor({ threadKey: "agent-detached:a-1" })).kind).toBeNull();
-  });
-
-  // The kind survives a key that no longer resolves — it is a property of the
-  // thread, not of whether the position still exists.
-  it("sends the kind even when the anchor does not resolve", async () => {
-    const sent = await sentFor({ threadKey: "user:cs-1/gone.ts#h9:1:c1" });
-    expect(sent.anchor).toBeNull();
-    expect(sent.kind).toBe("comment");
+    expect((await sentFor({}, "agent-detached:a-1")).kind).toBeNull();
   });
 });
-

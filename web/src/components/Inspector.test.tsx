@@ -110,8 +110,6 @@ function richViewModel(): InspectorViewModel {
         replies: [
           {
             id: "r1",
-            threadKey: "user:hunk1:5",
-            target: "line",
             intent: "comment",
             author: "you",
             authorRole: "user",

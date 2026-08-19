@@ -3,12 +3,10 @@ import {
   buildCommentStops,
   changesetCoverage,
   fileCoverage,
-  firstTargetForKey,
   hunkCoverage,
   initialState,
   mergeInteractionMaps,
   reducer,
-  replyTarget,
   reviewedFilesCount,
   selectAckedNotes,
 } from "./state";
@@ -57,10 +55,10 @@ function mkUserInteraction(
   isFirst: boolean,
   literal: UserInteractionLiteral,
 ): Interaction {
+  void threadKey;
+  void isFirst;
   return {
     id: literal.id,
-    threadKey,
-    target: isFirst ? firstTargetForKey(threadKey) : replyTarget(),
     intent: "comment",
     author: literal.author,
     authorRole: "user",
@@ -495,8 +493,6 @@ function csWithComments(): {
       [aiNoteKey]: [
         {
           id: `ai:${aiNoteKey}`,
-          threadKey: aiNoteKey,
-          target: "line",
           intent: "comment",
           author: "ai",
           authorRole: "ai",
@@ -525,22 +521,10 @@ function anchorEach(
   return Object.fromEntries(
     Object.entries(interactions).map(([key, list]) => [
       key,
-      list.map((ix) => {
-        const withKey = { ...ix, threadKey: key };
-        return { ...withKey, anchor: anchorFromInteraction(withKey, cs) };
-      }),
+      list.map((ix) => ({ ...ix, anchor: anchorFromInteraction(ix, key, cs) })),
     ]),
   );
 }
-
-describe("firstTargetForKey", () => {
-  it("maps file-line keys to their base target", () => {
-    expect(firstTargetForKey(userFileCommentKey("cs1/f1", 2))).toBe("line");
-    expect(firstTargetForKey("blockFile:cs1/f1:2-4")).toBe("block");
-    expect(firstTargetForKey(userCommentKey("cs1/f1#h1", 0, "c1"))).toBe("line");
-    expect(firstTargetForKey("note:cs1/f1#h1:0")).toBe("reply");
-  });
-});
 
 describe("buildCommentStops", () => {
   it("orders stops by file → hunk → lineIdx and merges AI + user sources", () => {
@@ -721,8 +705,6 @@ describe("buildCommentStops", () => {
       buildCommentStops(cs, {
         [summaryKey]: [{
           id: "s1",
-          threadKey: summaryKey,
-          target: "block",
           intent: "comment",
           author: "ai",
           authorRole: "ai",
@@ -740,8 +722,6 @@ describe("buildCommentStops", () => {
     const stops = buildCommentStops(cs, {
       [key]: [{
         id: `ai:${key}`,
-        threadKey: key,
-        target: "line",
         intent: "comment",
         author: "ai",
         authorRole: "ai",
@@ -1116,7 +1096,7 @@ describe("RELOAD_CHANGESET", () => {
     s = reducer(s, {
       type: "ADD_INTERACTION",
       targetKey: key,
-      interaction: { ...ix, anchor: anchorFromInteraction(ix, cs) },
+      interaction: { ...ix, anchor: anchorFromInteraction(ix, key, cs) },
     });
     return { state: s, key };
   }
@@ -1224,8 +1204,6 @@ describe("RELOAD_CHANGESET", () => {
       interaction: {
         ...state.interactions[key][0],
         id: "r2",
-        target: "reply",
-        parentId: "r1",
         anchor: { type: "interaction", interactionId: "r1" },
       },
     });
@@ -1658,8 +1636,6 @@ describe("TOGGLE_ACK", () => {
       interactions: {
         [key]: [{
           id: "ack1",
-          threadKey: key,
-          target: "reply",
           intent: "ack",
           author: "you",
           authorRole: "user",
@@ -1683,8 +1659,6 @@ describe("TOGGLE_ACK", () => {
       interactions: {
         [key]: [{
           id: "ack1",
-          threadKey: key,
-          target: "reply",
           intent: "ack",
           author: "you",
           authorRole: "user",
@@ -2154,8 +2128,6 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
     expect(merged.interactions[key][0]).toMatchObject({
       id: "ag_1",
       authorRole: "agent",
-      target: "line",
-      threadKey: key,
     });
   });
 
@@ -2175,10 +2147,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
       hi: 3,
     });
     expect(merged.interactions[key]).toHaveLength(1);
-    expect(merged.interactions[key][0]).toMatchObject({
-      id: "ag_2",
-      target: "block",
-    });
+    expect(merged.interactions[key][0]).toMatchObject({ id: "ag_2" });
   });
 
   it("places top-level entries whose file isn't in the diff into detachedInteractions", () => {

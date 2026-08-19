@@ -52,11 +52,9 @@ export function threadKindOf(
  * (`isValidInteractionPair`, and `AskIntent` on the agent's top-level post).
  *
  * An ask can be a response too — a follow-up question — and there the
- * interaction it roots on is what says so. Rows stored before the cutover
- * have neither and fall back to the `target` that used to carry it.
+ * interaction it roots on is what says so.
  */
 export function isReply(ix: Interaction): boolean {
   if (isResponseIntent(ix.intent)) return true;
-  if (ix.anchor) return ix.anchor.type === "interaction";
-  return ix.target === "reply";
+  return ix.anchor?.type === "interaction";
 }

@@ -30,8 +30,6 @@ import {
 function reply(id: string): Interaction {
   return {
     id,
-    threadKey: "user:cs1/web/src/state.ts#h1:0:c1",
-    target: "reply",
     intent: "comment",
     author: "me",
     authorRole: "user",
@@ -66,9 +64,9 @@ const EMPTY_QUIZ: QuizState = {
   asked: [],
 };
 
-/** Give each fixture entry the anchor the client would derive, reconciling
- *  its `threadKey` with the key it is filed under. An entry that sets
- *  `anchor` itself — including to null — keeps what it set. */
+/** Give each fixture entry the anchor the client would derive from the key it
+ *  is filed under. An entry that sets `anchor` itself — including to null —
+ *  keeps what it set. */
 function anchorEach(
   replies: Record<string, Interaction[]>,
   cs: ChangeSet,
@@ -76,11 +74,9 @@ function anchorEach(
   return Object.fromEntries(
     Object.entries(replies).map(([key, list]) => [
       key,
-      list.map((ix) => {
-        if ("anchor" in ix) return ix;
-        const withKey = { ...ix, threadKey: key };
-        return { ...withKey, anchor: anchorFromInteraction(withKey, cs) };
-      }),
+      list.map((ix) =>
+        "anchor" in ix ? ix : { ...ix, anchor: anchorFromInteraction(ix, key, cs) },
+      ),
     ]),
   );
 }
@@ -750,7 +746,7 @@ describe("buildDiffViewModel — user-comment glyph", () => {
   }
 
   function at(key: string, anchor: Anchor | null): Record<string, Interaction[]> {
-    return { [key]: [{ ...reply("u1"), threadKey: key, anchor }] };
+    return { [key]: [{ ...reply("u1"), anchor }] };
   }
 
   function blockAnchorAt(lo: number, hi: number): Anchor {
@@ -805,8 +801,8 @@ describe("buildDiffViewModel — user-comment glyph", () => {
     const key = userCommentKey("gone#h9", 0, "c1");
     const idxs = glyphIdxs({
       [key]: [
-        { ...reply("u1"), threadKey: key, anchor: blockAnchorAt(6, 6) },
-        { ...reply("u2"), threadKey: key, anchor: { type: "interaction", interactionId: "u1" } },
+        { ...reply("u1"), anchor: blockAnchorAt(6, 6) },
+        { ...reply("u2"), anchor: { type: "interaction", interactionId: "u1" } },
       ],
     });
     expect(idxs).toEqual([1]);
@@ -840,8 +836,6 @@ describe("buildDiffViewModel — full-file comment threads", () => {
   function agentReply(id: string): Interaction {
     return {
       id,
-      threadKey: "x",
-      target: "line",
       intent: "comment",
       author: "claude",
       authorRole: "agent",
@@ -861,10 +855,7 @@ describe("buildDiffViewModel — full-file comment threads", () => {
     return Object.fromEntries(
       Object.entries(replies).map(([key, list]) => [
         key,
-        list.map((ix) => {
-          const withKey = { ...ix, threadKey: key };
-          return { ...withKey, anchor: anchorFromInteraction(withKey, cs) };
-        }),
+        list.map((ix) => ({ ...ix, anchor: anchorFromInteraction(ix, key, cs) })),
       ]),
     );
   }
@@ -1080,8 +1071,6 @@ describe("buildInspectorViewModel fileLineThreads", () => {
   function agentFileReply(id: string): Interaction {
     return {
       id,
-      threadKey: userFileCommentKey("f1", 2),
-      target: "line",
       intent: "comment",
       author: "claude",
       authorRole: "agent",
@@ -1115,7 +1104,7 @@ describe("buildInspectorViewModel fileLineThreads", () => {
   });
 
   function fileThread(key: string, anchor: Anchor | null, id = "ag1"): Record<string, Interaction[]> {
-    return { [key]: [{ ...agentFileReply(id), threadKey: key, anchor }] };
+    return { [key]: [{ ...agentFileReply(id), anchor }] };
   }
 
   function fileAnchor(lo: number, hi: number, path = "a.ts"): Anchor {

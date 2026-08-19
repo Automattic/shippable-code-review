@@ -78,14 +78,14 @@ export function useInteractionSync(
         if (action.type === "ADD_INTERACTION") {
           const ix = action.interaction;
           if (shouldMirror(ix)) {
-            upsertInteraction(ix, cs, wtPath).catch(fail(action.targetKey, ix.id));
+            upsertInteraction(ix, action.targetKey, cs, wtPath).catch(fail(action.targetKey, ix.id));
           }
         } else if (action.type === "TOGGLE_ACK") {
           const next = reducer(stateRef.current, action);
           const threadKey = lineNoteReplyKey(action.hunkId, action.lineIdx);
           const ix = ackedInteraction(stateRef.current, next, threadKey);
           if (ix && shouldMirror(ix)) {
-            upsertInteraction(ix, cs, wtPath).catch(fail(threadKey, ix.id));
+            upsertInteraction(ix, threadKey, cs, wtPath).catch(fail(threadKey, ix.id));
           }
         } else if (action.type === "DELETE_INTERACTION") {
           // The interaction may be agent/PR-sourced — only DB-row deletes

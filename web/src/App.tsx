@@ -327,8 +327,8 @@ export default function App() {
         // and a failed write just means the next load derives again.
         void backfillAnchors(fetched, cs, unanchored);
         const byThread: Record<string, Interaction[]> = {};
-        for (const ix of fetched) {
-          (byThread[ix.threadKey] ??= []).push(ix);
+        for (const { threadKey, interaction } of fetched) {
+          (byThread[threadKey] ??= []).push(interaction);
         }
         dispatch({ type: "LOAD_CHANGESET", changeset: cs, interactions: byThread });
       })

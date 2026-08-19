@@ -85,14 +85,16 @@ function projectByThread(state: ReviewState): {
   byThreadKey: Record<string, Interaction[]>;
 } {
   const all: Interaction[] = [];
-  for (const list of Object.values(state.interactions)) {
-    for (const ix of list) all.push(ix);
-  }
-  for (const d of state.detachedInteractions) all.push(d.interaction);
-
   const byThreadKey: Record<string, Interaction[]> = {};
-  for (const ix of all) {
-    (byThreadKey[ix.threadKey] ??= []).push(ix);
+  for (const [key, list] of Object.entries(state.interactions)) {
+    for (const ix of list) {
+      all.push(ix);
+      (byThreadKey[key] ??= []).push(ix);
+    }
+  }
+  for (const d of state.detachedInteractions) {
+    all.push(d.interaction);
+    (byThreadKey[d.threadKey] ??= []).push(d.interaction);
   }
   for (const list of Object.values(byThreadKey)) {
     list.sort(compareByCreatedAt);

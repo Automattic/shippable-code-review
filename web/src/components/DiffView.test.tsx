@@ -456,8 +456,6 @@ describe("DiffView inline threads", () => {
           replies: [
             {
               id: "r1",
-              threadKey: "user:hunk-1:0",
-              target: "line",
               intent: "comment",
               author: "you",
               authorRole: "user",
@@ -991,8 +989,6 @@ describe("DiffView inline threads", () => {
             replies: [
               {
                 id: "rL1",
-                threadKey: "user:hunk-1:1:zzz",
-                target: "line",
                 intent: "comment",
                 author: "you",
                 authorRole: "user",
