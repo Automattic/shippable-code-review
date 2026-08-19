@@ -600,8 +600,6 @@ export type Confidence = "low" | "medium" | "high";
  */
 export interface Interaction {
   id: string;
-  threadKey: string;
-  target: InteractionTarget;
   intent: InteractionIntent;
   author: string;
   authorRole: InteractionAuthorRole;
@@ -618,10 +616,6 @@ export interface Interaction {
 
   /** Provenance — present on PR-imported interactions. */
   external?: { source: "pr"; htmlUrl: string };
-
-  /** Parent interaction id — set on a reply, pointing at its thread head, so
-   *  the agent channel can link a reply to the comment it answers. */
-  parentId?: string;
 
   /** What the thread is — annotation / summary / comment. Carried by
    *  the `threadKey` prefix until the cutover; derived at the persist boundary

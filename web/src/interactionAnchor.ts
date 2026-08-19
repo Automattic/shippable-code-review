@@ -111,10 +111,11 @@ function indicesFor(parsed: ParsedReplyKey, hunk: Hunk): [number, number] {
 }
 
 /**
- * Derive a primitives `Anchor` from an interaction that still carries a
- * `threadKey`. Returns null when the key names a hunk or file this changeset no
- * longer has, so the caller can leave the row un-anchored rather than invent a
- * position.
+ * Derive a primitives `Anchor` from a legacy thread key — the creation shim
+ * while keys are still minted. Returns null when the key names a hunk or file
+ * this changeset no longer has, so the caller can leave the row un-anchored
+ * rather than invent a position. Replies never come here: their anchor is the
+ * interaction they answer, set where the reply is created or loaded.
  */
 /**
  * The anchor for a span of hunk lines, with no interaction involved. The draft
@@ -146,12 +147,12 @@ export function blockAnchorForHunkLines(
   };
 }
 
-export function anchorFromInteraction(ix: Interaction, cs: ChangeSet): Anchor | null {
-  // A reply is positioned by what it answers, not by the code — the thread head
-  // owns the code anchor and `resolveRootAnchor` walks up to it.
-  if (ix.parentId) return { type: "interaction", interactionId: ix.parentId };
-
-  const parsed = parseReplyKey(ix.threadKey);
+export function anchorFromInteraction(
+  ix: Interaction,
+  threadKey: string,
+  cs: ChangeSet,
+): Anchor | null {
+  const parsed = parseReplyKey(threadKey);
   if (parsed === null) return null;
 
   switch (parsed.kind) {

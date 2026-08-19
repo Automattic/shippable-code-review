@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { anchorFromInteraction } from "./interactionAnchor";
-import { threadKindFromKey } from "./interactionKind";
+import { isReply, threadKindFromKey } from "./interactionKind";
 import {
   newReviewerInteractionId,
   selectIngestSignals,
@@ -8,10 +8,8 @@ import {
 } from "./interactions";
 import {
   ackedNotesToInteractions,
-  firstTargetForKey,
   initialState,
   mergeInteractionMaps,
-  replyTarget,
 } from "./state";
 import type {
   ChangeSet,
@@ -61,10 +59,10 @@ function userInteraction(
   isFirst: boolean,
   literal: UserReplyLiteral,
 ): Interaction {
+  void threadKey;
+  void isFirst;
   return {
     id: literal.id,
-    threadKey,
-    target: isFirst ? firstTargetForKey(threadKey) : replyTarget(),
     intent: "comment",
     author: literal.author,
     authorRole: "user",
@@ -92,10 +90,9 @@ function agentInteraction(
       : literal.outcome === "declined"
         ? "reject"
         : "ack";
+  void threadKey;
   return {
     id: literal.id,
-    threadKey,
-    target: replyTarget(),
     intent,
     author: literal.agentLabel ?? "agent",
     authorRole: "agent",
@@ -106,14 +103,28 @@ function agentInteraction(
 
 function repliesToInteractionMap(
   replies: Record<string, UserReplyLiteral[]>,
+  existing: Record<string, Interaction[]> = {},
 ): Record<string, Interaction[]> {
   const out: Record<string, Interaction[]> = {};
   for (const [key, list] of Object.entries(replies)) {
     const ixs: Interaction[] = [];
+    // A reply anchors to its thread head, the way handleSubmitReply builds it
+    // — the head is whatever already sits on the thread (an AI note) or the
+    // first entry here.
+    let headId: string | null = existing[key]?.[0]?.id ?? null;
     list.forEach((r, i) => {
-      ixs.push(userInteraction(key, i === 0, r));
+      const ix = userInteraction(key, i === 0, r);
+      if (headId) {
+        ix.anchor = { type: "interaction", interactionId: headId };
+      } else {
+        headId = ix.id;
+      }
+      ixs.push(ix);
       for (const a of r.agentReplies ?? []) {
-        ixs.push(agentInteraction(key, a));
+        ixs.push({
+          ...agentInteraction(key, a),
+          anchor: { type: "interaction", interactionId: headId },
+        });
       }
     });
     out[key] = ixs;
@@ -169,8 +180,8 @@ function withAnchors(
       key,
       list.map((ix) => ({
         ...ix,
-        anchor: anchorFromInteraction(ix, cs),
-        kind: threadKindFromKey(ix.threadKey),
+        anchor: anchorFromInteraction(ix, key, cs),
+        kind: threadKindFromKey(key),
       })),
     ]),
   );
@@ -187,8 +198,6 @@ function seedFromHunkOpts(
     const body = note.detail ? `${note.summary}\n\n${note.detail}` : note.summary;
     const ix: Interaction = {
       id: `ai:${threadKey}`,
-      threadKey,
-      target: "line",
       intent: aiNoteIntent(note.severity),
       author: "ai",
       authorRole: "ai",
@@ -203,8 +212,6 @@ function seedFromHunkOpts(
     out[threadKey] = [
       {
         id: `ai:${threadKey}`,
-        threadKey,
-        target: "block",
         intent: "comment",
         author: "ai",
         authorRole: "ai",
@@ -268,7 +275,7 @@ function withReplies(
     ...state,
     interactions: mergeInteractionMaps(
       state.interactions,
-      repliesToInteractionMap(replies),
+      repliesToInteractionMap(replies, state.interactions),
     ),
   };
 }
@@ -312,12 +319,12 @@ describe("selectInteractions — AI annotations", () => {
 
   it("projects an info note as intent: comment", () => {
     const state = csWithAiNote({ severity: "info", summary: "fyi" });
-    const [ix] = selectInteractions(state).all;
+    const sel = selectInteractions(state);
+    const [ix] = sel.all;
     expect(ix.intent).toBe("comment");
     expect(ix.authorRole).toBe("ai");
-    expect(ix.target).toBe("line");
     expect(ix.body).toBe("fyi");
-    expect(ix.threadKey).toBe(lineNoteReplyKey(HUNK_ID, 1));
+    expect(sel.byThreadKey[lineNoteReplyKey(HUNK_ID, 1)]).toEqual([ix]);
   });
 
   it("projects a question note as intent: question", () => {
@@ -363,7 +370,7 @@ describe("selectInteractions — AI annotations", () => {
     expect(thread).toHaveLength(2);
     expect(thread[0].authorRole).toBe("ai");
     expect(thread[1].intent).toBe("ack");
-    expect(thread[1].target).toBe("reply");
+    expect(isReply(thread[1])).toBe(true);
     expect(thread[1].authorRole).toBe("user");
     expect(thread[1].body).toBe("");
   });
@@ -372,17 +379,18 @@ describe("selectInteractions — AI annotations", () => {
 // ── AI hunk summary ──────────────────────────────────────────────────────
 
 describe("selectInteractions — AI hunk summary", () => {
-  it("projects aiSummary as a block-target comment from the AI", () => {
+  it("projects aiSummary as a thread-head comment from the AI", () => {
     const hunk = makeHunk(HUNK_ID, 3);
     const cs = makeChangeset("cs1", [makeFile("cs1/f1", [hunk])]);
-    const [ix] = selectInteractions(
+    const sel = selectInteractions(
       seedState(cs, { aiSummary: "this hunk pages users" }),
-    ).all;
+    );
+    const [ix] = sel.all;
     expect(ix.intent).toBe("comment");
-    expect(ix.target).toBe("block");
+    expect(isReply(ix)).toBe(false);
     expect(ix.authorRole).toBe("ai");
     expect(ix.body).toBe("this hunk pages users");
-    expect(ix.threadKey).toBe(hunkSummaryReplyKey(HUNK_ID));
+    expect(sel.byThreadKey[hunkSummaryReplyKey(HUNK_ID)]).toEqual([ix]);
   });
 });
 
@@ -401,7 +409,7 @@ describe("selectInteractions — user replies", () => {
     return { id, author: "you", body, createdAt };
   }
 
-  it("projects user reply to AI note with target reply", () => {
+  it("projects a user reply to an AI note as a reply", () => {
     const note: AiNote = { severity: "info", summary: "fyi" };
     const hunk = makeHunk(HUNK_ID, 3);
     const cs = makeChangeset("cs1", [makeFile("cs1/f1", [hunk])]);
@@ -415,18 +423,18 @@ describe("selectInteractions — user replies", () => {
     expect(thread).toHaveLength(2);
     const [ai, user] = thread;
     expect(ai.authorRole).toBe("ai");
-    expect(user.target).toBe("reply");
+    expect(isReply(user)).toBe(true);
     expect(user.authorRole).toBe("user");
   });
 
-  it("projects user-started line thread head with target: line", () => {
+  it("projects a user-started thread head as a head, not a reply", () => {
     const cs = makeChangeset("cs1", [makeFile("cs1/f1", [baseHunk()])]);
     const key = userCommentKey(HUNK_ID, 0, "c1");
     const state = withReplies(initialState([cs]), {
       [key]: [mkReply("u1", "look here")],
     });
     const [ix] = selectInteractions(state).all;
-    expect(ix.target).toBe("line");
+    expect(isReply(ix)).toBe(false);
     expect(ix.authorRole).toBe("user");
   });
 
@@ -440,8 +448,8 @@ describe("selectInteractions — user replies", () => {
       ],
     });
     const thread = selectInteractions(state).byThreadKey[key];
-    expect(thread[0].target).toBe("line");
-    expect(thread[1].target).toBe("reply");
+    expect(isReply(thread[0])).toBe(false);
+    expect(isReply(thread[1])).toBe(true);
   });
 
   it("projects block-thread head with target: block", () => {
@@ -450,9 +458,10 @@ describe("selectInteractions — user replies", () => {
     const state = withReplies(initialState([cs]), {
       [key]: [mkReply("u1", "ranged")],
     });
-    const [ix] = selectInteractions(state).all;
-    expect(ix.target).toBe("block");
-    expect(ix.threadKey).toBe(key);
+    const sel = selectInteractions(state);
+    const [ix] = sel.all;
+    expect(isReply(ix)).toBe(false);
+    expect(sel.byThreadKey[key]).toEqual([ix]);
   });
 
   it("carries Interaction provenance fields (anchorPath, external, agentQueueStatus) through", () => {
@@ -500,7 +509,7 @@ describe("selectInteractions — agent replies", () => {
     const thread = selectInteractions(state).byThreadKey[key];
     const agent = thread.find((ix) => ix.authorRole === "agent");
     expect(agent?.intent).toBe("accept");
-    expect(agent?.target).toBe("reply");
+    expect(agent && isReply(agent)).toBe(true);
   });
 
   it("maps declined → reject, noted → ack", () => {
@@ -640,7 +649,7 @@ describe("selectInteractions — detached replies", () => {
     const sel = selectInteractions(state);
     expect(sel.all).toHaveLength(1);
     expect(sel.all[0].id).toBe("d1");
-    expect(sel.all[0].threadKey).toBe(threadKey);
+    expect(sel.byThreadKey[threadKey]).toEqual([sel.all[0]]);
   });
 });
 
@@ -720,9 +729,8 @@ describe("selectIngestSignals", () => {
           ...base.interactions[key],
           {
             id: "later",
-            threadKey: key,
             kind: "annotation",
-            target: "reply",
+            anchor: { type: "interaction", interactionId: base.interactions[key][0].id },
             intent: "comment",
             author: "ai",
             authorRole: "ai",
@@ -745,9 +753,7 @@ describe("selectIngestSignals", () => {
         [key]: [
           {
             id: "ack-1",
-            threadKey: key,
             kind: "annotation",
-            target: "reply",
             intent: "ack",
             author: "you",
             authorRole: "user",

@@ -11,8 +11,6 @@ import type { DeliveredInteraction, Interaction } from "../types";
 function userIx(over: Partial<Interaction> = {}): Interaction {
   return {
     id: "r1",
-    threadKey: "user:cs/f#h:0",
-    target: "line",
     intent: "comment",
     author: "you",
     authorRole: "user",
@@ -25,8 +23,6 @@ function userIx(over: Partial<Interaction> = {}): Interaction {
 function agentIx(over: Partial<Interaction> = {}): Interaction {
   return {
     id: "ar1",
-    threadKey: "user:cs/f#h:0",
-    target: "reply",
     intent: "accept",
     author: "agent",
     authorRole: "agent",
@@ -550,17 +546,16 @@ describe("ReplyThread — pip tooltips", () => {
   });
 });
 
-// Helper: a reply-target interaction (target === "reply").
+// Helper: a reply — anchored to the interaction it answers.
 function replyIx(over: Partial<Interaction> = {}): Interaction {
   return {
     id: "rep1",
-    threadKey: "user:cs/f#h:0:r1",
-    target: "reply",
     intent: "comment",
     author: "you",
     authorRole: "user",
     body: "a reply",
     createdAt: "2026-05-06T12:40:00.000Z",
+    anchor: { type: "interaction", interactionId: "r1" },
     ...over,
   };
 }
@@ -586,7 +581,7 @@ describe("ReplyThread — two-level thread layout (user comment head + nested re
   // The head interaction (target: "line") is the user's comment. It must render
   // as a distinct comment block, NOT as one of the reply rows under a label.
   it("renders the thread head (target line) as .thread__head, not inside .thread__list", () => {
-    const head = userIx({ id: "r1", target: "line", body: "top-level comment" });
+    const head = userIx({ id: "r1", body: "top-level comment" });
     const { container } = renderThread([head]);
 
     expect(container.querySelector(".thread__head")).not.toBeNull();
@@ -596,7 +591,7 @@ describe("ReplyThread — two-level thread layout (user comment head + nested re
   });
 
   it("renders reply-target interactions nested inside .thread__list beneath the head", () => {
-    const head = userIx({ id: "r1", target: "line", body: "top-level comment" });
+    const head = userIx({ id: "r1", body: "top-level comment" });
     const reply1 = replyIx({ id: "rep1", body: "reply one" });
     const reply2 = replyIx({ id: "rep2", body: "reply two" });
 
@@ -610,7 +605,7 @@ describe("ReplyThread — two-level thread layout (user comment head + nested re
   });
 
   it("'replies (N)' label counts only reply-target entries, not the head", () => {
-    const head = userIx({ id: "r1", target: "line", body: "top-level comment" });
+    const head = userIx({ id: "r1", body: "top-level comment" });
     const reply1 = replyIx({ id: "rep1", body: "reply one" });
     const reply2 = replyIx({ id: "rep2", body: "reply two" });
 
@@ -623,7 +618,7 @@ describe("ReplyThread — two-level thread layout (user comment head + nested re
   });
 
   it("omits the 'replies' label when the head has no replies", () => {
-    const head = userIx({ id: "r1", target: "line", body: "just a comment, no replies" });
+    const head = userIx({ id: "r1", body: "just a comment, no replies" });
 
     const { container } = renderThread([head]);
 
@@ -633,10 +628,9 @@ describe("ReplyThread — two-level thread layout (user comment head + nested re
   // What makes a row the head is that it roots on code. `target` is the field
   // going away, so a stale one must not outvote the anchor.
   it("treats a row anchored to another interaction as a reply, not the head", () => {
-    const head = userIx({ id: "h1", target: "line", body: "the real head" });
+    const head = userIx({ id: "h1", body: "the real head" });
     const stale = userIx({
       id: "s1",
-      target: "line",
       body: "answers the head",
       anchor: { type: "interaction", interactionId: "h1" },
     });
@@ -655,9 +649,7 @@ describe("ReplyThread — two-level thread layout (user comment head + nested re
     // An AI note head is filtered out by rows; only reply entries remain.
     const noteReply = replyIx({
       id: "rep1",
-      threadKey: "note:cs/f#h:0",
       authorRole: "user",
-      target: "reply",
       body: "a follow-up",
     });
 
@@ -677,7 +669,7 @@ describe("ReplyThread — structured agent fields", () => {
   // AgentRow, and the head must route through AgentRow, not renderUserRow.
   function renderAgentHead(over: Partial<Interaction> = {}) {
     return renderThread([
-      agentIx({ target: "line", intent: "request", ...over }),
+      agentIx({ intent: "request", ...over }),
     ]);
   }
 

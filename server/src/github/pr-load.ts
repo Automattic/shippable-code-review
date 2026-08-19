@@ -254,8 +254,6 @@ export async function loadPr(
       const detachedKey = `pr-detached:${c.id}`;
       const detachedIx: Interaction = {
         id: `pr-comment:${c.id}`,
-        threadKey: detachedKey,
-        target: "line",
         intent: "comment",
         author: c.user.login,
         authorRole: "user",
@@ -284,28 +282,22 @@ export async function loadPr(
     const threadId = String(c.in_reply_to_id ?? c.id);
 
     let key: string;
-    let target: Interaction["target"];
     if (isMultiLine) {
       const startHit = fileMap?.get(c.start_line as number);
       if (startHit && startHit.hunkId === hit.hunkId) {
         const lo = Math.min(startHit.lineIdx, hit.lineIdx);
         const hi = Math.max(startHit.lineIdx, hit.lineIdx);
         key = blockCommentKey(hit.hunkId, lo, hi, threadId);
-        target = "block";
       } else {
         // Span crosses hunks (rare) — fall back to single-line on the end line.
         key = userCommentKey(hit.hunkId, hit.lineIdx, threadId);
-        target = "line";
       }
     } else {
       key = userCommentKey(hit.hunkId, hit.lineIdx, threadId);
-      target = "line";
     }
 
     const interaction: Interaction = {
       id: `pr-comment:${c.id}`,
-      threadKey: key,
-      target,
       intent: "comment",
       author: c.user.login,
       authorRole: "user",

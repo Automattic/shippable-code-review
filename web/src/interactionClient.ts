@@ -6,7 +6,8 @@ import { getJson, postJson, deleteJson } from "./apiClient";
 import { anchorFromInteraction } from "./interactionAnchor";
 import { threadKindFromKey } from "./interactionKind";
 import type { Anchor } from "./primitives/anchor";
-import type { ChangeSet, Interaction, ThreadKind } from "./types";
+import type { ChangeSet, Interaction, InteractionTarget, ThreadKind } from "./types";
+import { isResponseIntent } from "./types";
 
 // Server shape returned by GET /api/interactions. Mirrors StoredInteraction
 // from server/src/db/interaction-store.ts — kept local to avoid a shared
@@ -36,11 +37,6 @@ function storedToInteraction(row: StoredInteraction): Interaction {
   return {
     id: row.id,
     agentQueueStatus: row.agentQueueStatus,
-    // null = stored without a thread anchor; "" groups it separately —
-    // consumers must not treat "" as "no thread". Revisit if thread grouping
-    // changes (the next task rewires this).
-    threadKey: row.threadKey ?? "",
-    target: row.target as Interaction["target"],
     intent: row.intent as Interaction["intent"],
     author: row.author,
     authorRole: row.authorRole as Interaction["authorRole"],
@@ -68,25 +64,43 @@ function storedToInteraction(row: StoredInteraction): Interaction {
  *  Deriving is pure; use `backfillAnchors` to make the derived ones durable. */
 export async function fetchInteractions(
   changeset: ChangeSet,
-): Promise<{ interactions: Interaction[]; unanchored: Set<string> }> {
+): Promise<{
+  interactions: Array<{ threadKey: string; interaction: Interaction }>;
+  unanchored: Set<string>;
+}> {
   const { interactions } = await getJson<{ interactions: StoredInteraction[] }>(
     `/api/interactions?changesetId=${encodeURIComponent(changeset.id)}`,
   );
-  const rows = interactions.map(storedToInteraction);
   // Which rows arrived incomplete is not recoverable once the missing halves
   // are derived, and `backfillAnchors` needs it to avoid rewriting every row
   // on every load. A row can carry one field and not the other — anything
   // written between the two expand commits does — so the anchor alone can't
   // decide membership.
   const unanchored = new Set(
-    rows.filter((ix) => !ix.anchor || !ix.kind).map((ix) => ix.id),
+    interactions.filter((row) => !row.anchor || !row.kind).map((row) => row.id),
   );
   return {
-    interactions: rows.map((ix) => ({
-      ...ix,
-      anchor: ix.anchor ?? anchorFromInteraction(ix, changeset),
-      kind: ix.kind ?? threadKindFromKey(ix.threadKey),
-    })),
+    interactions: interactions.map((row) => {
+      // null = stored without a thread anchor; "" groups it separately —
+      // consumers must not treat "" as "no thread".
+      const threadKey = row.threadKey ?? "";
+      const ix = storedToInteraction(row);
+      // A stored reply carries the id of what it answers — that is its
+      // anchor. Heads derive a position from the key.
+      const parentId = row.payload.parentId;
+      const derived: Anchor | null =
+        typeof parentId === "string" && parentId.length > 0
+          ? { type: "interaction", interactionId: parentId }
+          : anchorFromInteraction(ix, threadKey, changeset);
+      return {
+        threadKey,
+        interaction: {
+          ...ix,
+          anchor: ix.anchor ?? derived,
+          kind: ix.kind ?? threadKindFromKey(threadKey),
+        },
+      };
+    }),
     unanchored,
   };
 }
@@ -103,17 +117,19 @@ export async function fetchInteractions(
  *  the server is refusing correctly; anything else leaves the row for the next
  *  load to retry. Neither is worth interrupting a review over. */
 export async function backfillAnchors(
-  interactions: Interaction[],
+  interactions: Array<{ threadKey: string; interaction: Interaction }>,
   changeset: ChangeSet,
   unanchored: Set<string>,
 ): Promise<void> {
   const pending = interactions.filter(
-    (ix) => unanchored.has(ix.id) && (ix.anchor || ix.kind),
+    ({ interaction: ix }) => unanchored.has(ix.id) && (ix.anchor || ix.kind),
   );
   const wtPath = changeset.worktreeSource?.worktreePath;
   await Promise.all(
-    pending.map((ix) =>
-      upsertInteraction(ix, changeset, wtPath).catch(() => undefined),
+    pending.map(({ threadKey, interaction }) =>
+      upsertInteraction(interaction, threadKey, changeset, wtPath).catch(
+        () => undefined,
+      ),
     ),
   );
 }
@@ -123,26 +139,39 @@ export async function backfillAnchors(
  *  `worktreePath` is passed when the changeset is worktree-backed, so the
  *  comment is stamped to that worktree at creation — not only on enqueue.
  *
- *  Takes the whole changeset, not just its id, because the anchor is derived
- *  here: this is the one boundary every persisted interaction crosses, so
- *  deriving at the call sites instead would make it forgettable. Null when the
- *  thread key no longer resolves against the diff — better an un-anchored row
- *  than an invented position. */
+ *  `threadKey`, `target`, and `parentId` are storage/wire concerns the domain
+ *  type no longer carries: the key is the thread's id in the store, and the
+ *  other two are derived here from intent and anchor — a response or an
+ *  interaction-anchored row is a reply, a multi-line block anchor a block,
+ *  everything else a line. */
 export async function upsertInteraction(
   interaction: Interaction,
+  threadKey: string,
   changeset: ChangeSet,
   worktreePath?: string,
 ): Promise<void> {
+  const anchor = interaction.anchor ?? null;
+  const target: InteractionTarget =
+    isResponseIntent(interaction.intent) || anchor?.type === "interaction"
+      ? "reply"
+      : anchor?.type === "block" && anchor.lo !== anchor.hi
+        ? "block"
+        : "line";
+  const parentId =
+    anchor?.type === "interaction" ? anchor.interactionId : undefined;
   // Spread sends transient fields like enqueueError over the wire; the server's
   // PAYLOAD_FIELDS allowlist silently drops anything it doesn't recognise, so
   // this is safe and no explicit omission is needed here.
   await postJson<{ ok: true }>("/api/interactions", {
     ...interaction,
+    threadKey,
+    target,
+    ...(parentId ? { parentId } : {}),
     changesetId: changeset.id,
-    anchor: anchorFromInteraction(interaction, changeset),
+    anchor,
     // A kind already on the interaction wins: re-deriving from the key would
     // undo a deliberate change once keys stop carrying one.
-    kind: interaction.kind ?? threadKindFromKey(interaction.threadKey),
+    kind: interaction.kind ?? threadKindFromKey(threadKey),
     ...(worktreePath ? { worktreePath } : {}),
   });
 }

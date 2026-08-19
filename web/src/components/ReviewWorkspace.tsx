@@ -4,11 +4,9 @@ import {
   buildCommentStops,
   changesetCoverage,
   fileCoverage,
-  firstTargetForKey,
   getChangesetReviewToken,
   isAckedByMe,
   isChangesetSignedOff,
-  replyTarget,
   reviewedFilesCount,
   selectAckedNotes,
 } from "../state";
@@ -1213,27 +1211,25 @@ function ReviewWorkspaceInner({
     const createdAt = new Date();
     const interactionId = newReviewerInteractionId();
     const head = state.interactions[key]?.[0];
-    const isFirst = head === undefined;
     const base: Interaction = {
       id: interactionId,
-      threadKey: key,
-      target: isFirst ? firstTargetForKey(key) : replyTarget(),
       intent: "comment",
       author: "you",
       authorRole: "user",
       body,
       createdAt: createdAt.toISOString(),
       ...buildReplyAnchor(key, cs),
-      // A reply points at its thread head — lets the agent channel link the
-      // reply back to the comment (often an agent comment) it answers.
-      ...(head ? { parentId: head.id } : {}),
       ...(activeWorktreeSource ? { agentQueueStatus: "pending" } : {}),
     };
     // Anchor and kind are otherwise derived only at the persist boundary, so
     // a comment added here would have nothing to position from until reload.
+    // A reply anchors to its thread head — what it answers, and what lets the
+    // agent channel link it back to the comment (often an agent comment).
     const interaction: Interaction = {
       ...base,
-      anchor: anchorFromInteraction(base, cs),
+      anchor: head
+        ? { type: "interaction", interactionId: head.id }
+        : anchorFromInteraction(base, key, cs),
       kind: threadKindFromKey(key),
     };
     const addAction = {
@@ -1255,7 +1251,7 @@ function ReviewWorkspaceInner({
     setDraft(null);
     if (activeWorktreeSource) {
       const worktreePath = activeWorktreeSource.worktreePath;
-      upsertInteraction(interaction, cs, worktreePath)
+      upsertInteraction(interaction, key, cs, worktreePath)
         .then(() => enqueueInteraction(interactionId, worktreePath))
         .catch((err: unknown) => {
           console.error("[shippable] enqueue failed:", err);
@@ -1280,7 +1276,7 @@ function ReviewWorkspaceInner({
       interactionId: replyId,
       error: false,
     });
-    upsertInteraction(ix, cs, worktreePath)
+    upsertInteraction(ix, key, cs, worktreePath)
       .then(() => enqueueInteraction(replyId, worktreePath))
       .catch((err: unknown) => {
         console.error("[shippable] retry enqueue failed:", err);

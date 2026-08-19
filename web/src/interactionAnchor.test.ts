@@ -18,9 +18,8 @@ import {
 } from "./types";
 import type { ChangeSet, DiffLine, Interaction } from "./types";
 
-// Step 5 expand phase: derive a primitives Anchor from an interaction that
-// still carries a threadKey. Nothing reads the result yet — the dual-write
-// lands beside threadKey so the migrate phase has something to switch to.
+// The creation shim: derive a primitives Anchor from a legacy thread key
+// while keys are still minted. Every reader positions from the result.
 
 // Index-sensitive: thread keys address hunk lines by position, so the two
 // `user:` tests below name idx 1 and 2. Append, don't insert.
@@ -75,11 +74,11 @@ function changeset(wt: Record<string, unknown> = {}): ChangeSet {
   } as unknown as ChangeSet;
 }
 
+const KEY = userCommentKey("cs1/foo.ts#h1", 1, "c1");
+
 function interaction(overrides: Partial<Interaction> = {}): Interaction {
   return {
     id: "r-1",
-    threadKey: userCommentKey("cs1/foo.ts#h1", 1, "c1"),
-    target: "line",
     intent: "comment",
     author: "you",
     authorRole: "user",
@@ -91,7 +90,7 @@ function interaction(overrides: Partial<Interaction> = {}): Interaction {
 
 describe("anchorFromInteraction", () => {
   it("maps a user line comment to a single-line block at the line's new-side number", () => {
-    const anchor = anchorFromInteraction(interaction(), changeset());
+    const anchor = anchorFromInteraction(interaction(), KEY, changeset());
 
     expect(anchor).toEqual({
       type: "block",
@@ -104,7 +103,8 @@ describe("anchorFromInteraction", () => {
 
   it("anchors a comment on a deleted line to the base sha, at its old-side number", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: userCommentKey("cs1/foo.ts#h1", 2, "c2") }),
+      interaction(),
+      userCommentKey("cs1/foo.ts#h1", 2, "c2"),
       changeset(),
     );
 
@@ -121,7 +121,8 @@ describe("anchorFromInteraction", () => {
   // coordinates. The two spaces only coincide when the hunk starts at line 1.
   it("maps a block range to the file line numbers its hunk indices resolve to", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 3, 4, "c3") }),
+      interaction(),
+      blockCommentKey("cs1/foo.ts#h1", 3, 4, "c3"),
       changeset(),
     );
 
@@ -136,7 +137,8 @@ describe("anchorFromInteraction", () => {
 
   it("anchors a deletion-only range to the base sha, spanning its old-side numbers", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 5, 6, "c4") }),
+      interaction(),
+      blockCommentKey("cs1/foo.ts#h1", 5, 6, "c4"),
       changeset(),
     );
 
@@ -153,7 +155,8 @@ describe("anchorFromInteraction", () => {
   // deleted lines inside it are context rather than part of the span.
   it("spans only the head-side numbers when a range mixes added and deleted lines", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 1, 4, "c5") }),
+      interaction(),
+      blockCommentKey("cs1/foo.ts#h1", 1, 4, "c5"),
       changeset(),
     );
 
@@ -168,7 +171,8 @@ describe("anchorFromInteraction", () => {
 
   it("skips a leading deleted line when the rest of the range is head-side", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 2, 3, "c6") }),
+      interaction(),
+      blockCommentKey("cs1/foo.ts#h1", 2, 3, "c6"),
       changeset(),
     );
 
@@ -186,7 +190,8 @@ describe("anchorFromInteraction", () => {
   // unchanged by definition — always head-side.
   it("passes a file comment's line number through as a single-line block", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: userFileCommentKey("cs1/foo.ts", 400) }),
+      interaction(),
+      userFileCommentKey("cs1/foo.ts", 400),
       changeset(),
     );
 
@@ -201,7 +206,8 @@ describe("anchorFromInteraction", () => {
 
   it("passes a file block's range through untranslated", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: blockFileCommentKey("cs1/foo.ts", 400, 412) }),
+      interaction(),
+      blockFileCommentKey("cs1/foo.ts", 400, 412),
       changeset(),
     );
 
@@ -216,7 +222,8 @@ describe("anchorFromInteraction", () => {
 
   it("returns null when the key names a file this changeset no longer has", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: userFileCommentKey("cs1/gone.ts", 3) }),
+      interaction(),
+      userFileCommentKey("cs1/gone.ts", 3),
       changeset(),
     );
 
@@ -230,6 +237,7 @@ describe("anchorFromInteraction", () => {
   it("anchors to the loaded commit, not the worktree's current HEAD", () => {
     const anchor = anchorFromInteraction(
       interaction(),
+      KEY,
       changeset({
         commitSha: "0ldc0mm1t0000000",
         state: { sha: "headf00d00000000", dirty: false, dirtyHash: null },
@@ -249,6 +257,7 @@ describe("anchorFromInteraction", () => {
   it("never records the dirty sentinel as a committed sha", () => {
     const anchor = anchorFromInteraction(
       interaction(),
+      KEY,
       changeset({ commitSha: "dirty:deadbeefdead" }),
     );
 
@@ -262,10 +271,8 @@ describe("anchorFromInteraction", () => {
   // no payload origin and take the changeset's own.
   it("maps an AI line note to a single-line block at the annotated line", () => {
     const anchor = anchorFromInteraction(
-      interaction({
-        threadKey: lineNoteReplyKey("cs1/foo.ts#h1", 0),
-        authorRole: "ai",
-      }),
+      interaction({ authorRole: "ai" }),
+      lineNoteReplyKey("cs1/foo.ts#h1", 0),
       changeset(),
     );
 
@@ -280,10 +287,8 @@ describe("anchorFromInteraction", () => {
 
   it("anchors an AI note on a deleted line to the base sha", () => {
     const anchor = anchorFromInteraction(
-      interaction({
-        threadKey: lineNoteReplyKey("cs1/foo.ts#h1", 2),
-        authorRole: "ai",
-      }),
+      interaction({ authorRole: "ai" }),
+      lineNoteReplyKey("cs1/foo.ts#h1", 2),
       changeset(),
     );
 
@@ -298,10 +303,8 @@ describe("anchorFromInteraction", () => {
 
   it("spans the whole hunk for a hunk summary", () => {
     const anchor = anchorFromInteraction(
-      interaction({
-        threadKey: hunkSummaryReplyKey("cs1/foo.ts#h1"),
-        authorRole: "ai",
-      }),
+      interaction({ authorRole: "ai" }),
+      hunkSummaryReplyKey("cs1/foo.ts#h1"),
       changeset(),
     );
 
@@ -317,51 +320,24 @@ describe("anchorFromInteraction", () => {
 
   it("returns null when the key names a hunk this changeset no longer has", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: hunkSummaryReplyKey("cs1/foo.ts#gone") }),
+      interaction(),
+      hunkSummaryReplyKey("cs1/foo.ts#gone"),
       changeset(),
     );
 
     expect(anchor).toBeNull();
   });
 
-  it("anchors a reply to the interaction it answers, not to the code", () => {
-    const anchor = anchorFromInteraction(
-      interaction({ id: "r-2", parentId: "r-1" }),
-      changeset(),
-    );
-
-    expect(anchor).toEqual({ type: "interaction", interactionId: "r-1" });
-  });
-
-  // The reply carries the thread head's key today. Anchoring it to the code
-  // would duplicate the head's position and let the two drift apart.
-  it("prefers the parent link over the thread key a reply inherited", () => {
-    const anchor = anchorFromInteraction(
-      interaction({
-        id: "r-2",
-        parentId: "r-1",
-        threadKey: userCommentKey("cs1/foo.ts#h1", 1, "c1"),
-      }),
-      changeset(),
-    );
-
-    expect(anchor).toEqual({ type: "interaction", interactionId: "r-1" });
-  });
-
   it("resolves a reply chain back to the block its thread head sits on", () => {
     const cs = changeset();
-    const head = interaction({ id: "r-1" });
-    const reply = interaction({ id: "r-2", parentId: "r-1" });
-    const nested = interaction({ id: "r-3", parentId: "r-2" });
-
-    const anchors = new Map<string, Anchor>(
-      [head, reply, nested].map((ix) => [ix.id, anchorFromInteraction(ix, cs)!]),
-    );
-
-    // Assert the chain is links, not copies of the head's position — otherwise
-    // resolution would "succeed" without walking anything.
-    expect(anchors.get("r-3")).toEqual({ type: "interaction", interactionId: "r-2" });
-    expect(anchors.get("r-2")).toEqual({ type: "interaction", interactionId: "r-1" });
+    // A reply's anchor is the interaction it answers, set where the reply is
+    // created — links, not copies of the head's position, so resolution has
+    // to actually walk the chain.
+    const anchors = new Map<string, Anchor>([
+      ["r-1", anchorFromInteraction(interaction(), KEY, cs)!],
+      ["r-2", { type: "interaction", interactionId: "r-1" }],
+      ["r-3", { type: "interaction", interactionId: "r-2" }],
+    ]);
 
     const root = resolveRootAnchor(anchors.get("r-3")!, (id) => anchors.get(id));
 
@@ -379,7 +355,7 @@ describe("anchorFromInteraction", () => {
 // coordinates. Switching readers onto anchors needs the inverse mapping.
 describe("hunkLineForAnchor", () => {
   it("resolves a head-side line number back to its hunk index", () => {
-    const anchor = anchorFromInteraction(interaction(), changeset())!;
+    const anchor = anchorFromInteraction(interaction(), KEY, changeset())!;
 
     expect(hunkLineForAnchor(anchor, changeset())).toEqual({
       hunkId: "cs1/foo.ts#h1",
@@ -390,7 +366,8 @@ describe("hunkLineForAnchor", () => {
 
   it("resolves a base-side line number against the old side", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: userCommentKey("cs1/foo.ts#h1", 2, "c2") }),
+      interaction(),
+      userCommentKey("cs1/foo.ts#h1", 2, "c2"),
       changeset(),
     )!;
 
@@ -405,7 +382,8 @@ describe("hunkLineForAnchor", () => {
   // projection and the cursor-line render agree (view.ts:1481).
   it("resolves a range back to both of its hunk indices", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 3, 4, "c3") }),
+      interaction(),
+      blockCommentKey("cs1/foo.ts#h1", 3, 4, "c3"),
       changeset(),
     )!;
 
@@ -421,7 +399,8 @@ describe("hunkLineForAnchor", () => {
   // hunk does not have.
   it("collapses to the high end when lo names no line on this side", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 5, 6, "c4") }),
+      interaction(),
+      blockCommentKey("cs1/foo.ts#h1", 5, 6, "c4"),
       changeset(),
     )!;
 
@@ -475,7 +454,7 @@ describe("hunkLineForAnchor", () => {
     ["a head-side range", blockCommentKey("cs1/foo.ts#h1", 3, 4, "c6"), 4],
   ])("round-trips %s", (_label, threadKey, expectedIdx) => {
     const cs = changeset();
-    const anchor = anchorFromInteraction(interaction({ threadKey }), cs)!;
+    const anchor = anchorFromInteraction(interaction(), threadKey, cs)!;
 
     expect(hunkLineForAnchor(anchor, cs)?.hiIdx).toBe(expectedIdx);
   });
@@ -496,7 +475,8 @@ describe("hunkLineForAnchor without a worktree source", () => {
   it("round-trips a comment on a deleted line", () => {
     const cs = pasted();
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: userCommentKey("cs1/foo.ts#h1", 2, "c2") }),
+      interaction(),
+      userCommentKey("cs1/foo.ts#h1", 2, "c2"),
       cs,
     )!;
 
@@ -511,7 +491,7 @@ describe("hunkLineForAnchor without a worktree source", () => {
   it("resolves a head-side line normally", () => {
     const cs = pasted();
     // newNo 11 is idx 1; oldNo 11 is idx 2. Head wins.
-    const anchor = anchorFromInteraction(interaction(), cs)!;
+    const anchor = anchorFromInteraction(interaction(), KEY, cs)!;
 
     expect(hunkLineForAnchor(anchor, cs)).toEqual({
       hunkId: "cs1/foo.ts#h1",
@@ -532,7 +512,8 @@ describe("dirty origin for rows with no stored context", () => {
 
   it("captures the context window at derive time for an AI note", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: lineNoteReplyKey("cs1/foo.ts#h1", 1), authorRole: "ai" }),
+      interaction({ authorRole: "ai" }),
+      lineNoteReplyKey("cs1/foo.ts#h1", 1),
       dirtyCs(),
     );
 
@@ -547,7 +528,8 @@ describe("dirty origin for rows with no stored context", () => {
 
   it("captures at the high end of a range, where the thread renders", () => {
     const anchor = anchorFromInteraction(
-      interaction({ threadKey: blockCommentKey("cs1/foo.ts#h1", 3, 4, "c1"), authorRole: "ai" }),
+      interaction({ authorRole: "ai" }),
+      blockCommentKey("cs1/foo.ts#h1", 3, 4, "c1"),
       dirtyCs(),
     );
 
@@ -562,11 +544,11 @@ describe("dirty origin for rows with no stored context", () => {
   it("prefers a stored capture over a fresh one", () => {
     const anchor = anchorFromInteraction(
       interaction({
-        threadKey: lineNoteReplyKey("cs1/foo.ts#h1", 1),
         originType: "dirty",
         anchorHash: "storedhash",
         anchorContext: [{ kind: "context", text: "as it was", oldNo: 1, newNo: 1 }],
       }),
+      lineNoteReplyKey("cs1/foo.ts#h1", 1),
       dirtyCs(),
     );
 
@@ -624,7 +606,8 @@ describe("blockAnchorForHunkLines", () => {
   it("agrees with the anchor derived from the equivalent thread key", () => {
     const cs = changeset();
     const viaKey = anchorFromInteraction(
-      interaction({ threadKey: userCommentKey("cs1/foo.ts#h1", 1, "c1") }),
+      interaction(),
+      userCommentKey("cs1/foo.ts#h1", 1, "c1"),
       cs,
     );
     const viaLines = blockAnchorForHunkLines(cs, "cs1/foo.ts#h1", 1, 1);
