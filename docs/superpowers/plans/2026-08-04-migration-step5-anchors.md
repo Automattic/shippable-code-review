@@ -338,11 +338,30 @@ shim — dies with `threadKey` itself), `threadKindFromKey` (kind fallback for
 pre-cutover rows), `reloadChangeset`'s re-key pass, and `selectAckedNotes`'s
 no-changeset branch.
 
-### Next: finish contract
+**Contract is complete** (`f2072dd`, 2026-08-19): `threadKey`, `target`, and
+`parentId` are gone from the domain `Interaction`. The thread's id is the map
+key it is filed under; position and reply-ness live on the anchor. Decisions
+made there:
 
-**Drop the three fields from the domain type** per "Contract needs no data
-migration" above — the DB and `StoredInteraction` keep them; only
-`fetchInteractions` reads them.
+- **The wire still carries all three.** The server requires `target` on POST
+  and the agent queue formats `target`/`parentId` into agent messages, so
+  `upsertInteraction(ix, threadKey, cs)` derives them at the boundary:
+  response intent or interaction anchor → `reply` (+ `parentId` from the
+  anchor), multi-line block anchor → `block`, else `line`. No caller plumbing.
+- **`fetchInteractions` returns `{threadKey, interaction}` pairs** and reads a
+  stored reply's `parentId` into an interaction anchor. `backfillAnchors`
+  takes the pairs.
+- **Reload restamping must skip replies** — their interaction anchor is the
+  link to what they answer. The old `parentId` guard in
+  `anchorFromInteraction` had been doing this silently; the existing reload
+  test caught its loss.
+- Deleted with the fields: the reducer's `isValidInteractionPair` guard (the
+  invalid pair is no longer expressible), `firstTargetForKey`/`replyTarget`,
+  and `isReply`'s target fallback.
+- `server/src/github/pr-load.ts` builds the contracted shape; the thread key
+  rides only as the `prInteractions` record key.
+
+### Next: commit 4 — intent remap
 
 Then commits 4–9: intent remap (and `target`'s removal, see the `target` note),
 role remap + `author_id`, `deriveChangesetId`, changeset-id remap, resolution
