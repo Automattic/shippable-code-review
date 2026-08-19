@@ -706,11 +706,15 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
         (d) => d.interaction.external?.source !== "pr",
       );
 
-      // Merge in the new PR-sourced entries.
+      // Merge in the new PR-sourced entries. pr-load.ts builds them with no
+      // anchor or kind — stamp both here, like every other creation path.
+      const prCs =
+        state.changesets.find((c) => c.id === action.changesetId) ?? null;
       const next: Record<string, Interaction[]> = { ...cleaned };
       for (const [key, list] of Object.entries(action.prInteractions)) {
         if (list.length === 0) continue;
-        next[key] = next[key] ? [...next[key], ...list] : [...list];
+        const stamped = list.map((ix) => stampPosition(ix, prCs));
+        next[key] = next[key] ? [...next[key], ...stamped] : stamped;
       }
       const nextDetached = [...cleanedDetached, ...action.prDetached];
 

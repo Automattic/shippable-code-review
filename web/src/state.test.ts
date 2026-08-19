@@ -2904,6 +2904,29 @@ describe("MERGE_PR_REPLIES", () => {
     expect(viewReplies(next)[key][0].id).toBe("pr-comment:1");
   });
 
+  // pr-load.ts builds these server-side with no anchor — position and kind
+  // have to be stamped on install, like every other creation path, or the
+  // thread renders nowhere once readers stop parsing keys.
+  it("stamps a position and kind on installed PR interactions", () => {
+    const state = initialState([defaultChangeset()]);
+    const key = userCommentKey("cs1/f1#h1", 0, "c1");
+    const next = reducer(state, {
+      type: "MERGE_PR_INTERACTIONS",
+      changesetId: "cs1",
+      prInteractions: mkUserInteractionMap({ [key]: [makePrReply("pr-comment:1")] }),
+      prDetached: [],
+    });
+    const [installed] = next.interactions[key];
+    expect(installed.anchor).toEqual({
+      type: "block",
+      file: "cs1/f1.ts",
+      lo: 1,
+      hi: 1,
+      origin: { type: "committed", sha: "cs1" },
+    });
+    expect(installed.kind).toBe("comment");
+  });
+
   it("preserves user replies on the same key", () => {
     const cs = defaultChangeset();
     const key = userCommentKey("cs1/f1#h1", 0, "c1");
