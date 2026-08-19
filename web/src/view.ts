@@ -19,11 +19,7 @@ import type {
   LineSelection,
   QuizState,
 } from "./types";
-import {
-  lineNoteReplyKey,
-  hunkSummaryReplyKey,
-  parseReplyKey,
-} from "./types";
+import { lineNoteReplyKey, hunkSummaryReplyKey } from "./types";
 import { hunkCoverage, fileCoverage } from "./state";
 import { hunkLineForAnchor } from "./interactionAnchor";
 import type { IngestSignals } from "./interactions";
@@ -226,13 +222,11 @@ export interface BuildDiffViewModelArgs {
  * surface for comments on unchanged lines. Null when the thread belongs to
  * another file, or to a hunk, where it renders inline on its line instead.
  *
- * The anchor decides. Falling back to the key restricts this to `userFile:`
- * threads, which is what it has always taken; an anchored range on unchanged
- * lines now lands here too, having previously rendered nowhere at all.
+ * The anchor decides — a range on unchanged lines lands here too, having
+ * rendered nowhere at all when only `userFile:` keys were read.
  */
 function fileLineOutsideHunks(
   list: Interaction[],
-  threadKey: string,
   file: DiffFile,
   changeset: ChangeSet,
 ): number | null {
@@ -242,9 +236,7 @@ function fileLineOutsideHunks(
     if (anchor.file !== file.path) return null;
     return hunkLineForAnchor(anchor, changeset) ? null : anchor.hi;
   }
-  const parsed = parseReplyKey(threadKey);
-  if (parsed?.kind !== "userFile" || parsed.fileId !== file.id) return null;
-  return parsed.newNo;
+  return null;
 }
 
 /**
@@ -564,26 +556,19 @@ export interface BuildSidebarViewModelArgs {
 
 /**
  * The file a thread belongs to. An anchor names its file outright, so it still
- * answers once the hunk the key was minted against is gone; the key only gets
- * asked when nothing on the thread carries a block anchor. A reply anchors to
+ * answers once the hunk its key was minted against is gone. A reply anchors to
  * the interaction it answers and names no file — the head speaks for the thread.
  */
 function threadFileId(
   list: Interaction[],
-  threadKey: string,
   files: BuildSidebarViewModelArgs["files"],
-  hunkToFile: Map<string, string>,
 ): string | undefined {
   for (const ix of list) {
     const anchor = ix.anchor;
     if (anchor?.type !== "block") continue;
     return files.find((f) => f.path === anchor.file)?.id;
   }
-  const parsed = parseReplyKey(threadKey);
-  if (!parsed) return undefined;
-  return parsed.kind === "userFile" || parsed.kind === "blockFile"
-    ? parsed.fileId
-    : hunkToFile.get(parsed.hunkId);
+  return undefined;
 }
 
 /**
@@ -595,11 +580,9 @@ function buildCommentCounts(
   files: BuildSidebarViewModelArgs["files"],
   interactions: Record<string, Interaction[]>,
 ): Map<string, number> {
-  const hunkToFile = new Map<string, string>();
-  for (const f of files) for (const h of f.hunks) hunkToFile.set(h.id, f.id);
   const counts = new Map<string, number>();
-  for (const [key, list] of Object.entries(interactions)) {
-    const fileId = threadFileId(list, key, files, hunkToFile);
+  for (const list of Object.values(interactions)) {
+    const fileId = threadFileId(list, files);
     if (!fileId) continue;
     // Count user-driven activity: local replies and agent posts.
     const userish = list.filter(
@@ -1366,7 +1349,7 @@ export function buildInspectorViewModel({
   const fileLineThreads: DetachedThreadRowItem[] = [];
   for (const [threadKey, list] of Object.entries(replies)) {
     if (!list || list.length === 0) continue;
-    const lineNo = fileLineOutsideHunks(list, threadKey, file, changeset);
+    const lineNo = fileLineOutsideHunks(list, file, changeset);
     if (lineNo === null) continue;
     const merged = [...list].sort((a, b) =>
       a.createdAt.localeCompare(b.createdAt),
