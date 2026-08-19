@@ -67,6 +67,25 @@ const EMPTY_QUIZ: QuizState = {
   asked: [],
 };
 
+/** Give each fixture entry the anchor the client would derive, reconciling
+ *  its `threadKey` with the key it is filed under. An entry that sets
+ *  `anchor` itself — including to null — keeps what it set. */
+function anchorEach(
+  replies: Record<string, Interaction[]>,
+  cs: ChangeSet,
+): Record<string, Interaction[]> {
+  return Object.fromEntries(
+    Object.entries(replies).map(([key, list]) => [
+      key,
+      list.map((ix) => {
+        if ("anchor" in ix) return ix;
+        const withKey = { ...ix, threadKey: key };
+        return { ...withKey, anchor: anchorFromInteraction(withKey, cs) };
+      }),
+    ]),
+  );
+}
+
 function commentCountByFileId(
   interactions: Record<string, Interaction[]>,
 ): Map<string, number> {
@@ -298,7 +317,7 @@ describe("buildInspectorViewModel userCommentRows", () => {
       cursor,
       symbols: new Map(),
       acked: new Set(),
-      replies,
+      replies: anchorEach(replies, inspectorCs),
       draftingKey: null,
       draftAnchor: null,
     }).userCommentRows;
@@ -391,24 +410,6 @@ describe("buildLineThreadsProjection", () => {
     lineIdx: 0,
   };
 
-  /** Give each fixture entry the anchor the client would derive, reconciling
-   *  its `threadKey` with the key it is filed under. An entry that sets
-   *  `anchor` itself — including to null — keeps what it set. */
-  function anchoredReplies(
-    replies: Record<string, Interaction[]>,
-  ): Record<string, Interaction[]> {
-    return Object.fromEntries(
-      Object.entries(replies).map(([key, list]) => [
-        key,
-        list.map((ix) => {
-          if ("anchor" in ix) return ix;
-          const withKey = { ...ix, threadKey: key };
-          return { ...withKey, anchor: anchorFromInteraction(withKey, projCs) };
-        }),
-      ]),
-    );
-  }
-
   function project(
     replies: Record<string, Interaction[]>,
     signals?: Parameters<typeof buildLineThreadsProjection>[0]["signals"],
@@ -418,7 +419,7 @@ describe("buildLineThreadsProjection", () => {
       changeset: projCs,
       cursor,
       acked: new Set(),
-      replies: anchoredReplies(replies),
+      replies: anchorEach(replies, projCs),
       draftingKey: null,
       draftAnchor: null,
       signals,
@@ -545,24 +546,6 @@ describe("buildLineThreadsProjection", () => {
     expect(row?.isDrafting).toBe(true);
   });
 
-  // A locally-added interaction hasn't crossed the persist boundary that
-  // derives an anchor, so it has none until the next load — the key still
-  // has to answer for it.
-  it("positions a draft with no messages and no anchor from its key", () => {
-    const key = userCommentKey(HUNK_A, 2, "draft");
-    const entries = buildLineThreadsProjection({
-      hunks,
-      changeset: projCs,
-      cursor,
-      acked: new Set(),
-      replies: {},
-      draftingKey: key,
-      draftAnchor: null,
-    });
-    expect(entries.find((e) => e.lineIdx === 2)?.userCommentRows.map((r) => r.isDrafting))
-      .toEqual([true]);
-  });
-
   it("emits two rows when two comment threads share a line", () => {
     const k1 = userCommentKey(HUNK_A, 2, "aaa");
     const k2 = userCommentKey(HUNK_A, 2, "bbb");
@@ -617,7 +600,8 @@ describe("buildLineThreadsProjection", () => {
       acked: new Set(),
       replies: { [draftKey]: [] },
       draftingKey: draftKey,
-      draftAnchor: null,
+      draftAnchor: { type: "block", file: "web/src/state.ts", lo: 10, hi: 10,
+                     origin: { type: "committed", sha: "cs1" } },
     });
     expect(entries).toHaveLength(0);
   });
@@ -629,7 +613,7 @@ describe("buildLineThreadsProjection", () => {
       changeset: projCs,
       cursor,
       acked: new Set(),
-      replies: { [draftKey]: [reply("a")] },
+      replies: anchorEach({ [draftKey]: [reply("a")] }, projCs),
       draftingKey: draftKey,
       draftAnchor: null,
     });
@@ -646,7 +630,8 @@ describe("buildLineThreadsProjection", () => {
       acked: new Set(),
       replies: { [draftKey]: [] },
       draftingKey: draftKey,
-      draftAnchor: null,
+      draftAnchor: { type: "block", file: "web/src/state.ts", lo: 12, hi: 12,
+                     origin: { type: "committed", sha: "cs1" } },
     });
     const line2 = entries.find((e) => e.hunkId === HUNK_A && e.lineIdx === 2);
     expect(line2?.userCommentRows.map((r) => r.threadKey)).toEqual([draftKey]);
@@ -709,7 +694,7 @@ describe("filterActiveLineThreads", () => {
       changeset: projCs,
       cursor,
       acked: new Set(),
-      replies: { [blockKey]: [reply("a")], [lineKey]: [reply("b")] },
+      replies: anchorEach({ [blockKey]: [reply("a")], [lineKey]: [reply("b")] }, projCs),
       draftingKey: null,
       draftAnchor: null,
     });
@@ -744,7 +729,7 @@ describe("filterActiveLineThreads", () => {
       changeset: projCs,
       cursor,
       acked: new Set(),
-      replies: { [lineKey]: [reply("b")] },
+      replies: anchorEach({ [lineKey]: [reply("b")] }, projCs),
       draftingKey: null,
       draftAnchor: null,
     });
@@ -808,9 +793,8 @@ describe("buildDiffViewModel — user-comment glyph", () => {
     return { type: "block", file: "a.ts", lo, hi, origin: { type: "committed", sha: "cs1" } };
   }
 
-  // ── behaviour that predates anchors ──────────────────────────────────────
   it("marks the line a single-line comment sits on", () => {
-    expect(glyphIdxs(at(userCommentKey("f1#h1", 1, "c1"), null))).toEqual([1]);
+    expect(glyphIdxs(at(userCommentKey("f1#h1", 1, "c1"), blockAnchorAt(6, 6)))).toEqual([1]);
   });
 
   it("marks no line for a thread with no messages", () => {
@@ -830,11 +814,12 @@ describe("buildDiffViewModel — user-comment glyph", () => {
   // Pre-existing gap, preserved deliberately: a range comment has never lit a
   // glyph. Worth fixing, but not inside a positioning cutover.
   it("marks no line for a multi-line block comment", () => {
-    expect(glyphIdxs(at(blockCommentKey("f1#h1", 0, 2, "c1"), null))).toEqual([]);
+    expect(glyphIdxs(at(blockCommentKey("f1#h1", 0, 2, "c1"), blockAnchorAt(5, 7)))).toEqual([]);
   });
 
-  it("marks no line for a comment on a hunk this file no longer has", () => {
-    expect(glyphIdxs(at(userCommentKey("gone#h9", 1, "c1"), null))).toEqual([]);
+  // A row whose anchor failed to derive has no position at all.
+  it("marks no line for a comment with no anchor", () => {
+    expect(glyphIdxs(at(userCommentKey("f1#h1", 1, "c1"), null))).toEqual([]);
   });
 
   // ── positioned by anchor ─────────────────────────────────────────────────
