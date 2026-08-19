@@ -158,7 +158,12 @@ function makeInspectorSnapshot(
       acked: new Set(),
       replies: {},
       draftingKey,
-      draftAnchor: null,
+      // The entry point stamps a draft's anchor at creation; a snapshot with
+      // a draftingKey always carries one.
+      draftAnchor: draftingKey
+        ? { type: "block", file: "src/i.ts", lo: 1, hi: 1,
+            origin: { type: "committed", sha: "cs" } }
+        : null,
     }),
     commentCount,
     lineHasAiNote: false,

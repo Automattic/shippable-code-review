@@ -432,7 +432,7 @@ export function buildDiffViewModel({
           if ((list?.length ?? 0) === 0) continue;
           const entries = list as Interaction[];
           if (threadKindOf(entries, k) !== "comment") continue;
-          const span = commentThreadSpan(entries, null, k, changeset);
+          const span = commentThreadSpan(entries, null, changeset);
           if (!span || span.hunkId !== hunk.id) continue;
           if (span.loIdx === span.hiIdx) userCommentLines.add(span.loIdx);
         }
@@ -1151,34 +1151,26 @@ interface HunkSpan {
 }
 
 /**
- * Where a comment thread sits, in hunk coordinates. In order: the anchor on
- * the thread's first interaction; the anchor a draft carries, since a draft
- * has no interaction yet; failing both, the key.
- *
- * The key fallback is still load-bearing — an interaction added locally hasn't
- * been through the persist boundary that derives an anchor, so it has none
- * until the next load. Drop it once the reducer stamps one at creation.
+ * Where a comment thread sits, in hunk coordinates: the anchor on the
+ * thread's first anchored interaction, or the anchor a draft carries, since a
+ * draft has no interaction yet. Every creation path stamps an anchor, so a
+ * thread without one has no position at all.
  */
 function commentThreadSpan(
   list: Interaction[] | undefined,
   draftAnchor: Anchor | null,
-  threadKey: string,
   changeset: ChangeSet,
 ): HunkSpan | null {
   for (const ix of list ?? []) {
     // A reply anchors to the interaction it answers, not to code — it makes no
     // claim about position, so skip past it. A *block* anchor does make one,
-    // and it decides even when it resolves to nothing: the thread's position is
-    // gone, and the key's is no fresher.
+    // and it decides even when it resolves to nothing: the thread's position
+    // is gone.
     if (ix.anchor?.type !== "block") continue;
     return hunkLineForAnchor(ix.anchor, changeset);
   }
   if (draftAnchor) return hunkLineForAnchor(draftAnchor, changeset);
-  const parsed = parseReplyKey(threadKey);
-  if (!parsed || (parsed.kind !== "user" && parsed.kind !== "block")) return null;
-  return parsed.kind === "user"
-    ? { hunkId: parsed.hunkId, loIdx: parsed.lineIdx, hiIdx: parsed.lineIdx }
-    : { hunkId: parsed.hunkId, loIdx: parsed.lo, hiIdx: parsed.hi };
+  return null;
 }
 
 export function buildInspectorViewModel({
@@ -1255,7 +1247,7 @@ export function buildInspectorViewModel({
   // "+ comment" CTA collapses into a composer. Block/line drafts with
   // messages, or drafts on other lines, are ordinary threads below.
   const draftSpan = draftingKey
-    ? commentThreadSpan(replies[draftingKey], draftAnchor, draftingKey, changeset)
+    ? commentThreadSpan(replies[draftingKey], draftAnchor, changeset)
     : null;
   const isNewCommentDraft =
     !!draftingKey &&
@@ -1282,7 +1274,6 @@ export function buildInspectorViewModel({
     const span = commentThreadSpan(
       replies[key],
       key === draftingKey ? draftAnchor : null,
-      key,
       changeset,
     );
     if (!span || span.hunkId !== hunk.id) continue;
@@ -1533,7 +1524,7 @@ export function buildLineThreadsProjection({
   // row — including it here would render a stray empty card. Mirrors
   // `buildInspectorViewModel`'s `isNewCommentDraft` exclusion.
   const draftSpan = draftingKey
-    ? commentThreadSpan(replies[draftingKey], draftAnchor, draftingKey, changeset)
+    ? commentThreadSpan(replies[draftingKey], draftAnchor, changeset)
     : null;
   const isNewCommentDraft =
     !!draftingKey &&
@@ -1549,7 +1540,6 @@ export function buildLineThreadsProjection({
     const span = commentThreadSpan(
       replies[key],
       key === draftingKey ? draftAnchor : null,
-      key,
       changeset,
     );
     if (!span) continue;
