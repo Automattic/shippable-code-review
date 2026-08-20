@@ -9,7 +9,7 @@ The local state model for an in-progress review session.
   "I have been here"; file/changeset sign-off means "I am explicitly willing
   to mark this scope reviewed." Those are different signals on purpose.
 - Tracks dismissed guide suggestions, expand levels, and block selection.
-- Stores every per-author signal — user replies, AI notes, teammate verdicts, agent responses, acks — as `Interaction`s in `state.interactions: Record<threadKey, Interaction[]>`. See `docs/architecture.md § Review interactions`.
+- Stores every per-author signal — human comments and replies, AI notes, agent responses, acknowledge toggles — as `Interaction`s in `state.interactions: Record<threadId, Interaction[]>`. The key is an opaque thread id; position rides each interaction's `anchor`. See `docs/architecture.md § Review interactions`.
 - Review progress (read lines, file sign-offs, changeset sign-offs) is
   server-owned as of migration step 2: gestures write through
   `/api/progress/*` (`useProgressSync`), changeset load overlays the

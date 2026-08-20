@@ -66,7 +66,7 @@ graph TB
         GHIN["GitHub re-pull<br/><i>sentinel-tagged inbound</i>"]:::wire
     end
 
-    Store["<b>state.interactions</b><br/>Record&lt;threadKey, Interaction[]&gt;<br/><br/>+ detachedInteractions<br/>+ interactionsRevision (monotonic counter)"]:::store
+    Store["<b>state.interactions</b><br/>Record&lt;threadId, Interaction[]&gt;<br/><br/>+ detachedInteractions<br/>+ interactionsRevision (monotonic counter)"]:::store
 
     Seam["<b>selectInteractions(state)</b><br/>—— the only read seam ——<br/><br/>{ all, byIntent, byThreadKey, threads }<br/>thread.{ currentAsk, originalAsk, currentResponse }<br/><br/><i>memo: (changesetId, interactionsRevision)</i>"]:::seam
 
@@ -102,7 +102,7 @@ graph TB
 ```
 
 Key invariants:
-- **One store.** `state.interactions: Record<threadKey, Interaction[]>` is canonical for the active session. `DiffLine`/`Hunk` carry no annotation fields; ingest pipelines emit Interactions at load time.
+- **One store.** `state.interactions: Record<threadId, Interaction[]>` is canonical for the active session. The map key is an opaque thread id (a legacy `threadKey` string simply *is* that id — it is never parsed); position lives on each interaction's `anchor`, and what a thread is lives in `kind`. `DiffLine`/`Hunk` carry no annotation fields; ingest pipelines emit Interactions at load time.
 - **Server DB is the persistence layer.** All interactions — user, AI, teammate, agent — persist to the server-owned SQLite `interactions` table. The client upserts ingest-produced interactions on changeset load, then GETs the full set back from `/api/interactions?changesetId=…`. There is no `localStorage` fallback; a DB-unavailable condition hard-fails boot. Persistence is upsert-by-id; every producer supplies a stable id.
 - **One seam.** Every consumer — diff glyphs, sidebar count, inbox, agent wire, GitHub push — reads through `selectInteractions`. There is no second read path.
 - **Memo invalidation.** `interactionsRevision` increments on every reducer write to `state.interactions`. The seam memoises on `(changesetId, interactionsRevision)`.
@@ -118,72 +118,61 @@ graph LR
     classDef role fill:#fef08a,stroke:#a16207,color:#1f2937
     classDef target fill:#fed7aa,stroke:#c2410c,color:#1f2937
 
-    IX["<b>Interaction</b><br/>id · threadKey · target · intent<br/>author · authorRole · body · createdAt<br/>(anchor* · external? · runRecipe? · enqueue*)"]:::header
+    IX["<b>Interaction</b><br/>id · intent · kind<br/>author · authorRole · body · createdAt<br/>anchor · (external? · runRecipe? · enqueue*)"]:::header
 
-    subgraph ASKS["AskIntent — heads of threads + ask restates"]
+    subgraph ASKS["AskIntent — heads of threads"]
         A1["comment"]:::ask
         A2["question"]:::ask
-        A3["request"]:::ask
         A4["blocker"]:::ask
     end
 
     subgraph RESPS["ResponseIntent — replies only, never on code"]
-        R1["ack"]:::resp
-        R2["unack"]:::resp
         R3["accept"]:::resp
         R4["reject"]:::resp
+        R5["respond"]:::resp
     end
 
     subgraph ROLES["authorRole"]
-        RL1["user"]:::role
+        RL1["human"]:::role
         RL2["ai"]:::role
-        RL3["teammate"]:::role
-        RL4["agent"]:::role
     end
 
-    subgraph TARGETS["target — what the interaction attaches to"]
-        T1["line"]:::target
-        T2["block"]:::target
-        T3["reply-to-ai-note"]:::target
-        T4["reply-to-hunk-summary"]:::target
-        T5["reply-to-teammate"]:::target
-        T6["reply-to-user"]:::target
-        T7["reply-to-agent"]:::target
+    subgraph ANCHORS["anchor — what the interaction attaches to"]
+        T1["block (file · lo..hi · origin)"]:::target
+        T2["interaction (parent id)"]:::target
     end
 
     IX -.->|intent| ASKS
     IX -.->|intent| RESPS
     IX -.->|authorRole| ROLES
-    IX -.->|target| TARGETS
+    IX -.->|anchor| ANCHORS
 
     style ASKS fill:#f5f3ff
     style RESPS fill:#f0fdf4
     style ROLES fill:#fefce8
-    style TARGETS fill:#fff7ed
+    style ANCHORS fill:#fff7ed
 ```
 
-**Validity rule.** `target ∈ {line, block}` allows asks only — response intents on code are a category error (nothing to respond to). Every `reply-to-*` target allows any intent. Validation lives in three seams: the composer hides invalid combinations, the `ADD_INTERACTION` reducer rejects them, and `server/src/index.ts` rejects malformed wire payloads.
+**Validity rule.** Asks root on code — a `block` anchor; responses root on the interaction they answer — an `interaction` anchor. `accept`/`reject` are the typed verdict record; `respond` is the neutral reply (an answer, "fixed, look again", the acknowledge toggle's withdrawal). The wire still carries `target`/`parentId`/`threadKey` for the server and agent envelope; `upsertInteraction` derives them at the boundary from intent + anchor — no caller supplies them.
 
 ### Thread derivations
 
 Every thread has three derived states the seam computes on read:
 
 - **`originalAsk`** = `thread[0].intent` (always an ask; responses can't start threads).
-- **`currentAsk`** = intent of the latest ask-intent entry. Diverges from `originalAsk` when the thread evolves (e.g. `comment` → `request` via a body-less restate).
-- **`currentResponse`** = thread-level rollup of the latest non-cancelled response per author. `unack` cancels that author's prior `ack` and drops them out of the rollup; the surviving latest across all authors wins.
+- **`currentAsk`** = intent of the latest ask-intent entry.
+- **`currentResponse`** = thread-level rollup of the latest verdict per author. A `respond` withdraws its author's earlier verdict without rendering a new one; the surviving latest verdict across all authors wins.
+- **`threadResolution`** = the forcing function. A thread rooted in a `blocker` — or in any AI finding — is unresolved until a verdict reply exists (`respond` never resolves it); a `question` resolves by being answered; a human comment thread carries no resolution pressure. `n`/`N` skip resolved threads, and the StatusBar counts unresolved ones, holding the sign-off nudge until they reach zero.
 
-Together these answer "is this thread resolved?" without the consumer needing to walk the history.
+### Thread identity
 
-### Thread-key conventions
-
-Thread keys carry topology (where in the diff) but **not** intent or authorRole — those are per-Interaction fields. Same conventions as today:
-
-- `note:<hunkId>:<lineIdx>` — AI per-line annotation thread.
-- `hunkSummary:<hunkId>` — AI per-hunk synthesis thread.
-- `teammate:<hunkId>` — teammate review thread.
-- `user:<hunkId>:<lineIdx>` — fresh user-started line thread.
-- `block:<hunkId>:<lo>-<hi>` — user-started block thread.
-- `reply-to-agent` target uses the parent's threadKey (agent responses share their parent's thread).
+The store key is an opaque thread id, minted at draft time (`mintCommentId`).
+Nothing parses it: position comes from anchors, reply-ness from the
+`interaction` anchor, and what a thread *is* from `kind`
+(`annotation | summary | comment`) — an AI annotation and a human comment on
+the same line anchor identically, which is why kind is its own field. Legacy
+`note:`/`user:`/`block:`-style keys survive as plain ids; `fetchInteractions`
+derives anchor and kind for rows written before the cutover.
 
 ### Thread rendering — panel vs inline
 
@@ -203,8 +192,8 @@ via `SettingsModal`, a topbar action, and the `i` keybind.
 ### Wire envelope (agent ↔ shippable)
 
 ```xml
-<interaction id="cmt_3f7a91" target="block" intent="request"
-             author="@romina" authorRole="user"
+<interaction id="cmt_3f7a91" target="block" intent="comment"
+             author="@romina" authorRole="human"
              file="server/src/queue.ts" lines="72-79"
              htmlUrl="..."?>
   <!-- body -->
