@@ -503,11 +503,35 @@ rule.
 - **Browser pass** (dev server required; the sandbox can't bind ports): the
   AI-note path that went live at the role remap, and the resolution
   behaviour — the plan wants both exercised in the app, not only in tests.
+  Checklist below.
 - **Socket suites** (nine files, `listen EPERM` in the sandbox): re-run
   outside it against the post-`f2072dd` commits — they carry the updated
-  vocabulary and expectations.
+  vocabulary and expectations:
+  `cd server && npx vitest run src/index.test.ts src/identity-flow.test.ts src/mcp-status.test.ts src/auth/endpoints.test.ts src/changeset-persist-flow.test.ts src/db/interaction-endpoints.test.ts src/progress-endpoints.test.ts src/progress-flow.test.ts src/stats/endpoints.test.ts`
 - The step's pile items that were never this branch's work: v8 seed bridge
   removal (blocked), recents off embedded ChangeSets, prompts table.
+
+### Browser pass checklist
+
+With `npm run dev` (web) + the server running, on a worktree changeset that
+has AI annotations:
+
+1. **Annotations render** — AI notes appear at their lines with the right
+   severity glyph (blocker !, question ?, comment i). This is
+   `selectIngestSignals` live under the collapsed `ai` role.
+2. **An agent reply never becomes the annotation** — post a reply through
+   the MCP tool (or the reply composer) into a note thread; the note stays
+   the note, the reply renders in the thread below it.
+3. **The acknowledge toggle** — `a` on a note shows ✓ acked and the note
+   drops out of the `n`/`N` walk; `a` again reopens it and the stop comes
+   back. The stored pair is `accept` then `respond` (check the DB or the
+   thread, not just the glyph).
+4. **Unresolved count** — with unacked notes present, the StatusBar shows
+   "N unresolved"; at full read coverage the hint points at n/N instead of
+   nudging ⇧S; acking everything flips the hint to the ⇧S nudge.
+5. **A reply carries `respond`** — reply to a comment thread; the reply row
+   renders with the ↩ glyph, and a fresh thread's first message stays a
+   `comment`.
 
 ### Still to exercise in a browser
 
