@@ -58,3 +58,13 @@ export function isReply(ix: Interaction): boolean {
   if (isResponseIntent(ix.intent)) return true;
   return ix.anchor?.type === "interaction";
 }
+
+/**
+ * The ingest-derived head of an annotation or summary thread — the row the
+ * static AI pipeline wrote. The dialogue agent shares the "ai" role, so role
+ * alone can't tell them apart; the ingest head is the one non-reply row on a
+ * thread of ingest kind.
+ */
+export function isIngestHead(ix: Interaction): boolean {
+  return (ix.kind === "annotation" || ix.kind === "summary") && !isReply(ix);
+}

@@ -21,7 +21,7 @@ function delivered(over: Partial<DeliveredInteraction> = {}): DeliveredInteracti
     target: "line",
     intent: "comment",
     author: "you",
-    authorRole: "user",
+    authorRole: "human",
     file: "server/src/index.ts",
     lines: "118",
     body: "the body of the comment",

@@ -577,11 +577,11 @@ export type ResponseIntent = "accept" | "reject" | "respond";
 
 export type InteractionIntent = AskIntent | ResponseIntent;
 
-/** Category of actor. `user` covers everyone human (local reviewer,
+/** Category of actor. `human` covers everyone human (local reviewer,
  *  PR-imported reviewers); the specific provenance lives in `author`
- *  (display name). `ai` is the static annotation pipeline; `agent` is the
- *  live dialogue agent. */
-export type InteractionAuthorRole = "user" | "ai" | "agent";
+ *  (display name). `ai` covers both the static annotation pipeline and the
+ *  live dialogue agent — one AI role, per the v1 vocabulary. */
+export type InteractionAuthorRole = "human" | "ai";
 
 /** What a thread *is*: an AI line annotation, an AI hunk summary, or a human
  *  comment. Carried by the `threadKey` prefix until the cutover; a field of
@@ -594,9 +594,9 @@ export type Confidence = "low" | "medium" | "high";
 
 /**
  * The unified primitive. One shape for every reviewer signal. The author
- * dimension is encoded in `authorRole`; the role determines persistence
- * behaviour (`authorRole !== "user"` entries are stripped on persist and
- * regenerated from ingest on reload).
+ * dimension is encoded in `authorRole`; ingest-derived entries (annotation
+ * and summary heads) are stripped on persist and regenerated from ingest on
+ * reload.
  */
 export interface Interaction {
   id: string;

@@ -61,7 +61,7 @@ function mkUserInteraction(
     id: literal.id,
     intent: "comment",
     author: literal.author,
-    authorRole: "user",
+    authorRole: "human",
     body: literal.body,
     createdAt: literal.createdAt,
     agentQueueStatus: literal.agentQueueStatus,
@@ -147,13 +147,13 @@ function viewReplies(s: ReviewState): Record<string, LegacyReply[]> {
     const agentReplies: LegacyAgentReply[] = [];
     for (const ix of list) {
       if (
-        ix.authorRole === "user" &&
+        ix.authorRole === "human" &&
         (ix.intent === "comment" ||
           ix.intent === "question" ||
           ix.intent === "blocker")
       ) {
         userReplies.push(legacyReplyFromInteraction(ix));
-      } else if (ix.authorRole === "agent") {
+      } else if (ix.authorRole === "ai") {
         agentReplies.push(legacyAgentReplyFromInteraction(ix));
       }
     }
@@ -168,7 +168,7 @@ function viewReplies(s: ReviewState): Record<string, LegacyReply[]> {
 function viewDetached(s: ReviewState): LegacyDetached[] {
   const out: LegacyDetached[] = [];
   for (const d of s.detachedInteractions) {
-    if (d.interaction.authorRole !== "user") continue;
+    if (d.interaction.authorRole !== "human") continue;
     out.push({
       reply: legacyReplyFromInteraction(d.interaction),
       threadKey: d.threadKey,
@@ -1646,7 +1646,7 @@ describe("TOGGLE_ACK", () => {
           id: "ack1",
           intent: "accept",
           author: "you",
-          authorRole: "user",
+          authorRole: "human",
           body: "",
           createdAt: "2026-04-30T00:00:00.000Z",
           kind: "annotation",
@@ -1669,7 +1669,7 @@ describe("TOGGLE_ACK", () => {
           id: "ack1",
           intent: "accept",
           author: "you",
-          authorRole: "user",
+          authorRole: "human",
           body: "",
           createdAt: "2026-04-30T00:00:00.000Z",
           kind: "annotation",
@@ -1887,7 +1887,7 @@ describe("MERGE_AGENT_REPLIES", () => {
       body: args.body,
       intent,
       author: "agent",
-      authorRole: "agent",
+      authorRole: "ai",
       target: "reply",
       postedAt: args.postedAt,
     };
@@ -2110,7 +2110,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
       body: args.body ?? `b-${args.id}`,
       intent: args.intent ?? "comment",
       author: "agent",
-      authorRole: "agent",
+      authorRole: "ai",
       target: args.target ?? (args.lines.includes("-") ? "block" : "line"),
       postedAt: args.postedAt ?? "2026-04-30T00:01:00Z",
       rationale: args.rationale,
@@ -2135,7 +2135,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
     expect(merged.interactions[key]).toHaveLength(1);
     expect(merged.interactions[key][0]).toMatchObject({
       id: "ag_1",
-      authorRole: "agent",
+      authorRole: "ai",
     });
   });
 
@@ -2166,7 +2166,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
     });
     expect(merged.detachedInteractions).toHaveLength(1);
     expect(merged.detachedInteractions[0].interaction.id).toBe("ag_3");
-    expect(merged.detachedInteractions[0].interaction.authorRole).toBe("agent");
+    expect(merged.detachedInteractions[0].interaction.authorRole).toBe("ai");
   });
 
   it("places top-level entries whose line is outside any hunk into detachedInteractions", () => {
@@ -2210,7 +2210,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
     });
     expect(merged.interactions[keys[0]][0]).toMatchObject({
       id: "ag_fl",
-      authorRole: "agent",
+      authorRole: "ai",
       anchorPath: "src/foo.ts",
       anchorLineNo: 2,
     });

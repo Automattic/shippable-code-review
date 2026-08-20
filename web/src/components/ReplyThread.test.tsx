@@ -13,7 +13,7 @@ function userIx(over: Partial<Interaction> = {}): Interaction {
     id: "r1",
     intent: "comment",
     author: "you",
-    authorRole: "user",
+    authorRole: "human",
     body: "hello",
     createdAt: "2026-05-06T12:34:56.000Z",
     ...over,
@@ -25,7 +25,7 @@ function agentIx(over: Partial<Interaction> = {}): Interaction {
     id: "ar1",
     intent: "accept",
     author: "agent",
-    authorRole: "agent",
+    authorRole: "ai",
     body: "fixed it",
     createdAt: "2026-05-06T12:35:01.000Z",
     ...over,
@@ -38,7 +38,7 @@ function delivered(id: string, deliveredAt: string): DeliveredInteraction {
     target: "line",
     intent: "comment",
     author: "you",
-    authorRole: "user",
+    authorRole: "human",
     file: "f.ts",
     lines: "1",
     body: "b",
@@ -552,7 +552,7 @@ function replyIx(over: Partial<Interaction> = {}): Interaction {
     id: "rep1",
     intent: "comment",
     author: "you",
-    authorRole: "user",
+    authorRole: "human",
     body: "a reply",
     createdAt: "2026-05-06T12:40:00.000Z",
     anchor: { type: "interaction", interactionId: "r1" },
@@ -576,6 +576,49 @@ function renderThread(interactions: Interaction[]) {
     />,
   );
 }
+
+describe("ReplyThread — ingest heads on annotation threads", () => {
+  // The Inspector card already shows the AI note; the thread must not render
+  // it twice. The dialogue agent shares the "ai" role now, so the filter has
+  // to drop the ingest head specifically — never the agent's dialogue rows.
+  it("hides the ingest head but keeps an agent's dialogue reply", () => {
+    const head = userIx({
+      id: "note1",
+      author: "ai",
+      authorRole: "ai",
+      kind: "annotation",
+      body: "possible leak",
+    });
+    const reply = agentIx({
+      id: "ar9",
+      intent: "respond",
+      kind: "annotation",
+      body: "on it",
+    });
+    const { container } = renderThread([head, reply]);
+    expect(container.textContent).not.toContain("possible leak");
+    expect(container.textContent).toContain("on it");
+  });
+
+  it("keeps the user's replies on an annotation thread", () => {
+    const head = userIx({
+      id: "note1",
+      author: "ai",
+      authorRole: "ai",
+      kind: "annotation",
+      body: "possible leak",
+    });
+    const reply = userIx({
+      id: "u9",
+      intent: "respond",
+      kind: "annotation",
+      body: "good catch",
+    });
+    const { container } = renderThread([head, reply]);
+    expect(container.textContent).not.toContain("possible leak");
+    expect(container.textContent).toContain("good catch");
+  });
+});
 
 describe("ReplyThread — two-level thread layout (user comment head + nested replies)", () => {
   // The head interaction (target: "line") is the user's comment. It must render
@@ -649,7 +692,7 @@ describe("ReplyThread — two-level thread layout (user comment head + nested re
     // An AI note head is filtered out by rows; only reply entries remain.
     const noteReply = replyIx({
       id: "rep1",
-      authorRole: "user",
+      authorRole: "human",
       body: "a follow-up",
     });
 

@@ -52,7 +52,7 @@ function makeInteraction(overrides: Record<string, unknown> = {}) {
     target: "line",
     intent: "comment",
     author: "romina",
-    authorRole: "user",
+    authorRole: "human",
     body: "looks good",
     ...overrides,
   };
@@ -65,7 +65,7 @@ function legacyRow(overrides: Partial<StoredInteraction> = {}): StoredInteractio
     target: "line",
     intent: "comment",
     author: "legacy",
-    authorRole: "user",
+    authorRole: "human",
     body: "pre-migration row",
     createdAt: new Date().toISOString(),
     changesetId: "cs-e2e",

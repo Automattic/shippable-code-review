@@ -112,7 +112,7 @@ function richViewModel(): InspectorViewModel {
             id: "r1",
             intent: "comment",
             author: "you",
-            authorRole: "user",
+            authorRole: "human",
             body: "Why this branch?",
             createdAt: "2026-05-01T00:00:00Z",
           },

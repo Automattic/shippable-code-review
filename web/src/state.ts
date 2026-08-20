@@ -37,7 +37,7 @@ import {
 } from "./anchor";
 import { enrichWithFileContent } from "./expandContext";
 import { newReviewerInteractionId } from "./interactions";
-import { threadKindFromKey, threadKindOf } from "./interactionKind";
+import { isIngestHead, threadKindFromKey, threadKindOf } from "./interactionKind";
 import { anchorFromInteraction, hunkLineForAnchor } from "./interactionAnchor";
 import { pickNextForFile, pickNextForChangeset } from "./quiz";
 import { fromFileRanges, type FileRanges, type Range } from "./readLineRanges";
@@ -63,7 +63,7 @@ export type PolledAgentReply =
       body: string;
       intent: "accept" | "reject" | "respond";
       author: string;
-      authorRole: "agent";
+      authorRole: "ai";
       target: InteractionTarget;
       postedAt: string;
     }
@@ -76,7 +76,7 @@ export type PolledAgentReply =
       body: string;
       intent: "comment" | "question" | "blocker";
       author: string;
-      authorRole: "agent";
+      authorRole: "ai";
       target: "line" | "block";
       postedAt: string;
       /** Structured fields, present only when the agent supplied them. */
@@ -470,7 +470,7 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
           id: newReviewerInteractionId(),
           intent: nextIntent,
           author,
-          authorRole: "user",
+          authorRole: "human",
           body: "",
           createdAt: new Date().toISOString(),
         },
@@ -1348,7 +1348,7 @@ function applyCursor(
 
 /**
  * Translate polled agent responses into top-level Interactions with
- * `authorRole: "agent"`. Reply-shaped entries key against the user
+ * `authorRole: "ai"`. Reply-shaped entries key against the user
  * Interaction whose `id` matches `parentId` (the client-authoritative id
  * the agent saw). Idempotent: existing agent Interactions update in place;
  * new ids append on the same thread.
@@ -1413,7 +1413,7 @@ function mergeAgentInteractions(
             id: p.id,
             intent: p.intent,
             author: p.author,
-            authorRole: "agent",
+            authorRole: "ai",
             body: p.body,
             createdAt: p.postedAt,
           },
@@ -1458,7 +1458,7 @@ function mergeAgentInteractions(
             id: p.id,
             intent: p.intent,
             author: p.author,
-            authorRole: "agent",
+            authorRole: "ai",
             body: p.body,
             createdAt: p.postedAt,
             ...structured,
@@ -1479,7 +1479,7 @@ function mergeAgentInteractions(
             id: p.id,
             intent: p.intent,
             author: p.author,
-            authorRole: "agent",
+            authorRole: "ai",
             body: p.body,
             createdAt: p.postedAt,
             anchorPath: p.file,
@@ -1501,7 +1501,7 @@ function mergeAgentInteractions(
         id: p.id,
         intent: p.intent,
         author: p.author,
-        authorRole: "agent",
+        authorRole: "ai",
         body: p.body,
         createdAt: p.postedAt,
         anchorPath: p.file,
@@ -1661,11 +1661,14 @@ function reconcileAgentInteractions(
   }
   if (!changed) return existing;
   // Preserve non-agent interactions in original order; sort agent entries
-  // by createdAt to keep the polled batch deterministic.
+  // by createdAt to keep the polled batch deterministic. An agent row is an
+  // AI row that isn't the thread's ingest-derived head.
+  const isAgentRow = (ix: Interaction) =>
+    ix.authorRole === "ai" && !isIngestHead(ix);
   const agents = Array.from(byId.values())
-    .filter((ix) => ix.authorRole === "agent")
+    .filter(isAgentRow)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const nonAgents = existing.filter((ix) => ix.authorRole !== "agent");
+  const nonAgents = existing.filter((ix) => !isAgentRow(ix));
   return [...nonAgents, ...agents];
 }
 
@@ -1896,7 +1899,7 @@ export function ackedNotesToInteractions(
       id: `acked:${threadKey}:${user}`,
       intent: "accept",
       author: user,
-      authorRole: "user",
+      authorRole: "human",
       body: "",
       // Slightly after the seam's INGEST_TIMESTAMP so the ack sorts after
       // the AI note it responds to, but before any real user activity.

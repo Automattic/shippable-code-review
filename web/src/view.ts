@@ -23,7 +23,7 @@ import { lineNoteReplyKey, hunkSummaryReplyKey } from "./types";
 import { hunkCoverage, fileCoverage } from "./state";
 import { hunkLineForAnchor } from "./interactionAnchor";
 import type { IngestSignals } from "./interactions";
-import { threadKindOf } from "./interactionKind";
+import { isReply, threadKindOf } from "./interactionKind";
 import { anchorIsBaseSide } from "./interactionAnchor";
 import type { GuideSuggestion } from "./guide";
 import type { SymbolIndex } from "./symbols";
@@ -584,9 +584,12 @@ function buildCommentCounts(
   for (const list of Object.values(interactions)) {
     const fileId = threadFileId(list, files);
     if (!fileId) continue;
-    // Count user-driven activity: local replies and agent posts.
-    const userish = list.filter(
-      (ix) => ix.authorRole === "agent" || ix.authorRole === "user",
+    // Count user-driven activity: local replies and agent posts — everything
+    // except the ingest-derived head an annotation or summary thread starts
+    // with (on those threads, every other row is a reply).
+    const kind = list.find((ix) => ix.kind)?.kind;
+    const userish = (
+      kind === "annotation" || kind === "summary" ? list.filter(isReply) : list
     ).length;
     if (userish === 0) continue;
     counts.set(fileId, (counts.get(fileId) ?? 0) + userish);

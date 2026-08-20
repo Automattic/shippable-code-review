@@ -65,7 +65,7 @@ function userInteraction(
     id: literal.id,
     intent: "comment",
     author: literal.author,
-    authorRole: "user",
+    authorRole: "human",
     body: literal.body,
     createdAt: literal.createdAt,
     agentQueueStatus: literal.agentQueueStatus,
@@ -95,7 +95,7 @@ function agentInteraction(
     id: literal.id,
     intent,
     author: literal.agentLabel ?? "agent",
-    authorRole: "agent",
+    authorRole: "ai",
     body: literal.body,
     createdAt: literal.postedAt,
   };
@@ -371,8 +371,27 @@ describe("selectInteractions — AI annotations", () => {
     expect(thread[0].authorRole).toBe("ai");
     expect(thread[1].intent).toBe("accept");
     expect(isReply(thread[1])).toBe(true);
-    expect(thread[1].authorRole).toBe("user");
+    expect(thread[1].authorRole).toBe("human");
     expect(thread[1].body).toBe("");
+  });
+
+  // The dialogue agent shares the "ai" role with the ingest pipeline now. A
+  // reply of the agent's sitting on an annotation thread whose head hasn't
+  // been regenerated must not be mistaken for the annotation itself.
+  it("an agent reply alone on an annotation thread renders no annotation", () => {
+    const hunk = makeHunk(HUNK_ID, 3);
+    const cs = makeChangeset("cs1", [makeFile("cs1/f1", [hunk])]);
+    const key = lineNoteReplyKey(HUNK_ID, 1);
+    const reply: Interaction = {
+      id: "a-1",
+      intent: "respond",
+      author: "agent",
+      authorRole: "ai",
+      body: "on it",
+      createdAt: "2026-05-06T10:00:00Z",
+    };
+    const state = initialState([cs], withAnchors({ [key]: [reply] }, cs));
+    expect(selectIngestSignals(state).aiNoteByLine).toEqual({});
   });
 });
 
@@ -424,7 +443,7 @@ describe("selectInteractions — user replies", () => {
     const [ai, user] = thread;
     expect(ai.authorRole).toBe("ai");
     expect(isReply(user)).toBe(true);
-    expect(user.authorRole).toBe("user");
+    expect(user.authorRole).toBe("human");
   });
 
   it("projects a user-started thread head as a head, not a reply", () => {
@@ -435,7 +454,7 @@ describe("selectInteractions — user replies", () => {
     });
     const [ix] = selectInteractions(state).all;
     expect(isReply(ix)).toBe(false);
-    expect(ix.authorRole).toBe("user");
+    expect(ix.authorRole).toBe("human");
   });
 
   it("projects subsequent replies on a user thread as reply", () => {
@@ -507,7 +526,7 @@ describe("selectInteractions — agent replies", () => {
       ],
     });
     const thread = selectInteractions(state).byThreadKey[key];
-    const agent = thread.find((ix) => ix.authorRole === "agent");
+    const agent = thread.find((ix) => ix.authorRole === "ai");
     expect(agent?.intent).toBe("accept");
     expect(agent && isReply(agent)).toBe(true);
   });
@@ -529,7 +548,7 @@ describe("selectInteractions — agent replies", () => {
         },
       ],
     });
-    const agents = selectInteractions(state).all.filter((ix) => ix.authorRole === "agent");
+    const agents = selectInteractions(state).all.filter((ix) => ix.authorRole === "ai");
     expect(agents.map((a) => a.intent)).toEqual(["reject", "respond"]);
   });
 });
@@ -777,7 +796,7 @@ describe("selectIngestSignals", () => {
             kind: "annotation",
             intent: "accept",
             author: "you",
-            authorRole: "user",
+            authorRole: "human",
             body: "",
             createdAt: "2026-01-02T00:00:00.000Z",
           },

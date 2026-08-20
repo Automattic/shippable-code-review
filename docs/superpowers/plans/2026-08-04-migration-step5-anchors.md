@@ -401,11 +401,39 @@ schema migration is **v9**, not the v7 the plan predicted: expand took v7
   respond`; tool descriptions updated (respond = an answer or anything with
   no commitment either way; comment absorbs the non-blocking change request).
 
-### Next: commit 5 — role remap + `author_id` backfill
+**Commit 5 (role remap + `author_id`) is complete** (2026-08-20). One role
+vocabulary — `human | ai` — across web, server, and the DB, via the **v10**
+migration. Decisions made here:
 
-Then commits 5–9: role remap + `author_id`, `deriveChangesetId`, changeset-id
-remap, resolution semantics, docs. At commit 5, exercise the AI-note path in
-the browser (below).
+- **`isIngestHead(ix)` is the discriminator the collapse required.** Four
+  readers used `agent` vs `ai` to tell the dialogue agent from the static
+  pipeline; post-collapse the ingest head is structural: the one non-reply
+  row on a thread of kind annotation/summary. Switched: ReplyThread's
+  don't-render-twice filter (now "ingest-kind thread → replies only"), the
+  sidebar comment counts, `selectIngestSignals`' head find (an agent reply
+  alone on an annotation thread must not render as the annotation — the
+  plan's original ordering hazard, now pinned by a test), the agent-row
+  split in `reconcileAgentInteractions`, and `agentStartedThreads`.
+- **v10 backfill rules.** `author_role`: user → human, agent → ai. Human
+  rows with a null `author_id` take the latest-seen human users row (none
+  exists → stays null; nothing is fabricated). Every AI-authored row
+  collapses to a canonical `shippable-ai` users row, created by the
+  migration when needed — this absorbs MCP's fresh-id-per-process orphans
+  for attribution. Former agent rows gain synthesised checks (every
+  CheckKey `{result: "no", note: "migrated from pre-checks data"}`) and
+  `rationale: "migrated"` where absent, in payload_json, while the role
+  still says `agent`.
+- `postAgentInteraction` writes `ai`; `listAgentReplies` selects
+  `author_role = 'ai'` — safe because static-pipeline rows are never
+  persisted, so a stored ai row is the dialogue agent's.
+- The socket suites carry the updated vocabulary but still need their
+  out-of-sandbox run.
+
+### Next: exercise the AI-note path in the browser, then commit 6
+
+`selectIngestSignals`' AI-note path went live at this remap — exercise it in
+the app per the note below. Then commits 6–9: `deriveChangesetId`,
+changeset-id remap, resolution semantics, docs.
 
 ### Still to exercise in a browser
 

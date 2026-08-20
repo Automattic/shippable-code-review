@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 9", () => {
-      expect(SCHEMA_HEAD).toBe(9);
+    it("is 10", () => {
+      expect(SCHEMA_HEAD).toBe(10);
     });
   });
 
@@ -460,6 +460,169 @@ describe("schema migrations", () => {
       expect(intents.get("r-accept")).toBe("accept");
       expect(intents.get("r-reject")).toBe("reject");
       expect(intents.get("r-respond")).toBe("respond");
+    });
+  });
+
+  describe("schema v10 - role remap + author_id backfill", () => {
+    // Same rewind pattern as v9: build at head, plant legacy rows, rewind the
+    // version to 9, re-run migrations so the v10 data pass runs over them.
+    function remigrate(opts: {
+      users?: Array<{ id: string; role: string; lastSeenAt: string }>;
+      rows: Array<{
+        id: string;
+        role: string;
+        authorId?: string | null;
+        payload?: Record<string, unknown>;
+      }>;
+    }) {
+      db = openDb(":memory:");
+      runMigrations(db);
+      for (const u of opts.users ?? []) {
+        db.prepare(
+          "INSERT INTO users (id, role, display_name, last_seen_at) VALUES (?, ?, '', ?)"
+        ).run(u.id, u.role, u.lastSeenAt);
+      }
+      for (const r of opts.rows) {
+        db.prepare(
+          "INSERT INTO interactions (id, target, intent, author, author_role, body, created_at, author_id, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ).run(
+          r.id, "line", "comment", "A", r.role, "b",
+          "2026-01-01T00:00:00.000Z", r.authorId ?? null,
+          JSON.stringify(r.payload ?? {}),
+        );
+      }
+      db.exec("UPDATE schema_meta SET value = '9' WHERE key = 'schema_version'");
+      runMigrations(db);
+      const out = new Map<
+        string,
+        { role: string; authorId: string | null; payload: Record<string, unknown> }
+      >();
+      const rows = db
+        .prepare("SELECT id, author_role, author_id, payload_json FROM interactions")
+        .all() as Array<{ id: string; author_role: string; author_id: string | null; payload_json: string }>;
+      for (const row of rows) {
+        out.set(row.id, {
+          role: row.author_role,
+          authorId: row.author_id,
+          payload: JSON.parse(row.payload_json),
+        });
+      }
+      return out;
+    }
+
+    it("remaps author_role user → human and agent → ai; ai stays ai", () => {
+      const rows = remigrate({
+        rows: [
+          { id: "r-user", role: "user" },
+          { id: "r-agent", role: "agent" },
+          { id: "r-ai", role: "ai" },
+        ],
+      });
+      expect(rows.get("r-user")?.role).toBe("human");
+      expect(rows.get("r-agent")?.role).toBe("ai");
+      expect(rows.get("r-ai")?.role).toBe("ai");
+    });
+
+    it("backfills null author_id on human rows with the latest-seen human user", () => {
+      const rows = remigrate({
+        users: [
+          { id: "u-old", role: "human", lastSeenAt: "2026-01-01T00:00:00.000Z" },
+          { id: "u-new", role: "human", lastSeenAt: "2026-06-01T00:00:00.000Z" },
+        ],
+        rows: [{ id: "r1", role: "user", authorId: null }],
+      });
+      expect(rows.get("r1")?.authorId).toBe("u-new");
+    });
+
+    it("leaves a human row's existing author_id alone", () => {
+      const rows = remigrate({
+        users: [{ id: "u1", role: "human", lastSeenAt: "2026-01-01T00:00:00.000Z" }],
+        rows: [{ id: "r1", role: "user", authorId: "u-original" }],
+      });
+      expect(rows.get("r1")?.authorId).toBe("u-original");
+    });
+
+    it("leaves human author_id null when no human users row exists", () => {
+      const rows = remigrate({
+        rows: [{ id: "r1", role: "user", authorId: null }],
+      });
+      expect(rows.get("r1")?.authorId).toBeNull();
+    });
+
+    // MCP mints a fresh agent id per process; for attribution the AI rows
+    // collapse to one canonical identity rather than waiting for step 6's GC.
+    it("collapses every AI-authored row to the canonical AI user", () => {
+      const rows = remigrate({
+        users: [
+          { id: "agent-proc-1", role: "ai", lastSeenAt: "2026-01-01T00:00:00.000Z" },
+          { id: "agent-proc-2", role: "ai", lastSeenAt: "2026-02-01T00:00:00.000Z" },
+        ],
+        rows: [
+          { id: "r1", role: "agent", authorId: "agent-proc-1" },
+          { id: "r2", role: "agent", authorId: null },
+          { id: "r3", role: "ai", authorId: "agent-proc-2" },
+        ],
+      });
+      expect(rows.get("r1")?.authorId).toBe("shippable-ai");
+      expect(rows.get("r2")?.authorId).toBe("shippable-ai");
+      expect(rows.get("r3")?.authorId).toBe("shippable-ai");
+    });
+
+    it("creates the canonical AI users row when AI-authored rows exist", () => {
+      remigrate({ rows: [{ id: "r1", role: "agent" }] });
+      const u = db
+        .prepare("SELECT id, role FROM users WHERE id = 'shippable-ai'")
+        .get() as { id: string; role: string } | undefined;
+      expect(u).toEqual({ id: "shippable-ai", role: "ai" });
+    });
+
+    it("creates no canonical AI row when nothing is AI-authored", () => {
+      remigrate({ rows: [{ id: "r1", role: "user" }] });
+      const u = db.prepare("SELECT id FROM users WHERE id = 'shippable-ai'").get();
+      expect(u).toBeUndefined();
+    });
+
+    // Pre-checks agent rows can't satisfy the complete-Checks requirement the
+    // v1 shape puts on AI rows. Synthesised as "no", never "yes" — a
+    // fabricated "yes" is exactly what the evidence model forbids.
+    it("synthesises complete checks and a rationale on former agent rows", () => {
+      const rows = remigrate({ rows: [{ id: "r1", role: "agent" }] });
+      const payload = rows.get("r1")?.payload as {
+        checks: Record<string, { result: string; note: string }>;
+        rationale: string;
+      };
+      expect(Object.keys(payload.checks).sort()).toEqual([
+        "confirmed-by-second-agent",
+        "reproduced",
+        "tests-pass",
+        "tests-run",
+        "traced-the-code",
+      ]);
+      for (const check of Object.values(payload.checks)) {
+        expect(check).toEqual({ result: "no", note: "migrated from pre-checks data" });
+      }
+      expect(payload.rationale).toBe("migrated");
+    });
+
+    it("keeps an agent row's own rationale and other payload fields", () => {
+      const rows = remigrate({
+        rows: [
+          {
+            id: "r1",
+            role: "agent",
+            payload: { rationale: "it leaks", parentId: "p1" },
+          },
+        ],
+      });
+      const payload = rows.get("r1")?.payload as Record<string, unknown>;
+      expect(payload.rationale).toBe("it leaks");
+      expect(payload.parentId).toBe("p1");
+      expect(payload.checks).toBeDefined();
+    });
+
+    it("does not synthesise checks on human rows", () => {
+      const rows = remigrate({ rows: [{ id: "r1", role: "user" }] });
+      expect(rows.get("r1")?.payload.checks).toBeUndefined();
     });
   });
 
