@@ -429,11 +429,28 @@ migration. Decisions made here:
 - The socket suites carry the updated vocabulary but still need their
   out-of-sandbox run.
 
-### Next: exercise the AI-note path in the browser, then commit 6
+**Commit 6 (`deriveChangesetId` extension) is complete** (2026-08-20).
+Grounded in §1.3 before changing anything: dirty identity is *meant* to be
+content-addressed — "identifier is the commit sha, or computed identifier in
+case of uncommitted changes"; reload creates a new ChangeSet linked by
+`parentChangesetId`, and carry-forward moves progress. So the defect was
+form, not stability:
 
-`selectIngestSignals`' AI-note path went live at this remap — exercise it in
-the app per the note below. Then commits 6–9: `deriveChangesetId`,
-changeset-id remap, resolution semantics, docs.
+- A dirty view's `dirty:<hash>` sha fell through the plain branch as
+  `wt-dirty:123456` — a colon in the id and six hash chars. Now
+  `wt-dirty-<hash12>`.
+- A range over a dirty tree sliced the raw sha into `wt-range-<from7>-dirty:1-d`
+  — one hash character of identity. Now `wt-range-<from7>-<hash7>-d`.
+- Ids stay opaque everywhere (verified: nothing outside the derivation
+  parses `wt-*`), so commit 7's SQL remap from `source_json.identifier` —
+  which stores the full `dirty:<hash>` — is what re-points old rows.
+
+### Next: exercise the AI-note path in the browser, then commit 7
+
+`selectIngestSignals`' AI-note path went live at the role remap — exercise it
+in the app per the note below (needs the dev server; the sandbox can't bind
+ports). Then commits 7–9: changeset-id SQL remap + client key remap,
+resolution semantics, docs.
 
 ### Still to exercise in a browser
 

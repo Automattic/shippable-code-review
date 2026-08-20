@@ -150,10 +150,13 @@ describe("deriveChangesetId", () => {
     ).toBe("wt-0123456789ab");
   });
 
-  it("dirty view: sha carries the dirty: prefix, still wt-<sha12>", () => {
+  // A dirty view's sha is `dirty:<contentHash>` (worktrees.ts stateFor). The
+  // id gets its own well-formed branch — previously it fell through the plain
+  // form as `wt-dirty:123456`: a colon in the id and six hash chars.
+  it("dirty view: wt-dirty-<hash12>", () => {
     expect(
       deriveChangesetId({ sha: "dirty:1234567890abcdef" }),
-    ).toBe("wt-dirty:123456");
+    ).toBe("wt-dirty-1234567890ab");
   });
 
   it("range: wt-range-<from7>-<sha7>", () => {
@@ -184,6 +187,21 @@ describe("deriveChangesetId", () => {
         sha: "abcdef0123456789",
       }),
     ).toBe("wt-abcdef012345");
+  });
+
+  // A range over a dirty tree takes `dirty:<hash>` as its sha too
+  // (worktrees.ts rangeChangeset). Slicing that raw gave the id exactly one
+  // hash character (`wt-range-<from7>-dirty:1-d`); the hash itself is the
+  // content identity, so it is what the id carries.
+  it("range over a dirty tree: wt-range-<from7>-<hash7>-d", () => {
+    expect(
+      deriveChangesetId({
+        fromRef: "0123456789abcdef",
+        toRef: "HEAD",
+        sha: "dirty:1234567890abcdef",
+        includeDirty: true,
+      }),
+    ).toBe("wt-range-0123456-1234567-d");
   });
 });
 

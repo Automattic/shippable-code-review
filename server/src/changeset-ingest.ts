@@ -30,9 +30,14 @@ export function deriveChangesetId(opts: {
   sha: string;
 }): string {
   const { fromRef, toRef, includeDirty, sha } = opts;
+  // A dirty view's sha is `dirty:<contentHash>` (worktrees.ts stateFor) —
+  // identity is content-addressed per §1.3, and the hash is the identity.
+  const dirtyHash = sha.startsWith("dirty:") ? sha.slice("dirty:".length) : null;
   if (fromRef && toRef) {
-    return `wt-range-${fromRef.slice(0, 7)}-${sha.slice(0, 7)}${includeDirty ? "-d" : ""}`;
+    const base = dirtyHash ?? sha;
+    return `wt-range-${fromRef.slice(0, 7)}-${base.slice(0, 7)}${includeDirty ? "-d" : ""}`;
   }
+  if (dirtyHash) return `wt-dirty-${dirtyHash.slice(0, 12)}`;
   return `wt-${sha.slice(0, 12)}`;
 }
 
