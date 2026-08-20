@@ -67,7 +67,12 @@ export function ReplyThread({
 }: Props) {
   // The Inspector card above the thread already shows ingest-sourced heads
   // (AI note, AI hunk summary); skip them here so they don't render twice.
-  const rows = interactions.filter((ix) => ix.authorRole !== "ai");
+  // On an ingest-kind thread the head is the only non-reply row.
+  const threadKind = interactions.find((ix) => ix.kind)?.kind;
+  const rows =
+    threadKind === "annotation" || threadKind === "summary"
+      ? interactions.filter(isReply)
+      : interactions;
 
   // Split rows into the thread head (user comment, target line/block) and its
   // nested replies (target "reply"). When there is no head in rows — note
@@ -185,7 +190,7 @@ export function ReplyThread({
   }
 
   function renderRow(ix: Interaction) {
-    if (ix.authorRole === "agent") {
+    if (ix.authorRole === "ai") {
       return <AgentRow key={ix.id} ix={ix} symbols={symbols} onJump={onJump} />;
     }
     return renderUserRow(ix);
@@ -197,7 +202,7 @@ export function ReplyThread({
         // Two-level layout: head comment rendered distinctly, replies nested.
         <>
           <div className="thread__head">
-            {headIx.authorRole === "agent" ? (
+            {headIx.authorRole === "ai" ? (
               <AgentRow
                 ix={headIx}
                 symbols={symbols}

@@ -47,7 +47,7 @@ async function seedPending(
     target: "block",
     intent: "comment",
     author: "you",
-    authorRole: "user",
+    authorRole: "human",
     body: over.body ?? "hello",
     anchorPath: "src/foo.ts",
     anchorLineNo: 10,
@@ -241,7 +241,7 @@ describe("POST /api/agent/interactions", () => {
       target: "line",
       intent: "comment",
       author: "you",
-      authorRole: "user",
+      authorRole: "human",
       body: "authored but never queued",
       worktreePath,
       anchorPath: "src/foo.ts",
@@ -277,7 +277,7 @@ describe("POST /api/agent/interactions", () => {
       target: "reply",
       intent: "comment",
       author: "you",
-      authorRole: "user",
+      authorRole: "human",
       body: "thanks, will fix",
       parentId: agentCommentId,
     });
@@ -310,7 +310,7 @@ describe("POST /api/agent/interactions", () => {
       target: "line",
       intent: "question",
       author: "you",
-      authorRole: "user",
+      authorRole: "human",
       body: "why can this be null here?",
       worktreePath,
       anchorPath: "src/db.ts",
@@ -325,7 +325,7 @@ describe("POST /api/agent/interactions", () => {
       target: "reply",
       intent: "comment",
       author: "you",
-      authorRole: "user",
+      authorRole: "human",
       body: "never mind, it's guarded on line 9",
       worktreePath,
       parentId: "rev-top-unenqueued",
@@ -790,7 +790,7 @@ describe("legacy /api/agent/enqueue + /api/agent/unenqueue routes are gone", () 
     const r = await postJson(`${baseUrl}/api/agent/enqueue`, {
       worktreePath,
       commitSha: "abc",
-      interaction: { target: "block", intent: "comment", author: "you", authorRole: "user", file: "a.ts", body: "x" },
+      interaction: { target: "block", intent: "comment", author: "you", authorRole: "human", file: "a.ts", body: "x" },
     });
     expect(r.status).toBe(404);
   });

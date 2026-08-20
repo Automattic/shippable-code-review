@@ -50,7 +50,7 @@ describe("fetchInteractions", () => {
       target: "line",
       intent: "comment",
       author: "alice",
-      authorRole: "user",
+      authorRole: "human",
       body: "b",
       createdAt: "2026-01-01T00:00:00.000Z",
       changesetId: "cs-1",
@@ -72,7 +72,7 @@ describe("fetchInteractions", () => {
       target: "line",
       intent: "comment",
       author: "alice",
-      authorRole: "user",
+      authorRole: "human",
       body: "looks good",
       createdAt: "2026-01-01T00:00:00.000Z",
       changesetId: "cs-1",       // storage-only — must be dropped
@@ -93,7 +93,7 @@ describe("fetchInteractions", () => {
     expect(ix.id).toBe("ix-1");
     expect(ix.intent).toBe("comment");
     expect(ix.author).toBe("alice");
-    expect(ix.authorRole).toBe("user");
+    expect(ix.authorRole).toBe("human");
     expect(ix.body).toBe("looks good");
     expect(ix.createdAt).toBe("2026-01-01T00:00:00.000Z");
 
@@ -126,7 +126,7 @@ describe("fetchInteractions", () => {
       target: "line",
       intent: "comment",
       author: "alice",
-      authorRole: "user",
+      authorRole: "human",
       body: "looks good",
       createdAt: "2026-01-01T00:00:00.000Z",
       changesetId: "cs-1",
@@ -149,7 +149,7 @@ describe("fetchInteractions", () => {
       target: "line",
       intent: "comment",
       author: "alice",
-      authorRole: "user",
+      authorRole: "human",
       body: "looks good",
       createdAt: "2026-01-01T00:00:00.000Z",
       changesetId: "cs-1",
@@ -172,7 +172,7 @@ describe("fetchInteractions", () => {
       target: "line",
       intent: "comment",
       author: "bob",
-      authorRole: "user",
+      authorRole: "human",
       body: "nit",
       createdAt: "2026-01-02T00:00:00.000Z",
       changesetId: "cs-1",
@@ -196,7 +196,7 @@ describe("fetchInteractions", () => {
       target: "line",
       intent: "comment",
       author: "carol",
-      authorRole: "user",
+      authorRole: "human",
       body: "test",
       createdAt: "2026-01-03T00:00:00.000Z",
       changesetId: "cs-1",
@@ -263,7 +263,7 @@ describe("fetchInteractions anchor backfill", () => {
       target: "line",
       intent: "comment",
       author: "alice",
-      authorRole: "user",
+      authorRole: "human",
       body: "looks good",
       createdAt: "2026-01-01T00:00:00.000Z",
       changesetId: "cs-1",
@@ -328,7 +328,7 @@ describe("fetchInteractions anchor backfill", () => {
 describe("fetchInteractions backfill set", () => {
   it("reports which rows arrived without a stored anchor", async () => {
     const base = {
-      target: "line", intent: "comment", author: "alice", authorRole: "user",
+      target: "line", intent: "comment", author: "alice", authorRole: "human",
       body: "b", createdAt: "2026-01-01T00:00:00.000Z", changesetId: "cs-1",
       worktreePath: null, agentQueueStatus: null, payload: {},
       threadKey: "user:cs-1/foo.ts#h1:1:c1", kind: "comment",
@@ -455,7 +455,7 @@ describe("backfillAnchors", () => {
         id: "ix-1",
         intent: "comment",
         author: "alice",
-        authorRole: "user",
+        authorRole: "human",
         body: "looks good",
         createdAt: "2026-01-01T00:00:00.000Z",
         ...over,
@@ -517,7 +517,7 @@ describe("upsertInteraction", () => {
       id: "ix-1",
       intent: "comment" as const,
       author: "alice",
-      authorRole: "user" as const,
+      authorRole: "human" as const,
       body: "looks good",
       createdAt: "2026-01-01T00:00:00.000Z",
       anchorPath: "src/foo.ts",
@@ -543,7 +543,7 @@ describe("upsertInteraction", () => {
       id: "ix-1",
       intent: "comment" as const,
       author: "alice",
-      authorRole: "user" as const,
+      authorRole: "human" as const,
       body: "looks good",
       createdAt: "2026-01-01T00:00:00.000Z",
     };
@@ -563,7 +563,7 @@ describe("upsertInteraction", () => {
       id: "ix-1",
       intent: "comment" as const,
       author: "alice",
-      authorRole: "user" as const,
+      authorRole: "human" as const,
       body: "looks good",
       createdAt: "2026-01-01T00:00:00.000Z",
     };
@@ -581,7 +581,7 @@ describe("upsertInteraction", () => {
       id: "ix-1",
       intent: "comment" as const,
       author: "alice",
-      authorRole: "user" as const,
+      authorRole: "human" as const,
       body: "test",
       createdAt: "2026-01-01T00:00:00.000Z",
     };
@@ -594,7 +594,7 @@ describe("upsertInteraction", () => {
       id: "ix-1",
       intent: "comment" as const,
       author: "alice",
-      authorRole: "user" as const,
+      authorRole: "human" as const,
       body: "test",
       createdAt: "2026-01-01T00:00:00.000Z",
     };
@@ -716,7 +716,7 @@ describe("upsertInteraction wire fields", () => {
     id: "ix-1",
     intent: "comment" as const,
     author: "alice",
-    authorRole: "user" as const,
+    authorRole: "human" as const,
     body: "looks good",
     createdAt: "2026-01-01T00:00:00.000Z",
     anchor: BLOCK,
@@ -775,7 +775,7 @@ describe("upsertInteraction kind dual-write", () => {
     id: "ix-1",
     intent: "comment" as const,
     author: "alice",
-    authorRole: "user" as const,
+    authorRole: "human" as const,
     body: "looks good",
     createdAt: "2026-01-01T00:00:00.000Z",
   };

@@ -53,7 +53,7 @@ describe("isReply", () => {
       id: "x",
       intent: "comment",
       author: "you",
-      authorRole: "user",
+      authorRole: "human",
       body: "b",
       createdAt: "2026-08-14T00:00:00.000Z",
       ...over,

@@ -22,7 +22,7 @@ function makeIx(over: Partial<StoredInteraction> = {}): StoredInteraction {
     target: "line",
     intent: "comment",
     author: "luiz",
-    authorRole: "user",
+    authorRole: "human",
     body: "looks good",
     createdAt: "2026-01-01T00:00:00.000Z",
     changesetId: "cs-1",
@@ -134,7 +134,7 @@ describe("upsertInteraction", () => {
         threadKey: "user:t1",
         target: "line",
         intent: "comment",
-        authorRole: "user",
+        authorRole: "human",
         changesetId: "cs-1",
         payload: { anchorPath: "src/a.ts" },
       })
@@ -435,7 +435,7 @@ describe("listByQueueStatus", () => {
 });
 
 describe("postAgentInteraction", () => {
-  it("writes an author_role=agent row", () => {
+  it("writes an author_role=ai row", () => {
     postAgentInteraction({
       id: "ag-1",
       worktreePath: "/wt/eta",
@@ -451,7 +451,7 @@ describe("postAgentInteraction", () => {
     const replies = listAgentReplies("/wt/eta");
     expect(replies).toHaveLength(1);
     expect(replies[0].id).toBe("ag-1");
-    expect(replies[0].authorRole).toBe("agent");
+    expect(replies[0].authorRole).toBe("ai");
     expect(replies[0].worktreePath).toBe("/wt/eta");
     expect(replies[0].payload).toEqual({ parentId: "p1" });
     // Agent rows have null changeset.

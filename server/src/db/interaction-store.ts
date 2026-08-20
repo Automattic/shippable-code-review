@@ -179,7 +179,7 @@ export function deleteInteraction(id: string): boolean {
 // The interactions table doubles as a reviewer↔agent channel. Review
 // interactions are enqueued by setting worktree_path + agent_queue_status on
 // their existing row (one write, preserves changeset_id). Agent-authored
-// interactions are independent rows with author_role = 'agent'.
+// interactions are independent rows with author_role = 'ai'.
 
 /**
  * Mark an existing review interaction as pending for a worktree.
@@ -306,7 +306,7 @@ export interface AgentInteractionInput {
 
 /**
  * Persist an agent-authored interaction (reply or top-level thread).
- * Sets author_role = 'agent'; changeset_id is null (agent rows are channel-keyed,
+ * Sets author_role = 'ai'; changeset_id is null (agent rows are channel-keyed,
  * not changeset-keyed).
  */
 export function postAgentInteraction(input: AgentInteractionInput): void {
@@ -318,7 +318,7 @@ export function postAgentInteraction(input: AgentInteractionInput): void {
       input.target,
       input.intent,
       input.author,
-      "agent",
+      "ai",
       input.body,
       input.createdAt,
       null, // changeset_id — agent rows are not changeset-keyed
@@ -337,7 +337,7 @@ export function postAgentInteraction(input: AgentInteractionInput): void {
 export function listAgentReplies(worktreePath: string): StoredInteraction[] {
   const rows = getDb()
     .prepare(
-      "SELECT * FROM interactions WHERE worktree_path = ? AND author_role = 'agent' ORDER BY created_at, id",
+      "SELECT * FROM interactions WHERE worktree_path = ? AND author_role = 'ai' ORDER BY created_at, id",
     )
     .all(worktreePath) as InteractionRow[];
   return rows.map(rowToStored);

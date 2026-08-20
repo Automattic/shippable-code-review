@@ -35,7 +35,7 @@ export type AskIntent = "comment" | "question" | "blocker";
 export type ResponseIntent = "accept" | "reject" | "respond";
 export type InteractionIntent = AskIntent | ResponseIntent;
 
-export type InteractionAuthorRole = "user" | "ai" | "agent";
+export type InteractionAuthorRole = "human" | "ai";
 
 /**
  * Where an interaction's body came from, and (by direct implication) whether
@@ -71,7 +71,7 @@ export function isInteractionIntent(v: unknown): v is InteractionIntent {
 }
 
 export function isAuthorRole(v: unknown): v is InteractionAuthorRole {
-  return v === "user" || v === "ai" || v === "agent";
+  return v === "human" || v === "ai";
 }
 
 /**
@@ -363,7 +363,7 @@ export type AgentReplyWireItem =
       body: string;
       intent: AgentResponseIntent;
       author: string;
-      authorRole: "agent";
+      authorRole: "ai";
       target: "reply";
       postedAt: string;
     }
@@ -374,7 +374,7 @@ export type AgentReplyWireItem =
       body: string;
       intent: AskIntent;
       author: string;
-      authorRole: "agent";
+      authorRole: "ai";
       target: "line" | "block";
       postedAt: string;
       /** Structured fields, present only when the agent supplied them. */
@@ -393,7 +393,7 @@ export function listReplies(worktreePath: string): AgentReplyWireItem[] {
         body: row.body,
         intent: row.intent as AgentResponseIntent,
         author: row.author,
-        authorRole: "agent",
+        authorRole: "ai",
         target: "reply",
         postedAt: row.createdAt,
       };
@@ -405,7 +405,7 @@ export function listReplies(worktreePath: string): AgentReplyWireItem[] {
       body: row.body,
       intent: row.intent as AskIntent,
       author: row.author,
-      authorRole: "agent",
+      authorRole: "ai",
       target: row.target as "line" | "block",
       postedAt: row.createdAt,
     };

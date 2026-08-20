@@ -19,7 +19,7 @@ import type {
   ReviewState,
 } from "./types";
 import { isAskIntent, isResponseIntent } from "./types";
-import { threadKindOf } from "./interactionKind";
+import { isReply, threadKindOf } from "./interactionKind";
 import { hunkLineForAnchor } from "./interactionAnchor";
 
 /**
@@ -157,8 +157,10 @@ export function selectIngestSignals(state: ReviewState): IngestSignals {
     const at = positionOf(list, cs);
     if (!at) continue;
 
+    // The ingest head, not just any AI row — the dialogue agent shares the
+    // "ai" role now, and its replies must not render as the annotation.
     if (kind === "annotation") {
-      const ai = list.find((ix) => ix.authorRole === "ai");
+      const ai = list.find((ix) => ix.authorRole === "ai" && !isReply(ix));
       if (!ai) continue;
       aiNoteByLine[`${at.hunkId}:${at.loIdx}`] = toAiNoteSignal(
         ai,
@@ -167,7 +169,7 @@ export function selectIngestSignals(state: ReviewState): IngestSignals {
       continue;
     }
 
-    const ai = list.find((ix) => ix.authorRole === "ai");
+    const ai = list.find((ix) => ix.authorRole === "ai" && !isReply(ix));
     if (!ai) continue;
     aiSummaryByHunk[at.hunkId] = ai.body;
   }

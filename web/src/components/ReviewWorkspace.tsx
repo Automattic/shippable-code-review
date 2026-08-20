@@ -1217,7 +1217,7 @@ function ReviewWorkspaceInner({
       // on a fresh thread is the ask that starts it.
       intent: head ? "respond" : "comment",
       author: "you",
-      authorRole: "user",
+      authorRole: "human",
       body,
       createdAt: createdAt.toISOString(),
       ...buildReplyAnchor(key, cs),
@@ -2500,7 +2500,10 @@ function agentStartedThreads(
   for (const [threadKey, list] of Object.entries(interactions)) {
     if (list.length === 0) continue;
     const head = list[0];
-    if (head.authorRole !== "agent") continue;
+    // Agent-started threads only: role alone no longer separates the dialogue
+    // agent from ingest-derived heads, but ingest heads carry an ingest kind.
+    if (head.authorRole !== "ai") continue;
+    if (head.kind === "annotation" || head.kind === "summary") continue;
     out.push({ threadKey, head });
   }
   // Sort newest first by the head's createdAt.

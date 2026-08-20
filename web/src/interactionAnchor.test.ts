@@ -81,7 +81,7 @@ function interaction(overrides: Partial<Interaction> = {}): Interaction {
     id: "r-1",
     intent: "comment",
     author: "you",
-    authorRole: "user",
+    authorRole: "human",
     body: "looks off",
     createdAt: "2026-08-04T00:00:00.000Z",
     ...overrides,

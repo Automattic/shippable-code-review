@@ -32,7 +32,7 @@ function reply(id: string): Interaction {
     id,
     intent: "comment",
     author: "me",
-    authorRole: "user",
+    authorRole: "human",
     body: "x",
     createdAt: "2026-05-11T00:00:00Z",
   };
@@ -838,7 +838,7 @@ describe("buildDiffViewModel — full-file comment threads", () => {
       id,
       intent: "comment",
       author: "claude",
-      authorRole: "agent",
+      authorRole: "ai",
       body: "issue here",
       createdAt: "2026-05-11T00:00:00Z",
     };
@@ -888,7 +888,7 @@ describe("buildDiffViewModel — full-file comment threads", () => {
     ]);
     expect(byNewNo.get(2)!.threads[0].messages[0]).toMatchObject({
       author: "claude",
-      authorRole: "agent",
+      authorRole: "ai",
     });
     // Hunk-anchored user comment on hunk line idx 1 → newNo 6.
     expect(byNewNo.get(6)!.threads.map((t) => t.threadKey)).toEqual([
@@ -1073,7 +1073,7 @@ describe("buildInspectorViewModel fileLineThreads", () => {
       id,
       intent: "comment",
       author: "claude",
-      authorRole: "agent",
+      authorRole: "ai",
       body: "unchanged-line finding",
       createdAt: "2026-05-11T00:00:00Z",
       anchorPath: "a.ts",

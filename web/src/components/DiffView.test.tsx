@@ -458,7 +458,7 @@ describe("DiffView inline threads", () => {
               id: "r1",
               intent: "comment",
               author: "you",
-              authorRole: "user",
+              authorRole: "human",
               body: "Inline user comment",
               createdAt: "2026-05-01T00:00:00Z",
             },
@@ -914,7 +914,7 @@ describe("DiffView inline threads", () => {
           {
             threadKey: "userFile:f1:2",
             messages: [
-              { id: "ag1", author: "claude", authorRole: "agent", body: "unchanged-line finding" },
+              { id: "ag1", author: "claude", authorRole: "ai", body: "unchanged-line finding" },
             ],
           },
         ],
@@ -991,7 +991,7 @@ describe("DiffView inline threads", () => {
                 id: "rL1",
                 intent: "comment",
                 author: "you",
-                authorRole: "user",
+                authorRole: "human",
                 body: "Comment on the second line",
                 createdAt: "2026-05-02T00:00:00Z",
               },

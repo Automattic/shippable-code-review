@@ -540,7 +540,7 @@ body:not(:focus-within) .line--cursor::after {
   font-weight: 600;
   color: var(--fg-dim);
 }
-.fullfile-thread__author--agent {
+.fullfile-thread__author--ai {
   color: var(--accent);
 }
 .fullfile-thread__body {

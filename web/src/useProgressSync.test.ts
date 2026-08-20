@@ -556,7 +556,7 @@ describe("useProgressSync composed with useInteractionSync", () => {
       target: "line" as const,
       intent: "comment" as const,
       author: "me",
-      authorRole: "user" as const,
+      authorRole: "human" as const,
       body: "hi",
       createdAt: "2026-01-01T00:00:00Z",
     };

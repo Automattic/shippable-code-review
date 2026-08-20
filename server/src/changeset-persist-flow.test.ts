@@ -123,7 +123,7 @@ describe("changeset persistence flow: worktree load -> changesets/diff_files -> 
       target: "line",
       intent: "comment",
       author: "romina",
-      authorRole: "user",
+      authorRole: "human",
       body: "looks good",
     });
     expect(up.status).toBe(200);

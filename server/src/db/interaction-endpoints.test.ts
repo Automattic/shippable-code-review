@@ -21,7 +21,7 @@ function makeInteraction(overrides: Record<string, unknown> = {}) {
     target: "line",
     intent: "comment",
     author: "alice",
-    authorRole: "user",
+    authorRole: "human",
     body: "looks good",
     ...overrides,
   };
@@ -499,7 +499,7 @@ describe("POST /api/interactions stat wiring", () => {
   it("does not count an agent-authored interaction", async () => {
     await postJson(
       `${baseUrl}/api/interactions`,
-      makeInteraction({ authorRole: "agent" }),
+      makeInteraction({ authorRole: "ai" }),
     );
 
     expect(stats.names()).not.toContain("comment-posted-user");
@@ -511,7 +511,7 @@ describe("POST /api/interactions stat wiring", () => {
     // isAskIntent half, so it must not count.
     await postJson(
       `${baseUrl}/api/interactions`,
-      makeInteraction({ target: "reply", intent: "accept", authorRole: "user" }),
+      makeInteraction({ target: "reply", intent: "accept", authorRole: "human" }),
     );
 
     expect(stats.names()).not.toContain("comment-posted-user");

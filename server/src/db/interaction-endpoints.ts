@@ -177,7 +177,7 @@ export async function handleInteractionsUpsert(
   upsertInteraction(ix);
   // Dedup on the interaction id so an upsert counts a distinct comment once,
   // not on every re-save or edit.
-  if (isAskIntent(b.intent) && b.authorRole === "user") {
+  if (isAskIntent(b.intent) && b.authorRole === "human") {
     recordStatOnce("comment-posted-user", ix.id);
   }
   writeJson(res, origin, 200, { ok: true });

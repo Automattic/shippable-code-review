@@ -13,7 +13,7 @@
 //
 // TOGGLE_ACK constructs its Interaction inside the reducer, so the
 // wrapper runs the (pure) reducer itself to recover the new entry by
-// diffing the affected thread. Only `authorRole: "user"` non-PR entries
+// diffing the affected thread. Only `authorRole: "human"` non-PR entries
 // are mirrored. A failed upsert dispatches SET_INTERACTION_ENQUEUE_ERROR
 // (the ⚠ retry pip); a genuinely-down DB is the health gate's job.
 
@@ -25,7 +25,7 @@ import type { Action } from "./state";
 import type { ChangeSet, Interaction, ReviewState } from "./types";
 
 function shouldMirror(ix: Interaction): boolean {
-  return ix.authorRole === "user" && ix.external?.source !== "pr";
+  return ix.authorRole === "human" && ix.external?.source !== "pr";
 }
 
 /** The interaction a TOGGLE_ACK appended — the entry present on the

@@ -3,7 +3,7 @@ import type { SqliteDb } from "./adapter.ts";
 // The `interactions` table and a `schema_meta` version row. `runMigrations`
 // applies ordered forward steps from the stored version up to `SCHEMA_HEAD`.
 
-export const SCHEMA_HEAD = 9;
+export const SCHEMA_HEAD = 10;
 
 type Migration = (db: SqliteDb) => void;
 
@@ -183,6 +183,77 @@ const MIGRATIONS: Migration[] = [
       "UPDATE interactions SET intent = 'respond' WHERE intent IN ('ack', 'unack')"
     );
     db.exec("UPDATE interactions SET intent = 'comment' WHERE intent = 'request'");
+  },
+  // v9 → v10: the v1 role vocabulary (docs/plans/v1-incremental-migration.md
+  // :169-173) and the two-identity author_id backfill. Data-only pass:
+  //   - author_role user → human; agent → ai (the static-pipeline 'ai' rows
+  //     were never persisted, so post-remap 'ai' means the dialogue agent)
+  //   - human rows with no author_id take the latest-seen human user; rows
+  //     that already carry one keep it
+  //   - AI-authored rows all collapse to one canonical 'shippable-ai' user —
+  //     MCP mints a fresh agent id per process, and for attribution those
+  //     identities are one author
+  //   - former agent rows gain synthesised checks ({result: "no", note:
+  //     "migrated from pre-checks data"}) and a rationale where absent —
+  //     "no", never "yes": a fabricated "yes" is what the evidence model
+  //     forbids
+  (db) => {
+    // Checks synthesis first, while author_role still says 'agent'.
+    const CHECK_KEYS = [
+      "reproduced",
+      "tests-run",
+      "tests-pass",
+      "traced-the-code",
+      "confirmed-by-second-agent",
+    ];
+    const agentRows = db
+      .prepare("SELECT id, payload_json FROM interactions WHERE author_role = 'agent'")
+      .all() as Array<{ id: string; payload_json: string }>;
+    const update = db.prepare("UPDATE interactions SET payload_json = ? WHERE id = ?");
+    for (const row of agentRows) {
+      let payload: Record<string, unknown>;
+      try {
+        payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+      } catch {
+        payload = {};
+      }
+      if (payload.checks === undefined) {
+        payload.checks = Object.fromEntries(
+          CHECK_KEYS.map((key) => [
+            key,
+            { result: "no", note: "migrated from pre-checks data" },
+          ]),
+        );
+      }
+      if (payload.rationale === undefined) payload.rationale = "migrated";
+      update.run(JSON.stringify(payload), row.id);
+    }
+
+    db.exec("UPDATE interactions SET author_role = 'human' WHERE author_role = 'user'");
+    db.exec("UPDATE interactions SET author_role = 'ai' WHERE author_role = 'agent'");
+
+    const human = db
+      .prepare("SELECT id FROM users WHERE role = 'human' ORDER BY last_seen_at DESC LIMIT 1")
+      .get() as { id: string } | undefined;
+    if (human) {
+      db.prepare(
+        "UPDATE interactions SET author_id = ? WHERE author_role = 'human' AND author_id IS NULL"
+      ).run(human.id);
+    }
+
+    const hasAiRows = db
+      .prepare("SELECT 1 FROM interactions WHERE author_role = 'ai' LIMIT 1")
+      .get();
+    if (hasAiRows) {
+      db.prepare(
+        `INSERT INTO users (id, role, display_name, last_seen_at)
+         VALUES ('shippable-ai', 'ai', '', ?)
+         ON CONFLICT(id) DO NOTHING`
+      ).run(new Date().toISOString());
+      db.exec(
+        "UPDATE interactions SET author_id = 'shippable-ai' WHERE author_role = 'ai'"
+      );
+    }
   },
 ];
 
