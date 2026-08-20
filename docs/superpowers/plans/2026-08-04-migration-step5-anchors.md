@@ -445,12 +445,33 @@ form, not stability:
   parses `wt-*`), so commit 7's SQL remap from `source_json.identifier` —
   which stores the full `dirty:<hash>` — is what re-points old rows.
 
-### Next: exercise the AI-note path in the browser, then commit 7
+**Commit 7 (changeset-id remap) is complete** (2026-08-20). The **v11**
+migration recomputes each changesets row's id from `source_json` under the
+extended derivation and re-points every referencing table —
+`parent_changeset_id`, `diff_files`, `interactions`, `read_lines`,
+`sign_offs`, `reviewed_changesets`. Decisions made here:
+
+- **The derivation is inlined in the migration, not imported.** A migration
+  is a historical record; calling the live `deriveChangesetId` would let a
+  future edit silently change what v11 did.
+- **Interactions with no changesets row stay unmigrated** (pre-step-4 rows:
+  no source_json to recompute from) — the plan's explicit decision. A
+  collision with an existing id also leaves the row untouched.
+- **The client localStorage key remap is vacuous and was not written.** The
+  plan scheduled it when a wholesale scheme switch (wt-* →
+  `worktree:{workdir}@{identifier}`) was on the table. Decided outcome: wt-*
+  stays, so only the *dirty-form* ids changed — and client-side nothing
+  durable keys on those: progress moved to the server in step 2, drafts
+  position by anchor since v10, and recents (the one store embedding old
+  ids) can't recompute the new form (the old id holds six hash chars, the
+  new needs twelve) and is documented as "nice-to-have, never load-bearing".
+  A stale dirty recent re-loads fresh from its worktree source.
+
+### Next: exercise the AI-note path in the browser, then commit 8
 
 `selectIngestSignals`' AI-note path went live at the role remap — exercise it
 in the app per the note below (needs the dev server; the sandbox can't bind
-ports). Then commits 7–9: changeset-id SQL remap + client key remap,
-resolution semantics, docs.
+ports). Then commits 8–9: resolution semantics, docs.
 
 ### Still to exercise in a browser
 

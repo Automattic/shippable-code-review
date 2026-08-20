@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 10", () => {
-      expect(SCHEMA_HEAD).toBe(10);
+    it("is 11", () => {
+      expect(SCHEMA_HEAD).toBe(11);
     });
   });
 
@@ -623,6 +623,135 @@ describe("schema migrations", () => {
     it("does not synthesise checks on human rows", () => {
       const rows = remigrate({ rows: [{ id: "r1", role: "user" }] });
       expect(rows.get("r1")?.payload.checks).toBeUndefined();
+    });
+  });
+
+  describe("schema v11 - changeset-id remap to the extended derivation", () => {
+    // Same rewind pattern as v9/v10: build at head, plant rows whose ids were
+    // minted under the degenerate dirty forms, rewind to 10, re-run.
+    function remigrate(seed: {
+      changesets: Array<{ id: string; parentId?: string | null; source: unknown }>;
+      interactions?: Array<{ id: string; changesetId: string }>;
+      diffFiles?: Array<{ changesetId: string; path: string }>;
+      progress?: Array<{ table: "read_lines" | "sign_offs"; changesetId: string; path: string }>;
+      reviewed?: Array<{ changesetId: string; token: string }>;
+    }) {
+      db = openDb(":memory:");
+      runMigrations(db);
+      for (const c of seed.changesets) {
+        db.prepare(
+          "INSERT INTO changesets (id, parent_changeset_id, source_type, source_json, ingested_at) VALUES (?, ?, 'worktree', ?, '2026-01-01T00:00:00.000Z')"
+        ).run(c.id, c.parentId ?? null, JSON.stringify(c.source));
+      }
+      for (const ix of seed.interactions ?? []) {
+        db.prepare(
+          "INSERT INTO interactions (id, target, intent, author, author_role, body, created_at, changeset_id, payload_json) VALUES (?, 'line', 'comment', 'A', 'human', 'b', '2026-01-01T00:00:00.000Z', ?, '{}')"
+        ).run(ix.id, ix.changesetId);
+      }
+      for (const f of seed.diffFiles ?? []) {
+        db.prepare(
+          "INSERT INTO diff_files (changeset_id, path, status, file_json) VALUES (?, ?, 'modified', '{}')"
+        ).run(f.changesetId, f.path);
+      }
+      for (const p of seed.progress ?? []) {
+        db.prepare(
+          `INSERT INTO ${p.table} (user_id, changeset_id, path, ${p.table === "read_lines" ? "ranges_json, updated_at" : "signed_at"}) VALUES (?, ?, ?, ${p.table === "read_lines" ? "'[]', ?" : "?"})`
+        ).run("u1", p.changesetId, p.path, "2026-01-01T00:00:00.000Z");
+      }
+      for (const r of seed.reviewed ?? []) {
+        db.prepare(
+          "INSERT INTO reviewed_changesets (user_id, changeset_id, review_token, signed_at) VALUES ('u1', ?, ?, '2026-01-01T00:00:00.000Z')"
+        ).run(r.changesetId, r.token);
+      }
+      db.exec("UPDATE schema_meta SET value = '10' WHERE key = 'schema_version'");
+      runMigrations(db);
+    }
+
+    const DIRTY_SOURCE = {
+      workdir: "/wt/a",
+      branch: "feat/x",
+      identifier: "dirty:1234567890abcdef",
+      dirty: true,
+    };
+
+    it("remaps a degenerate dirty id to wt-dirty-<hash12>", () => {
+      remigrate({ changesets: [{ id: "wt-dirty:123456", source: DIRTY_SOURCE }] });
+      const ids = (db.prepare("SELECT id FROM changesets").all() as Array<{ id: string }>).map((r) => r.id);
+      expect(ids).toEqual(["wt-dirty-1234567890ab"]);
+    });
+
+    it("remaps a range-over-dirty id to wt-range-<from7>-<hash7>-d", () => {
+      remigrate({
+        changesets: [{
+          id: "wt-range-0123456-dirty:1-d",
+          source: {
+            ...DIRTY_SOURCE,
+            range: { fromRef: "0123456789abcdef", toRef: "HEAD", includeDirty: true },
+          },
+        }],
+      });
+      const ids = (db.prepare("SELECT id FROM changesets").all() as Array<{ id: string }>).map((r) => r.id);
+      expect(ids).toEqual(["wt-range-0123456-1234567-d"]);
+    });
+
+    it("re-points every referencing table", () => {
+      remigrate({
+        changesets: [
+          { id: "wt-dirty:123456", source: DIRTY_SOURCE },
+          { id: "wt-aaaaaaaaaaaa", parentId: "wt-dirty:123456", source: { workdir: "/wt/a", branch: "feat/x", identifier: "aaaaaaaaaaaaaaaa", dirty: false } },
+        ],
+        interactions: [{ id: "ix1", changesetId: "wt-dirty:123456" }],
+        diffFiles: [{ changesetId: "wt-dirty:123456", path: "src/a.ts" }],
+        progress: [
+          { table: "read_lines", changesetId: "wt-dirty:123456", path: "src/a.ts" },
+          { table: "sign_offs", changesetId: "wt-dirty:123456", path: "src/a.ts" },
+        ],
+        reviewed: [{ changesetId: "wt-dirty:123456", token: "t1" }],
+      });
+      const one = (sql: string) => db.prepare(sql).get() as Record<string, unknown>;
+      expect(one("SELECT changeset_id FROM interactions").changeset_id).toBe("wt-dirty-1234567890ab");
+      expect(one("SELECT changeset_id FROM diff_files").changeset_id).toBe("wt-dirty-1234567890ab");
+      expect(one("SELECT changeset_id FROM read_lines").changeset_id).toBe("wt-dirty-1234567890ab");
+      expect(one("SELECT changeset_id FROM sign_offs").changeset_id).toBe("wt-dirty-1234567890ab");
+      expect(one("SELECT changeset_id FROM reviewed_changesets").changeset_id).toBe("wt-dirty-1234567890ab");
+      expect(one("SELECT parent_changeset_id FROM changesets WHERE id = 'wt-aaaaaaaaaaaa'").parent_changeset_id).toBe("wt-dirty-1234567890ab");
+    });
+
+    it("leaves branch-view and clean-range ids untouched", () => {
+      remigrate({
+        changesets: [
+          { id: "wt-aaaaaaaaaaaa", source: { workdir: "/wt/a", branch: "b", identifier: "aaaaaaaaaaaaaaaabbbb", dirty: false } },
+          { id: "wt-range-0123456-abcdef0", source: { workdir: "/wt/a", branch: "b", identifier: "abcdef0123456789", dirty: false, range: { fromRef: "0123456789abcdef", toRef: "HEAD" } } },
+        ],
+        interactions: [{ id: "ix1", changesetId: "wt-aaaaaaaaaaaa" }],
+      });
+      const ids = (db.prepare("SELECT id FROM changesets ORDER BY id").all() as Array<{ id: string }>).map((r) => r.id);
+      expect(ids).toEqual(["wt-aaaaaaaaaaaa", "wt-range-0123456-abcdef0"]);
+      expect((db.prepare("SELECT changeset_id FROM interactions").get() as { changeset_id: string }).changeset_id).toBe("wt-aaaaaaaaaaaa");
+    });
+
+    it("leaves interactions whose changeset has no stored row unmigrated", () => {
+      // Pre-step-4 rows: interactions reference ids that have no changesets
+      // row (and so no source_json to recompute from). Explicitly decided:
+      // they stay as they are.
+      remigrate({
+        changesets: [],
+        interactions: [{ id: "ix1", changesetId: "wt-dirty:999999" }],
+      });
+      expect((db.prepare("SELECT changeset_id FROM interactions").get() as { changeset_id: string }).changeset_id).toBe("wt-dirty:999999");
+    });
+
+    it("skips a remap whose target id already exists", () => {
+      remigrate({
+        changesets: [
+          { id: "wt-dirty:123456", source: DIRTY_SOURCE },
+          { id: "wt-dirty-1234567890ab", source: DIRTY_SOURCE },
+        ],
+        interactions: [{ id: "ix1", changesetId: "wt-dirty:123456" }],
+      });
+      const ids = (db.prepare("SELECT id FROM changesets ORDER BY id").all() as Array<{ id: string }>).map((r) => r.id);
+      expect(ids).toEqual(["wt-dirty-1234567890ab", "wt-dirty:123456"]);
+      expect((db.prepare("SELECT changeset_id FROM interactions").get() as { changeset_id: string }).changeset_id).toBe("wt-dirty:123456");
     });
   });
 

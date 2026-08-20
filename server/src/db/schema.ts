@@ -3,7 +3,7 @@ import type { SqliteDb } from "./adapter.ts";
 // The `interactions` table and a `schema_meta` version row. `runMigrations`
 // applies ordered forward steps from the stored version up to `SCHEMA_HEAD`.
 
-export const SCHEMA_HEAD = 10;
+export const SCHEMA_HEAD = 11;
 
 type Migration = (db: SqliteDb) => void;
 
@@ -253,6 +253,73 @@ const MIGRATIONS: Migration[] = [
       db.exec(
         "UPDATE interactions SET author_id = 'shippable-ai' WHERE author_role = 'ai'"
       );
+    }
+  },
+  // v10 → v11: re-point stored changeset ids at the extended derivation.
+  // Dirty and range-over-dirty ids were minted from the raw `dirty:<hash>`
+  // sha (`wt-dirty:123456`, `wt-range-<from7>-dirty:1-d`); each row's new id
+  // is recomputed from source_json, which preserved the full identifier and
+  // range inputs for exactly this pass. Interactions whose changeset has no
+  // stored row (pre-step-4) stay unmigrated by explicit decision. The
+  // derivation is inlined, not imported: a migration is a historical record
+  // and must not drift with the live function.
+  (db) => {
+    const derive = (opts: {
+      fromRef?: string;
+      toRef?: string;
+      includeDirty?: boolean;
+      sha: string;
+    }): string => {
+      const { fromRef, toRef, includeDirty, sha } = opts;
+      const dirtyHash = sha.startsWith("dirty:") ? sha.slice("dirty:".length) : null;
+      if (fromRef && toRef) {
+        const base = dirtyHash ?? sha;
+        return `wt-range-${fromRef.slice(0, 7)}-${base.slice(0, 7)}${includeDirty ? "-d" : ""}`;
+      }
+      if (dirtyHash) return `wt-dirty-${dirtyHash.slice(0, 12)}`;
+      return `wt-${sha.slice(0, 12)}`;
+    };
+
+    const rows = db
+      .prepare("SELECT id, source_json FROM changesets")
+      .all() as Array<{ id: string; source_json: string }>;
+    const exists = db.prepare("SELECT 1 FROM changesets WHERE id = ?");
+    for (const row of rows) {
+      let source: Record<string, unknown>;
+      try {
+        source = JSON.parse(row.source_json) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const identifier = source.identifier;
+      if (typeof identifier !== "string" || identifier === "") continue;
+      const range =
+        source.range && typeof source.range === "object"
+          ? (source.range as { fromRef?: string; toRef?: string; includeDirty?: boolean })
+          : {};
+      const newId = derive({
+        fromRef: typeof range.fromRef === "string" ? range.fromRef : undefined,
+        toRef: typeof range.toRef === "string" ? range.toRef : undefined,
+        includeDirty: range.includeDirty === true,
+        sha: identifier,
+      });
+      if (newId === row.id) continue;
+      if (exists.get(newId)) continue; // collision — leave the row as it is
+      db.prepare("UPDATE changesets SET id = ? WHERE id = ?").run(newId, row.id);
+      db.prepare(
+        "UPDATE changesets SET parent_changeset_id = ? WHERE parent_changeset_id = ?"
+      ).run(newId, row.id);
+      for (const table of [
+        "diff_files",
+        "interactions",
+        "read_lines",
+        "sign_offs",
+        "reviewed_changesets",
+      ]) {
+        db.prepare(
+          `UPDATE ${table} SET changeset_id = ? WHERE changeset_id = ?`
+        ).run(newId, row.id);
+      }
     }
   },
 ];
