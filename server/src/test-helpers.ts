@@ -34,6 +34,84 @@ export async function startTestServer(): Promise<TestServer> {
   };
 }
 
+export interface InjectResponse {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+export interface InjectedApp {
+  inject: (opts: {
+    method: string;
+    url: string;
+    body?: unknown;
+    headers?: Record<string, string>;
+  }) => Promise<InjectResponse>;
+  close: () => void;
+}
+
+/**
+ * The socket-free variant of startTestServer: the same real createApp(), but
+ * driven by invoking its request listener directly with synthetic req/res
+ * streams instead of binding a port. Exists because sandboxed agent sessions
+ * cannot bind 127.0.0.1 (`listen EPERM`); the production routing and
+ * validation still run unchanged, one layer below TCP.
+ */
+export async function startInjectedApp(): Promise<InjectedApp> {
+  const [{ createApp }, http, net] = await Promise.all([
+    import("./index.ts"),
+    import("node:http"),
+    import("node:net"),
+  ]);
+  await initDb({ SHIPPABLE_DB_PATH: ":memory:" });
+  const server = createApp();
+  const handle = server.listeners("request")[0] as (
+    req: import("node:http").IncomingMessage,
+    res: import("node:http").ServerResponse,
+  ) => void;
+
+  const inject: InjectedApp["inject"] = (opts) => {
+    const req = new http.IncomingMessage(new net.Socket());
+    req.method = opts.method;
+    req.url = opts.url;
+    req.headers = {
+      host: "127.0.0.1",
+      "content-type": "application/json",
+      ...(opts.headers ?? {}),
+    };
+    const res = new http.ServerResponse(req);
+    return new Promise((resolve, reject) => {
+      let status = 0;
+      let payload = "";
+      res.writeHead = ((code: number) => {
+        status = code;
+        return res;
+      }) as typeof res.writeHead;
+      res.write = ((chunk: unknown) => {
+        payload += String(chunk);
+        return true;
+      }) as typeof res.write;
+      res.end = ((chunk?: unknown) => {
+        if (chunk !== undefined && chunk !== null) payload += String(chunk);
+        try {
+          resolve({
+            status: status || res.statusCode,
+            body: payload ? JSON.parse(payload) : {},
+          });
+        } catch (err) {
+          reject(err);
+        }
+        return res;
+      }) as typeof res.end;
+
+      handle(req, res);
+      if (opts.body !== undefined) req.push(JSON.stringify(opts.body));
+      req.push(null);
+    });
+  };
+
+  return { inject, close: () => server.closeAllConnections?.() };
+}
+
 export interface StatCapture {
   /** Stat bumps observed on the LogSink, in order. */
   calls: Array<{ name: string; count: number }>;

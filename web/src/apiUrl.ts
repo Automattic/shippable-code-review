@@ -20,13 +20,11 @@
 let cachedBase: Promise<string> | null = null;
 
 function isTauri(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    Boolean(
-      (window as unknown as { __TAURI_INTERNALS__?: unknown })
-        .__TAURI_INTERNALS__,
-    )
-  );
+  // Via globalThis so the module also typechecks under the server's DOM-less
+  // tsconfig — the round-trip integration tests import the client from there.
+  const w = (globalThis as { window?: { __TAURI_INTERNALS__?: unknown } })
+    .window;
+  return Boolean(w?.__TAURI_INTERNALS__);
 }
 
 // Resolves once Rust has confirmed the sidecar's Node listener is bound (or

@@ -503,7 +503,14 @@ rule.
 - **Browser pass** (dev server required; the sandbox can't bind ports): the
   AI-note path that went live at the role remap, and the resolution
   behaviour — the plan wants both exercised in the app, not only in tests.
-  Checklist below.
+  Checklist below. The client↔server seam it would exercise is already
+  executed in-sandbox: `step5-roundtrip.inject.test.ts` runs the *real web
+  client* (`upsertInteraction`/`fetchInteractions`) against the *real
+  server handlers* by bridging fetch into the inject harness — derived
+  wire fields stored, anchors and reply `parentId` round-tripped, the
+  toggle's bodyless pair persisted and read back. What the in-app pass
+  adds on top is the rendered surface, which the jsdom component tests
+  cover with the real reducer.
 - **Socket suites** (nine files, `listen EPERM` in the sandbox): re-run
   outside it against the post-`f2072dd` commits — they carry the updated
   vocabulary and expectations:

@@ -1,18 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { IncomingMessage, ServerResponse, type Server } from "node:http";
-import { Socket } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { initDb, resetForTests } from "./db/index.ts";
+import { resetForTests } from "./db/index.ts";
+import { startInjectedApp, type InjectedApp } from "./test-helpers.ts";
 
 // Socket-free integration pass over the endpoints the step-5 vocabulary
 // cutover changed. The full socket suites cover the same surface over real
 // TCP; this file exists because sandboxed agent sessions cannot bind
 // 127.0.0.1 (`listen EPERM`), and the intent/role deltas still need an
-// in-sandbox check against the *production* routing — so it drives the real
-// createApp() request listener directly with synthetic req/res streams, one
-// layer below the socket, same handler code path.
+// in-sandbox check against the *production* routing — startInjectedApp
+// drives the real createApp() request listener directly, one layer below
+// the socket, same handler code path.
 
 // A git checkout containing this file — the agent-reply endpoints
 // require worktreePath to be a real git dir.
@@ -22,54 +21,8 @@ const REPO_WORKTREE = path.resolve(
   "..",
 );
 
-let server: Server;
-let handle: (req: IncomingMessage, res: ServerResponse) => void;
-
-async function inject(opts: {
-  method: string;
-  url: string;
-  body?: unknown;
-  headers?: Record<string, string>;
-}): Promise<{ status: number; body: Record<string, unknown> }> {
-  const req = new IncomingMessage(new Socket());
-  req.method = opts.method;
-  req.url = opts.url;
-  req.headers = {
-    host: "127.0.0.1",
-    "content-type": "application/json",
-    ...(opts.headers ?? {}),
-  };
-
-  const res = new ServerResponse(req);
-  return new Promise((resolve, reject) => {
-    let status = 0;
-    let payload = "";
-    res.writeHead = ((code: number) => {
-      status = code;
-      return res;
-    }) as typeof res.writeHead;
-    res.write = ((chunk: unknown) => {
-      payload += String(chunk);
-      return true;
-    }) as typeof res.write;
-    res.end = ((chunk?: unknown) => {
-      if (chunk !== undefined && chunk !== null) payload += String(chunk);
-      try {
-        resolve({
-          status: status || res.statusCode,
-          body: payload ? JSON.parse(payload) : {},
-        });
-      } catch (err) {
-        reject(err);
-      }
-      return res;
-    }) as typeof res.end;
-
-    handle(req, res);
-    if (opts.body !== undefined) req.push(JSON.stringify(opts.body));
-    req.push(null);
-  });
-}
+let app: InjectedApp;
+const inject: InjectedApp["inject"] = (opts) => app.inject(opts);
 
 function makeInteraction(overrides: Record<string, unknown> = {}) {
   return {
@@ -85,14 +38,11 @@ function makeInteraction(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(async () => {
-  const { createApp } = await import("./index.ts");
-  await initDb({ SHIPPABLE_DB_PATH: ":memory:" });
-  server = createApp();
-  handle = server.listeners("request")[0] as typeof handle;
+  app = await startInjectedApp();
 });
 
 afterEach(() => {
-  server.closeAllConnections?.();
+  app.close();
   resetForTests();
 });
 
