@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   buildCommentStops,
+  countUnresolvedThreads,
   changesetCoverage,
   fileCoverage,
   hunkCoverage,
@@ -540,6 +541,103 @@ describe("buildCommentStops", () => {
     const stops = buildCommentStops(cs, interactions);
     // The empty user:cs1/f1#h1:2 must NOT appear.
     expect(stops.some((s) => s.hunkId === "cs1/f1#h1" && s.lineIdx === 2)).toBe(false);
+  });
+
+  // Resolution drives n/N: a resolved thread stops interrupting the walk,
+  // an unresolved one keeps its stop. Human comment threads carry no
+  // resolution pressure and always keep theirs.
+  it("drops the stop of an accepted AI note; a later respond re-seats it", () => {
+    const { cs, interactions } = csWithComments();
+    const aiNoteKey = lineNoteReplyKey("cs1/f1#h1", 1);
+    const ack: Interaction = {
+      id: "ack1",
+      intent: "accept",
+      author: "you",
+      authorRole: "human",
+      body: "",
+      createdAt: "2026-04-30T01:00:00.000Z",
+    };
+    const acked = anchorEach(
+      { ...interactions, [aiNoteKey]: [...interactions[aiNoteKey], ack] },
+      cs,
+    );
+    expect(
+      buildCommentStops(cs, acked).some(
+        (s) => s.hunkId === "cs1/f1#h1" && s.lineIdx === 1,
+      ),
+    ).toBe(false);
+
+    const withdrawn = anchorEach(
+      {
+        ...interactions,
+        [aiNoteKey]: [
+          ...interactions[aiNoteKey],
+          ack,
+          { ...ack, id: "un1", intent: "respond", createdAt: "2026-04-30T02:00:00.000Z" },
+        ],
+      },
+      cs,
+    );
+    expect(
+      buildCommentStops(cs, withdrawn).some(
+        (s) => s.hunkId === "cs1/f1#h1" && s.lineIdx === 1,
+      ),
+    ).toBe(true);
+  });
+
+  it("countUnresolvedThreads counts unresolved threads seated on the changeset", () => {
+    const { cs, interactions } = csWithComments();
+    // The AI note is unresolved; the two human comment threads carry no
+    // resolution pressure and don't count.
+    expect(countUnresolvedThreads(cs, interactions)).toBe(1);
+
+    const aiNoteKey = lineNoteReplyKey("cs1/f1#h1", 1);
+    const acked = anchorEach(
+      {
+        ...interactions,
+        [aiNoteKey]: [
+          ...interactions[aiNoteKey],
+          {
+            id: "ack1",
+            intent: "accept",
+            author: "you",
+            authorRole: "human",
+            body: "",
+            createdAt: "2026-04-30T01:00:00.000Z",
+          },
+        ],
+      },
+      cs,
+    );
+    expect(countUnresolvedThreads(cs, acked)).toBe(0);
+  });
+
+  it("keeps a human comment thread's stop even after replies", () => {
+    const { cs, interactions } = csWithComments();
+    const key = userCommentKey("cs1/f2#h1", 0, "c1");
+    const replied = anchorEach(
+      {
+        ...interactions,
+        [key]: [
+          ...interactions[key],
+          {
+            id: "resp1",
+            intent: "respond",
+            author: "agent",
+            authorRole: "ai",
+            body: "done",
+            createdAt: "2026-04-30T03:00:00.000Z",
+            anchor: { type: "interaction", interactionId: interactions[key][0].id },
+          },
+        ],
+      },
+      cs,
+    );
+    expect(
+      buildCommentStops(cs, replied).some(
+        (s) => s.hunkId === "cs1/f2#h1" && s.lineIdx === 0,
+      ),
+    ).toBe(true);
   });
 
   it("adds a stop on the first hunk of a file that only has a detached thread", () => {

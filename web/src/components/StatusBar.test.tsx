@@ -18,6 +18,7 @@ describe("StatusBar", () => {
           filesDisplay: "reviewed 0/3",
           changesetSignOffDisplay: null,
           changesetSignedOff: false,
+          unresolvedDisplay: null,
           selectionHint: "selection L10-L12 · c to comment",
           defaultHint: "j/k line · ]/[ file · ? help",
         }}
@@ -42,6 +43,7 @@ describe("StatusBar", () => {
           filesDisplay: "reviewed 0/3",
           changesetSignOffDisplay: "changeset ✓",
           changesetSignedOff: true,
+          unresolvedDisplay: null,
           selectionHint: null,
           defaultHint: "j/k line · ]/[ file · ? help",
         }}
@@ -66,6 +68,7 @@ describe("StatusBar", () => {
           filesDisplay: "reviewed 0/3",
           changesetSignOffDisplay: "changeset",
           changesetSignedOff: false,
+          unresolvedDisplay: null,
           selectionHint: null,
           defaultHint: "j/k line · ]/[ file · ? help",
         }}
@@ -90,6 +93,7 @@ describe("StatusBar", () => {
           filesDisplay: "reviewed 0/3",
           changesetSignOffDisplay: null,
           changesetSignedOff: false,
+          unresolvedDisplay: null,
           selectionHint: null,
           defaultHint: "j/k line · ]/[ file · ? help",
         }}
@@ -97,5 +101,25 @@ describe("StatusBar", () => {
     );
 
     expect(screen.queryByText(/^changeset/)).toBeNull();
+  });
+
+  it("renders the unresolved-thread cell while threads await resolution", () => {
+    render(
+      <StatusBar
+        viewModel={{
+          lineDisplay: "line 1/10",
+          hunkDisplay: "hunk 1/2",
+          fileDisplay: "file 1/3",
+          readDisplay: "read 10%",
+          filesDisplay: "reviewed 0/3",
+          changesetSignOffDisplay: null,
+          changesetSignedOff: false,
+          unresolvedDisplay: "3 unresolved",
+          selectionHint: null,
+          defaultHint: "j/k line",
+        }}
+      />,
+    );
+    expect(screen.getByText("3 unresolved")).toBeTruthy();
   });
 });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, ReactNode } from "react";
 import {
   buildCommentStops,
+  countUnresolvedThreads,
   changesetCoverage,
   fileCoverage,
   getChangesetReviewToken,
@@ -2462,6 +2463,7 @@ function ReviewWorkspaceInner({
             getChangesetReviewToken(cs) === null
               ? null
               : isChangesetSignedOff(cs, state.reviewedChangesets),
+          unresolvedCount: countUnresolvedThreads(cs, state.interactions),
         })}
       />
     </div>

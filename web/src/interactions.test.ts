@@ -5,6 +5,7 @@ import {
   newReviewerInteractionId,
   selectIngestSignals,
   selectInteractions,
+  threadResolution,
 } from "./interactions";
 import {
   ackedNotesToInteractions,
@@ -888,5 +889,105 @@ describe("selectIngestSignals", () => {
       },
     };
     expect(selectIngestSignals(state).aiNoteByLine[`${HUNK_ID}:1`].summary).toBe("x");
+  });
+});
+
+// ── Thread resolution ────────────────────────────────────────────────────
+//
+// The forcing function of the intent remap: clean accept/reject used to force
+// decisions; now resolution does. A blocker (or any AI finding) stays
+// unresolved until a verdict reply exists — respond never resolves it. A
+// question resolves by being answered. A human comment carries no pressure.
+
+describe("threadResolution", () => {
+  function head(over: Partial<Interaction> = {}): Interaction {
+    return {
+      id: "h1",
+      intent: "comment",
+      author: "you",
+      authorRole: "human",
+      body: "b",
+      createdAt: "2026-05-06T10:00:00Z",
+      ...over,
+    };
+  }
+  function reply(over: Partial<Interaction> = {}): Interaction {
+    return {
+      id: "r1",
+      intent: "respond",
+      author: "agent",
+      authorRole: "ai",
+      body: "on it",
+      createdAt: "2026-05-06T11:00:00Z",
+      anchor: { type: "interaction", interactionId: "h1" },
+      ...over,
+    };
+  }
+
+  it("a blocker with no replies is unresolved", () => {
+    expect(threadResolution([head({ intent: "blocker" })])).toBe("unresolved");
+  });
+
+  it("a respond never resolves a blocker", () => {
+    expect(
+      threadResolution([head({ intent: "blocker" }), reply()]),
+    ).toBe("unresolved");
+  });
+
+  it("a verdict reply resolves a blocker — accept or reject alike", () => {
+    expect(
+      threadResolution([head({ intent: "blocker" }), reply({ intent: "accept" })]),
+    ).toBe("resolved");
+    expect(
+      threadResolution([head({ intent: "blocker" }), reply({ intent: "reject" })]),
+    ).toBe("resolved");
+  });
+
+  // Append-only semantics carry through: a respond after a verdict withdraws
+  // it (the acknowledge toggle writes exactly that), reopening the thread.
+  it("a respond after the verdict reopens the blocker", () => {
+    expect(
+      threadResolution([
+        head({ intent: "blocker" }),
+        reply({ id: "r1", intent: "accept", author: "you", authorRole: "human" }),
+        reply({ id: "r2", intent: "respond", author: "you", authorRole: "human",
+                createdAt: "2026-05-06T12:00:00Z" }),
+      ]),
+    ).toBe("unresolved");
+  });
+
+  it("an AI finding needs a verdict no matter how mild its intent", () => {
+    expect(
+      threadResolution([head({ intent: "comment", author: "ai", authorRole: "ai" })]),
+    ).toBe("unresolved");
+    expect(
+      threadResolution([
+        head({ intent: "comment", author: "ai", authorRole: "ai" }),
+        reply({ intent: "accept", author: "you", authorRole: "human" }),
+      ]),
+    ).toBe("resolved");
+  });
+
+  it("a question resolves by being answered — a respond is an answer", () => {
+    expect(threadResolution([head({ intent: "question" })])).toBe("unresolved");
+    expect(threadResolution([head({ intent: "question" }), reply()])).toBe("resolved");
+  });
+
+  it("an AI question resolves by being answered too", () => {
+    expect(
+      threadResolution([
+        head({ intent: "question", author: "ai", authorRole: "ai" }),
+        reply({ author: "you", authorRole: "human" }),
+      ]),
+    ).toBe("resolved");
+  });
+
+  it("a human comment thread carries no resolution pressure", () => {
+    expect(threadResolution([head()])).toBe("none");
+    expect(threadResolution([head(), reply()])).toBe("none");
+  });
+
+  it("an empty thread carries none", () => {
+    expect(threadResolution([])).toBe("none");
   });
 });
