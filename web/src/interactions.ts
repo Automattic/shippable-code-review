@@ -256,6 +256,30 @@ function compareByCreatedAt(a: Interaction, b: Interaction): number {
   return a.createdAt.localeCompare(b.createdAt);
 }
 
+// ── Thread resolution ────────────────────────────────────────────────────
+
+export type ThreadResolution = "resolved" | "unresolved" | "none";
+
+/**
+ * The forcing function that replaced mandatory verdicts (see the intent-
+ * vocabulary decision in docs/plans/v1-incremental-migration.md): a thread
+ * rooted in a `blocker` — or in any AI finding — is unresolved until a
+ * verdict reply exists, and `respond` never substitutes for one. A
+ * `question`-rooted thread resolves by being answered; any reply answers.
+ * A human comment thread carries no resolution pressure at all.
+ */
+export function threadResolution(list: Interaction[]): ThreadResolution {
+  const head = list.find((ix) => !isReply(ix)) ?? list[0];
+  if (!head) return "none";
+  if (head.intent === "question") {
+    return list.some((ix) => isReply(ix)) ? "resolved" : "unresolved";
+  }
+  if (head.intent === "blocker" || head.authorRole === "ai") {
+    return deriveCurrentResponse(list) !== null ? "resolved" : "unresolved";
+  }
+  return "none";
+}
+
 function emptyByIntent(): Record<InteractionIntent, Interaction[]> {
   return {
     comment: [],

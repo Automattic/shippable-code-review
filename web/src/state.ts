@@ -36,7 +36,7 @@ import {
   hunkContentKey,
 } from "./anchor";
 import { enrichWithFileContent } from "./expandContext";
-import { newReviewerInteractionId } from "./interactions";
+import { newReviewerInteractionId, threadResolution } from "./interactions";
 import { isIngestHead, threadKindFromKey, threadKindOf } from "./interactionKind";
 import { anchorFromInteraction, hunkLineForAnchor } from "./interactionAnchor";
 import { pickNextForFile, pickNextForChangeset } from "./quiz";
@@ -1228,6 +1228,10 @@ export function buildCommentStops(
     // summary or a verdict is about a whole hunk and has never been a stop.
     const kind = threadKindOf(list, key);
     if (kind !== "comment" && kind !== "annotation") continue;
+    // Resolution is the forcing function: a resolved thread stops
+    // interrupting the walk. Threads with no resolution pressure (human
+    // comments) always keep their stop.
+    if (threadResolution(list) === "resolved") continue;
     const site = stopSiteFor(list, cs);
     if (!site) continue;
     if (site.kind === "line") addIdx(site.hunkId, site.lineIdx);
@@ -1261,6 +1265,27 @@ export function buildCommentStops(
     }
   }
   return stops;
+}
+
+/**
+ * Threads on this changeset still waiting on their resolution — an
+ * unanswered question, or a blocker / AI finding with no verdict yet. The
+ * sign-off surface counts these; n/N walks their stops.
+ */
+export function countUnresolvedThreads(
+  cs: ChangeSet,
+  interactions: Record<string, Interaction[]>,
+): number {
+  let n = 0;
+  for (const [key, list] of Object.entries(interactions)) {
+    if (list.length === 0) continue;
+    const kind = threadKindOf(list, key);
+    if (kind !== "comment" && kind !== "annotation") continue;
+    if (threadResolution(list) !== "unresolved") continue;
+    if (!stopSiteFor(list, cs)) continue;
+    n++;
+  }
+  return n;
 }
 
 function moveToComment(state: ReviewState, delta: number): ReviewState {

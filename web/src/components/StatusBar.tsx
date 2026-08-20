@@ -41,6 +41,14 @@ export function StatusBar({ viewModel, transientHint }: Props) {
           {viewModel.changesetSignOffDisplay}
         </span>
       )}
+      {viewModel.unresolvedDisplay !== null && (
+        <span
+          className="statusbar__cell statusbar__cell--unresolved"
+          title="threads still waiting on a verdict or an answer · n/N to walk them"
+        >
+          {viewModel.unresolvedDisplay}
+        </span>
+      )}
       <span className="statusbar__spacer" />
       {transientHint ? (
         <span className="statusbar__hint statusbar__hint--tip">

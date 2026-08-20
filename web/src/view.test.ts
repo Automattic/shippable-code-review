@@ -197,9 +197,27 @@ describe("buildStatusBarViewModel defaultHint", () => {
       currentFileReadFraction: 0,
       currentFileReviewed: false,
       currentChangesetSignedOff: false,
+      unresolvedCount: 0,
       ...overrides,
     };
   }
+
+  it("surfaces the unresolved-thread count beside the sign-off cells", () => {
+    const vm = buildStatusBarViewModel(args({ unresolvedCount: 3 }));
+    expect(vm.unresolvedDisplay).toBe("3 unresolved");
+  });
+
+  it("hides the unresolved cell at zero", () => {
+    expect(buildStatusBarViewModel(args()).unresolvedDisplay).toBeNull();
+  });
+
+  it("holds the ⇧S nudge while unresolved threads remain", () => {
+    const vm = buildStatusBarViewModel(
+      args({ readCoverage: 1, currentChangesetSignedOff: false, unresolvedCount: 2 }),
+    );
+    expect(vm.defaultHint).not.toContain("⇧S");
+    expect(vm.defaultHint).toContain("2 unresolved");
+  });
 
   it("nudges ⇧S once the whole changeset is read but unsigned", () => {
     const vm = buildStatusBarViewModel(

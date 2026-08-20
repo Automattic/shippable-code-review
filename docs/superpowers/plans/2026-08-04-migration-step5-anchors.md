@@ -467,11 +467,33 @@ extended derivation and re-points every referencing table —
   new needs twelve) and is documented as "nice-to-have, never load-bearing".
   A stale dirty recent re-loads fresh from its worktree source.
 
-### Next: exercise the AI-note path in the browser, then commit 8
+**Commit 8 (resolution semantics) is complete** (2026-08-20). The forcing
+function lives in `threadResolution(list)` (interactions.ts):
 
-`selectIngestSignals`' AI-note path went live at the role remap — exercise it
-in the app per the note below (needs the dev server; the sandbox can't bind
-ports). Then commits 8–9: resolution semantics, docs.
+- **blocker-rooted, or rooted in any AI finding** → unresolved until the
+  verdict rollup (`deriveCurrentResponse`) is non-null. `respond` never
+  resolves; a respond *after* a verdict withdraws it and reopens the thread
+  (the acknowledge toggle writes exactly that pair).
+- **question-rooted** (either author) → resolved once any reply exists — an
+  AI question genuinely asks the human something; answering it is the
+  resolution, chosen over the AI-finding rule when both could claim it.
+- **human comment threads** → `"none"`: no resolution pressure, ever.
+
+Where it drives behaviour: `buildCommentStops` skips *resolved* threads —
+n/N walks unresolved findings and every human conversation, and an accepted
+AI note finally drops out of the walk (it never did before). The StatusBar
+gains an "N unresolved" cell (`countUnresolvedThreads`, seated-on-changeset
+threads only), and the ⇧S sign-off nudge holds until the count reaches zero
+— it points at n/N instead. Sign-off itself is not hard-blocked; nothing in
+the plan asked for that.
+
+### Next: browser exercise, then commit 9 — docs
+
+Two things now need the in-app pass (dev server required; the sandbox can't
+bind ports): the AI-note path that went live at the role remap, and the
+resolution behaviour above — the plan explicitly wants it exercised in the
+browser before merge, not only in tests. Then commit 9: plan/docs update
+marking step 5 done.
 
 ### Still to exercise in a browser
 

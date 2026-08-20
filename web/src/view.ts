@@ -663,6 +663,12 @@ export interface StatusBarViewModel {
    */
   changesetSignedOff: boolean;
   /**
+   * "3 unresolved" while threads still wait on their resolution — an
+   * unanswered question, or a blocker / AI finding with no verdict. Null at
+   * zero, hiding the cell.
+   */
+  unresolvedDisplay: string | null;
+  /**
    * "selection L12–L18 · c to comment" when the reviewer has an active
    * shift-extended selection. Null otherwise. Replaces the trailing hint
    * temporarily so the affordance is paired with the selection state.
@@ -715,6 +721,8 @@ export interface BuildStatusBarViewModelArgs {
    * the sign-off state at the current revision.
    */
   currentChangesetSignedOff: boolean | null;
+  /** Threads still waiting on their resolution (see countUnresolvedThreads). */
+  unresolvedCount: number;
 }
 
 const DEFAULT_HINT =
@@ -735,6 +743,7 @@ export function buildStatusBarViewModel({
   currentFileReadFraction,
   currentFileReviewed,
   currentChangesetSignedOff,
+  unresolvedCount,
 }: BuildStatusBarViewModelArgs): StatusBarViewModel {
   // Priority: an unacked note on the current line is the most actionable
   // signal — surface r/a first. Then, when the whole changeset has been
@@ -746,6 +755,14 @@ export function buildStatusBarViewModel({
   let defaultHint: string;
   if (lineHasAiNote && !lineNoteAcked) {
     defaultHint = "a ack · r reply · c comment · ]/[ file · ? help";
+  } else if (
+    readCoverage >= 1 &&
+    currentChangesetSignedOff === false &&
+    unresolvedCount > 0
+  ) {
+    // Resolution is the forcing function: the ⇧S nudge waits until every
+    // question is answered and every finding has its verdict.
+    defaultHint = `${unresolvedCount} unresolved · n/N to walk them · ? help`;
   } else if (readCoverage >= 1 && currentChangesetSignedOff === false) {
     defaultHint = "⇧S sign off changeset · / prompt · ? help";
   } else if (currentFileReadFraction >= 1 && !currentFileReviewed) {
@@ -767,6 +784,8 @@ export function buildStatusBarViewModel({
           ? "changeset ✓"
           : "changeset",
     changesetSignedOff: currentChangesetSignedOff === true,
+    unresolvedDisplay:
+      unresolvedCount > 0 ? `${unresolvedCount} unresolved` : null,
     selectionHint: selection
       ? `selection L${selection.loLineNo}–L${selection.hiLineNo} · c to comment`
       : null,
