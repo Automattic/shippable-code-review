@@ -3,7 +3,7 @@ import type { SqliteDb } from "./adapter.ts";
 // The `interactions` table and a `schema_meta` version row. `runMigrations`
 // applies ordered forward steps from the stored version up to `SCHEMA_HEAD`.
 
-export const SCHEMA_HEAD = 8;
+export const SCHEMA_HEAD = 9;
 
 type Migration = (db: SqliteDb) => void;
 
@@ -160,6 +160,29 @@ const MIGRATIONS: Migration[] = [
   // Existing rows stay null until the migrate step backfills them.
   (db) => {
     db.exec("ALTER TABLE interactions ADD COLUMN kind TEXT");
+  },
+  // v8 → v9: the v1 intent vocabulary (docs/plans/v1-incremental-migration.md,
+  // intent-vocabulary decision). Data-only pass, ordered so each row is
+  // remapped exactly once:
+  //   - asks used as replies → respond (the neutral reply intent)
+  //   - a reviewer's ack acknowledged a finding → accept; an agent's ack meant
+  //     "saw it, no commitment either way" → respond, because turning it into
+  //     accept would fabricate a verdict the agent never rendered
+  //   - unack (the reviewer's ack retraction) → respond
+  //   - remaining request heads → comment
+  (db) => {
+    db.exec(`
+      UPDATE interactions SET intent = 'respond'
+        WHERE target = 'reply'
+          AND intent IN ('comment', 'question', 'request', 'blocker')
+    `);
+    db.exec(
+      "UPDATE interactions SET intent = 'accept' WHERE intent = 'ack' AND author_role = 'user'"
+    );
+    db.exec(
+      "UPDATE interactions SET intent = 'respond' WHERE intent IN ('ack', 'unack')"
+    );
+    db.exec("UPDATE interactions SET intent = 'comment' WHERE intent = 'request'");
   },
 ];
 

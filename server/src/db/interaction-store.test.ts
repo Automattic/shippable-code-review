@@ -441,7 +441,7 @@ describe("postAgentInteraction", () => {
       worktreePath: "/wt/eta",
       threadKey: null,
       target: "reply",
-      intent: "ack",
+      intent: "respond",
       author: "agent-x",
       body: "done",
       createdAt: "2026-01-01T00:00:00.000Z",
@@ -468,7 +468,7 @@ describe("postAgentInteraction", () => {
       worktreePath: "/wt/eta",
       threadKey: null,
       target: "reply",
-      intent: "ack",
+      intent: "respond",
       author: "agent-x",
       body: "done",
       createdAt: "2026-01-01T00:00:00.000Z",
@@ -517,13 +517,13 @@ describe("listAgentReplies", () => {
     postAgentInteraction({
       id: "late",
       worktreePath: "/wt/lambda",
-      threadKey: null, target: "reply", intent: "ack", author: "bot",
+      threadKey: null, target: "reply", intent: "respond", author: "bot",
       body: "b", createdAt: "2026-01-01T00:00:02.000Z", payload: {},
     });
     postAgentInteraction({
       id: "early",
       worktreePath: "/wt/lambda",
-      threadKey: null, target: "reply", intent: "ack", author: "bot",
+      threadKey: null, target: "reply", intent: "respond", author: "bot",
       body: "a", createdAt: "2026-01-01T00:00:00.000Z", payload: {},
     });
 

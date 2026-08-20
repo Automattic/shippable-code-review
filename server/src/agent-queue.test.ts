@@ -256,7 +256,7 @@ describe("postReply / postTopLevel / listReplies", () => {
         postReply(WT, {
           parentId: `c${i}`,
           body: `r${i}`,
-          intent: "ack",
+          intent: "respond",
         }),
       );
     }
@@ -311,7 +311,7 @@ describe("postReply / postTopLevel / listReplies", () => {
       lines: "3",
       target: "line",
       body: "agent note",
-      intent: "request",
+      intent: "comment",
       rationale: "this leaks a handle",
       suggestedFix: "close(fd)",
       confidence: "high",
@@ -361,7 +361,7 @@ describe("postReply / postTopLevel / listReplies", () => {
   });
 
   it("appends rather than overwrites repeated replies to the same parentId", async () => {
-    postReply(WT, { parentId: "c1", body: "first", intent: "ack" });
+    postReply(WT, { parentId: "c1", body: "first", intent: "respond" });
     // Distinct createdAt so the store's (created_at, id) ordering is stable —
     // two synchronous posts can otherwise collapse to the same millisecond.
     await new Promise((r) => setTimeout(r, 5));
@@ -372,9 +372,9 @@ describe("postReply / postTopLevel / listReplies", () => {
   });
 
   it("returns entries sorted by postedAt ascending", async () => {
-    postReply(WT, { parentId: "c1", body: "a", intent: "ack" });
+    postReply(WT, { parentId: "c1", body: "a", intent: "respond" });
     await new Promise((r) => setTimeout(r, 5));
-    postReply(WT, { parentId: "c2", body: "b", intent: "ack" });
+    postReply(WT, { parentId: "c2", body: "b", intent: "respond" });
     const replies = listReplies(WT);
     expect(replies.map((r) => r.body)).toEqual(["a", "b"]);
     expect(
@@ -399,7 +399,7 @@ describe("readAllInteractions", () => {
     const agentId = postReply(WT, {
       parentId: reviewerId,
       body: "on it",
-      intent: "ack",
+      intent: "respond",
     });
     const ids = readAllInteractions(WT).map((i) => i.id);
     expect(ids).toContain(reviewerId);
@@ -413,7 +413,7 @@ describe("readAllInteractions", () => {
   });
 
   it("scopes to the requesting worktree", () => {
-    postReply(WT, { parentId: "c1", body: "x", intent: "ack" });
+    postReply(WT, { parentId: "c1", body: "x", intent: "respond" });
     expect(readAllInteractions("/tmp/other")).toEqual([]);
   });
 
@@ -437,7 +437,7 @@ describe("withReferencedParents", () => {
       body: "head",
       intent: "comment",
     });
-    postReply(WT, { parentId, body: "child", intent: "ack" });
+    postReply(WT, { parentId, body: "child", intent: "respond" });
     const replyOnly = readAllInteractions(WT).filter((i) => i.target === "reply");
     expect(replyOnly).toHaveLength(1);
     const out = withReferencedParents(WT, replyOnly).map((i) => i.id);
@@ -453,7 +453,7 @@ describe("withReferencedParents", () => {
       body: "head",
       intent: "comment",
     });
-    postReply(WT, { parentId, body: "child", intent: "ack" });
+    postReply(WT, { parentId, body: "child", intent: "respond" });
     const all = readAllInteractions(WT);
     expect(withReferencedParents(WT, all)).toHaveLength(all.length);
   });
@@ -472,8 +472,8 @@ describe("withReferencedParents", () => {
       body: "top",
       intent: "comment",
     });
-    const mid = postReply(WT, { parentId: top, body: "mid", intent: "ack" });
-    postReply(WT, { parentId: mid, body: "leaf", intent: "ack" });
+    const mid = postReply(WT, { parentId: top, body: "mid", intent: "respond" });
+    postReply(WT, { parentId: mid, body: "leaf", intent: "respond" });
     const leafOnly = readAllInteractions(WT).filter((i) => i.body === "leaf");
     const out = withReferencedParents(WT, leafOnly).map((i) => i.id);
     expect(out).toContain(top);
@@ -623,7 +623,7 @@ describe("formatPayload", () => {
     const c = makeInteraction({
       id: "interaction-id-abc-123",
       target: "line",
-      intent: "request",
+      intent: "comment",
       author: "@romina",
       authorRole: "user",
       file: "a.ts",
@@ -632,14 +632,14 @@ describe("formatPayload", () => {
     const out = formatPayload([c], "sha");
     expect(out).toContain('id="interaction-id-abc-123"');
     expect(out).toMatch(
-      /<interaction id="interaction-id-abc-123" target="line" intent="request" author="@romina" authorRole="user" file="a.ts"/,
+      /<interaction id="interaction-id-abc-123" target="line" intent="comment" author="@romina" authorRole="user" file="a.ts"/,
     );
   });
 
   it("emits parentId on a reply so the agent can find the parent comment", () => {
     const c = makeInteraction({
       target: "reply",
-      intent: "ack",
+      intent: "respond",
       parentId: "r-parent-1",
     });
     const out = formatPayload([c], "sha");
@@ -700,24 +700,21 @@ describe("formatPayload", () => {
 
 describe("isValidInteractionPair", () => {
   it("rejects a response intent on a code target", () => {
-    expect(isValidInteractionPair("line", "ack")).toBe(false);
+    expect(isValidInteractionPair("line", "respond")).toBe(false);
     expect(isValidInteractionPair("block", "accept")).toBe(false);
     expect(isValidInteractionPair("line", "reject")).toBe(false);
-    expect(isValidInteractionPair("line", "unack")).toBe(false);
   });
 
   it("accepts an ask intent on a code target", () => {
     expect(isValidInteractionPair("line", "comment")).toBe(true);
     expect(isValidInteractionPair("block", "question")).toBe(true);
-    expect(isValidInteractionPair("line", "request")).toBe(true);
     expect(isValidInteractionPair("block", "blocker")).toBe(true);
   });
 
   it("accepts response intents on the reply target", () => {
-    expect(isValidInteractionPair("reply", "ack")).toBe(true);
+    expect(isValidInteractionPair("reply", "respond")).toBe(true);
     expect(isValidInteractionPair("reply", "accept")).toBe(true);
     expect(isValidInteractionPair("reply", "reject")).toBe(true);
-    expect(isValidInteractionPair("reply", "unack")).toBe(true);
   });
 
   it("accepts ask intents on the reply target (restating the ask)", () => {

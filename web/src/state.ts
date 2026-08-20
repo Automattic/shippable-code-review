@@ -12,12 +12,14 @@ import type {
   LineSelection,
   ParsedReplyKey,
   Question,
+  ResponseIntent,
   ReviewState,
   QuizState,
   QuizSelfEval,
 } from "./types";
 import {
   blockCommentKey,
+  isResponseIntent,
   hunkSummaryReplyKey,
   lineNoteReplyKey,
   mintCommentId,
@@ -59,7 +61,7 @@ export type PolledAgentReply =
       id: string;
       parentId: string;
       body: string;
-      intent: "ack" | "accept" | "reject";
+      intent: "accept" | "reject" | "respond";
       author: string;
       authorRole: "agent";
       target: InteractionTarget;
@@ -72,7 +74,7 @@ export type PolledAgentReply =
       /** Line number or range — `"118"` or `"72-79"`. */
       lines: string;
       body: string;
-      intent: "comment" | "question" | "request" | "blocker";
+      intent: "comment" | "question" | "blocker";
       author: string;
       authorRole: "agent";
       target: "line" | "block";
@@ -198,7 +200,7 @@ export type Action =
   | { type: "DISMISS_GUIDE"; guideId: string }
   | {
       // Toggle the local user's ack on the AI note at (hunkId, lineIdx).
-      // Appends an Interaction { intent: "ack" } or { intent: "unack" }
+      // Appends an Interaction { intent: "accept" } or { intent: "respond" }
       // depending on the user's most recent response on that thread. The
       // append-only log preserves history; the seam derives current state.
       type: "TOGGLE_ACK";
@@ -456,13 +458,13 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       for (let i = existing.length - 1; i >= 0; i--) {
         const ix = existing[i];
         if (ix.author !== author) continue;
-        if (ix.intent === "ack" || ix.intent === "unack") {
+        if (isResponseIntent(ix.intent)) {
           lastResponse = ix;
           break;
         }
       }
-      const nextIntent: "ack" | "unack" =
-        lastResponse?.intent === "ack" ? "unack" : "ack";
+      const nextIntent: "accept" | "respond" =
+        lastResponse?.intent === "accept" ? "respond" : "accept";
       const interaction: Interaction = stampPosition(
         {
           id: newReviewerInteractionId(),
@@ -1806,15 +1808,15 @@ export function isAckedByMe(
   for (let i = list.length - 1; i >= 0; i--) {
     const ix = list[i];
     if (ix.author !== user) continue;
-    if (ix.intent === "ack") return true;
-    if (ix.intent === "unack") return false;
+    if (!isResponseIntent(ix.intent)) continue;
+    return ix.intent === "accept";
   }
   return false;
 }
 
 /**
  * Returns the set of `${hunkId}:${lineIdx}` keys where the local user's
- * latest response on the AI-note thread is `ack`. Use this when handing
+ * latest response on the AI-note thread is `accept`. Use this when handing
  * off to view-model builders that still take `acked: Set<string>`.
  */
 export function selectAckedNotes(
@@ -1825,16 +1827,16 @@ export function selectAckedNotes(
   const cs = activeChangeset(state);
   for (const [threadKey, list] of Object.entries(state.interactions)) {
     if (threadKindOf(list, threadKey) !== "annotation") continue;
-    let latest: "ack" | "unack" | null = null;
+    let latest: ResponseIntent | null = null;
     for (let i = list.length - 1; i >= 0; i--) {
       const ix = list[i];
       if (ix.author !== user) continue;
-      if (ix.intent === "ack" || ix.intent === "unack") {
+      if (isResponseIntent(ix.intent)) {
         latest = ix.intent;
         break;
       }
     }
-    if (latest !== "ack") continue;
+    if (latest !== "accept") continue;
     // The set is keyed by position, so it has to be read from the anchor: an
     // annotation that moved is still acked, at its new line.
     const site = cs ? stopSiteFor(list, cs) : null;
@@ -1892,7 +1894,7 @@ export function ackedNotesToInteractions(
     const threadKey = lineNoteReplyKey(hunkId, lineIdx);
     const ack: Interaction = {
       id: `acked:${threadKey}:${user}`,
-      intent: "ack",
+      intent: "accept",
       author: user,
       authorRole: "user",
       body: "",

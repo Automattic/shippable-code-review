@@ -1213,7 +1213,9 @@ function ReviewWorkspaceInner({
     const head = state.interactions[key]?.[0];
     const base: Interaction = {
       id: interactionId,
-      intent: "comment",
+      // A message into an existing thread is a response; the first message
+      // on a fresh thread is the ask that starts it.
+      intent: head ? "respond" : "comment",
       author: "you",
       authorRole: "user",
       body,

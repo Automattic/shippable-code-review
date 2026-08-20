@@ -31,8 +31,8 @@ function newAgentInteractionId(): string {
 
 export type InteractionTarget = "line" | "block" | "reply";
 
-export type AskIntent = "comment" | "question" | "request" | "blocker";
-export type ResponseIntent = "ack" | "unack" | "accept" | "reject";
+export type AskIntent = "comment" | "question" | "blocker";
+export type ResponseIntent = "accept" | "reject" | "respond";
 export type InteractionIntent = AskIntent | ResponseIntent;
 
 export type InteractionAuthorRole = "user" | "ai" | "agent";
@@ -52,7 +52,7 @@ export type CommentSource = "local" | "external";
 export type Confidence = "low" | "medium" | "high";
 
 export function isAskIntent(i: InteractionIntent): i is AskIntent {
-  return i === "comment" || i === "question" || i === "request" || i === "blocker";
+  return i === "comment" || i === "question" || i === "blocker";
 }
 
 export function isInteractionTarget(v: unknown): v is InteractionTarget {
@@ -63,12 +63,10 @@ export function isInteractionIntent(v: unknown): v is InteractionIntent {
   return (
     v === "comment" ||
     v === "question" ||
-    v === "request" ||
     v === "blocker" ||
-    v === "ack" ||
-    v === "unack" ||
     v === "accept" ||
-    v === "reject"
+    v === "reject" ||
+    v === "respond"
   );
 }
 
@@ -129,10 +127,10 @@ export interface DeliveredInteraction extends Interaction {
   deliveredAt: string;
 }
 
-/** Server-side outcome alias for the typed response intents accepted on
- *  the reply endpoint. Kept as a Response-intent subset for now — `unack`
- *  is a local toggle, not something an agent posts back. */
-export type AgentResponseIntent = Exclude<ResponseIntent, "unack">;
+/** Server-side alias for the response intents accepted on the reply
+ *  endpoint. Agents post all three: a verdict (`accept`/`reject`) or the
+ *  neutral `respond` — an answer or "saw it, no commitment either way". */
+export type AgentResponseIntent = ResponseIntent;
 
 // ─── StoredInteraction → wire projection ─────────────────────────────────────
 

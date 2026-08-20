@@ -844,6 +844,23 @@ describe("ReviewWorkspace — + comment mints a thread per click", () => {
     expect(thread[1].anchor).toEqual({ type: "interaction", interactionId: headId });
   });
 
+  it("a reply carries the respond intent; the head keeps comment", () => {
+    let latest: ReviewState = initialState([]);
+    render(<StatefulWorkspace onState={(s) => (latest = s)} />);
+
+    submitComment("head comment");
+    const key = userThreadKeys(latest)[0];
+
+    fireEvent.click(screen.getByRole("button", { name: "+ reply" }));
+    fireEvent.change(screen.getByPlaceholderText("Write a reply…"), {
+      target: { value: "a reply" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "send" }));
+
+    const thread = latest.interactions[key];
+    expect(thread.map((ix) => ix.intent)).toEqual(["comment", "respond"]);
+  });
+
   it("a thread head anchors to code, not to another interaction", () => {
     let latest: ReviewState = initialState([]);
     render(<StatefulWorkspace onState={(s) => (latest = s)} />);

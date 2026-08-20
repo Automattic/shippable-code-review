@@ -234,8 +234,8 @@ export async function handleWatchReviewComments(
   }
 }
 
-export type AgentResponseIntent = "ack" | "accept" | "reject";
-export type AskIntent = "comment" | "question" | "request" | "blocker";
+export type AgentResponseIntent = "accept" | "reject" | "respond";
+export type AskIntent = "comment" | "question" | "blocker";
 export type AgentIntent = AgentResponseIntent | AskIntent;
 
 interface PostCommentInput {
@@ -270,16 +270,11 @@ interface PostCommentResponse {
   id: string;
 }
 
-const ASK_INTENTS: readonly AskIntent[] = [
-  "comment",
-  "question",
-  "request",
-  "blocker",
-];
+const ASK_INTENTS: readonly AskIntent[] = ["comment", "question", "blocker"];
 const RESPONSE_INTENTS: readonly AgentResponseIntent[] = [
-  "ack",
   "accept",
   "reject",
+  "respond",
 ];
 
 function isAskIntent(value: unknown): value is AskIntent {
@@ -321,12 +316,12 @@ export async function handlePostReviewComment(
   }
   if (hasParent && !isResponseIntent(input.intent)) {
     return errorResult(
-      "Reply intent must be one of: ack, accept, reject.",
+      "Reply intent must be one of: accept, reject, respond.",
     );
   }
   if (!hasParent && !isAskIntent(input.intent)) {
     return errorResult(
-      "Top-level intent must be one of: comment, question, request, blocker.",
+      "Top-level intent must be one of: comment, question, blocker.",
     );
   }
   if (

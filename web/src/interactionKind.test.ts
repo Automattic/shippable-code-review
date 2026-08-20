@@ -63,10 +63,9 @@ describe("isReply", () => {
   // An ack answers an AI annotation but anchors to the annotated line, so the
   // anchor alone would call it a thread head.
   it("counts a response intent as a reply even when it anchors to code", () => {
-    expect(isReply(ix({ intent: "ack", anchor: CODE }))).toBe(true);
-    expect(isReply(ix({ intent: "unack", anchor: CODE }))).toBe(true);
     expect(isReply(ix({ intent: "accept", anchor: CODE }))).toBe(true);
     expect(isReply(ix({ intent: "reject", anchor: CODE }))).toBe(true);
+    expect(isReply(ix({ intent: "respond", anchor: CODE }))).toBe(true);
   });
 
   it("counts an ask that roots on another interaction as a reply", () => {

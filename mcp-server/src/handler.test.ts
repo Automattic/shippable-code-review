@@ -294,7 +294,7 @@ describe("handlePostReviewComment — reply mode", () => {
     const { fetchFn, calls } = makeFetch(jsonResponse({ id: "x" }));
 
     await handlePostReviewComment(
-      { parentInteractionId: "c1", replyText: "x", intent: "ack" },
+      { parentInteractionId: "c1", replyText: "x", intent: "respond" },
       { fetchFn, cwd: () => "/tmp/cwd" },
     );
 
@@ -348,7 +348,7 @@ describe("handlePostReviewComment — reply mode", () => {
         worktreePath: "/repo",
         parentInteractionId: "c1",
         replyText: "x",
-        intent: "ack",
+        intent: "respond",
       },
       { fetchFn },
     );
@@ -431,7 +431,7 @@ describe("handlePostReviewComment — top-level mode", () => {
         file: "src/foo.ts",
         lines: "42",
         replyText: "noticed this",
-        intent: "request",
+        intent: "comment",
         rationale: "this matters because",
       },
       { fetchFn },
@@ -448,7 +448,7 @@ describe("handlePostReviewComment — top-level mode", () => {
       file: "src/foo.ts",
       lines: "42",
       body: "noticed this",
-      intent: "request",
+      intent: "comment",
       rationale: "this matters because",
     });
   });
@@ -462,7 +462,7 @@ describe("handlePostReviewComment — top-level mode", () => {
         file: "src/foo.ts",
         lines: "1-3",
         replyText: "x",
-        intent: "ack",
+        intent: "respond",
       },
       { fetchFn },
     );
@@ -507,7 +507,7 @@ describe("handlePostReviewComment — top-level mode", () => {
         file: "src/foo.ts",
         lines: "42",
         replyText: "noticed this",
-        intent: "request",
+        intent: "comment",
       },
       { fetchFn },
     );
@@ -526,7 +526,7 @@ describe("handlePostReviewComment — top-level mode", () => {
         file: "src/foo.ts",
         lines: "42",
         replyText: "noticed this",
-        intent: "request",
+        intent: "comment",
         rationale: "this leaks a handle",
         suggestedFix: "close(fd)",
         confidence: "high",
@@ -543,7 +543,7 @@ describe("handlePostReviewComment — top-level mode", () => {
       file: "src/foo.ts",
       lines: "42",
       body: "noticed this",
-      intent: "request",
+      intent: "comment",
       rationale: "this leaks a handle",
       suggestedFix: "close(fd)",
       confidence: "high",
@@ -760,7 +760,7 @@ describe("agent identity headers", () => {
         worktreePath: "/repo",
         parentInteractionId: "c1",
         replyText: "fixed it",
-        intent: "ack",
+        intent: "respond",
       },
       { fetchFn },
     );
@@ -805,7 +805,7 @@ describe("agent identity headers", () => {
         worktreePath: "/repo",
         parentInteractionId: "c1",
         replyText: "x",
-        intent: "ack",
+        intent: "respond",
       },
       { fetchFn: post.fetchFn },
     );

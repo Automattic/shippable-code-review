@@ -361,11 +361,51 @@ made there:
 - `server/src/github/pr-load.ts` builds the contracted shape; the thread key
   rides only as the `prInteractions` record key.
 
-### Next: commit 4 — intent remap
+**Contract verified end to end** (2026-08-20): all nine socket suites were
+re-run outside the sandbox after the contract commit — 267/267, including
+`db/interaction-endpoints.test.ts` (44), which exercises the POST validation
+path now fed by *derived* `target`/`parentId`.
 
-Then commits 4–9: intent remap (and `target`'s removal, see the `target` note),
-role remap + `author_id`, `deriveChangesetId`, changeset-id remap, resolution
-semantics, docs.
+**Commit 4 (intent remap) is complete** (2026-08-20). The v1 vocabulary —
+`AskIntent = comment | question | blocker`, `ResponseIntent = accept | reject
+| respond` — is now the only one, across web, server, and mcp-server. The
+schema migration is **v9**, not the v7 the plan predicted: expand took v7
+(`anchor_json`) and the kind column took v8. Decisions made here:
+
+- **The blanket `ack → accept` remap was wrong for agents.** The reviewer's
+  toggle-ack acknowledges a finding — that is `accept`. The agent's ack was
+  documented as "saw it, no commitment either way" — mapping that to `accept`
+  would fabricate a verdict, the same trap the synthesised-checks decision
+  avoids. The v9 migration splits on `author_role`: `user` acks → `accept`,
+  everything else → `respond`. Asks on reply targets → `respond` (before the
+  `request → comment` pass, so request-replies land on `respond`).
+- **Replies now carry `respond` at creation.** `handleSubmitReply` writes
+  `head ? "respond" : "comment"` — a message into an existing thread is a
+  response, the first message on a fresh thread is its ask. Matches the
+  ask⇔code / response⇔interaction rule by construction.
+- **The acknowledge toggle writes `accept`/`respond`** (per the 2026-08-04
+  decision); `isAckedByMe`/`selectAckedNotes` read the author's latest
+  *response* intent and count only `accept` as acked. Consequence: a text
+  reply (now `respond`) after an accept reads as withdrawing it. Defensible —
+  revisit at resolution semantics (commit 8) if it grates.
+- **`currentResponse` is now a verdict rollup.** `deriveCurrentResponse`
+  skips `respond` the way it used to skip `unack`; a thread with only
+  responds resolves to null. This is the shape commit 8 builds on.
+- **`warning` severity now rides only `blocker`.** With `request` gone,
+  `intentToSeverity` demotes historical request rows (migrated to `comment`)
+  to info. Consequence of the decided `request → comment` remap; agents that
+  mean "must fix" say `blocker`, everything else is a comment.
+- **Bodyless writes are `accept`/`respond`** (the toggle's rows), replacing
+  the ack/unack exemption in the interactions POST validation.
+- The agent reply endpoint and MCP tool now accept `accept | reject |
+  respond`; tool descriptions updated (respond = an answer or anything with
+  no commitment either way; comment absorbs the non-blocking change request).
+
+### Next: commit 5 — role remap + `author_id` backfill
+
+Then commits 5–9: role remap + `author_id`, `deriveChangesetId`, changeset-id
+remap, resolution semantics, docs. At commit 5, exercise the AI-note path in
+the browser (below).
 
 ### Still to exercise in a browser
 

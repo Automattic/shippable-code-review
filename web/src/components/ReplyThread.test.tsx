@@ -429,7 +429,7 @@ describe("ReplyThread — agent replies as sibling Interactions", () => {
       agentIx({
         id: "ar3",
         body: "noted",
-        intent: "ack",
+        intent: "respond",
         createdAt: "2026-05-06T12:37:01.000Z",
       }),
     ];
@@ -454,7 +454,7 @@ describe("ReplyThread — agent replies as sibling Interactions", () => {
     );
     expect(container.querySelector(".agent-reply--accept")).not.toBeNull();
     expect(container.querySelector(".agent-reply--reject")).not.toBeNull();
-    expect(container.querySelector(".agent-reply--ack")).not.toBeNull();
+    expect(container.querySelector(".agent-reply--respond")).not.toBeNull();
     const bodies = Array.from(
       container.querySelectorAll(".agent-reply__body"),
     ).map((el) => el.textContent);
@@ -466,7 +466,7 @@ describe("ReplyThread — agent replies as sibling Interactions", () => {
     const a = agentIx({
       id: "a",
       body: "A",
-      intent: "ack",
+      intent: "respond",
       createdAt: "2026-05-06T12:35:01.000Z",
     });
     const z = agentIx({
@@ -669,7 +669,7 @@ describe("ReplyThread — structured agent fields", () => {
   // AgentRow, and the head must route through AgentRow, not renderUserRow.
   function renderAgentHead(over: Partial<Interaction> = {}) {
     return renderThread([
-      agentIx({ intent: "request", ...over }),
+      agentIx({ intent: "comment", ...over }),
     ]);
   }
 

@@ -106,8 +106,9 @@ export async function handleInteractionsUpsert(
     writeJson(res, origin, 400, { error: "author must be a non-empty string" });
     return;
   }
-  // ack/unack are state toggles with no authored text — allow empty body.
-  const bodyless = b.intent === "ack" || b.intent === "unack";
+  // The reviewer's acknowledge toggle writes accept/respond rows with no
+  // authored text — allow empty body for those intents.
+  const bodyless = b.intent === "accept" || b.intent === "respond";
   if (typeof b.body !== "string" || (b.body === "" && !bodyless)) {
     writeJson(res, origin, 400, { error: "body must be a non-empty string" });
     return;

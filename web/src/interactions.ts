@@ -42,10 +42,10 @@ export interface ThreadSummary {
   /** Intent of the first interaction in the thread. Always an ask. */
   originalAsk: AskIntent;
   /**
-   * Latest response intent (rolled up across authors). `unack` cancels the
-   * author's prior `ack` and resolves to null at the thread level.
+   * Latest verdict (rolled up across authors). `respond` is a neutral reply,
+   * not a verdict — a thread with only responds resolves to null here.
    */
-  currentResponse: Exclude<ResponseIntent, "unack"> | null;
+  currentResponse: Exclude<ResponseIntent, "respond"> | null;
   interactions: Interaction[];
 }
 
@@ -107,7 +107,7 @@ function projectByThread(state: ReviewState): {
 
 /** What the view needs to render an AI per-line note. */
 export interface AiNoteSignal {
-  /** Maps to `intent`: comment → info, question → question, request → warning. */
+  /** Maps to `intent`: comment → info, question → question, blocker → warning. */
   severity: "info" | "question" | "warning";
   /** First line of the interaction body — the headline shown on the badge. */
   summary: string;
@@ -208,7 +208,7 @@ function toAiNoteSignal(
 
 function intentToSeverity(intent: InteractionIntent): AiNoteSignal["severity"] {
   if (intent === "question") return "question";
-  if (intent === "request" || intent === "blocker") return "warning";
+  if (intent === "blocker") return "warning";
   return "info";
 }
 
@@ -225,28 +225,29 @@ function summariseThread(threadKey: string, interactions: Interaction[]): Thread
 }
 
 /**
- * Latest per-author response, rolled up across the thread. `unack` cancels
- * an author's prior `ack`, dropping them out of the rollup. The thread-level
- * `currentResponse` is the latest non-cancelled response across all authors.
+ * Latest per-author response, rolled up across the thread. A `respond`
+ * withdraws its author's earlier verdict (the acknowledge toggle writes one
+ * to un-accept) without rendering a new one, so it drops the author out of
+ * the rollup. The thread-level `currentResponse` is the latest remaining
+ * verdict across all authors.
  */
 function deriveCurrentResponse(
   interactions: Interaction[],
-): Exclude<ResponseIntent, "unack"> | null {
+): Exclude<ResponseIntent, "respond"> | null {
   // Reverse-walk by author so we honour append-only semantics: the last
-  // entry per author wins, unless it's `unack`.
+  // entry per author wins, unless it's `respond`.
   const latestByAuthor = new Map<string, Interaction>();
   for (const ix of interactions) {
     if (!isResponseIntent(ix.intent)) continue;
     latestByAuthor.set(ix.author, ix);
   }
-  // Pick the latest across authors that isn't `unack`.
   let winner: Interaction | null = null;
   for (const ix of latestByAuthor.values()) {
-    if (ix.intent === "unack") continue;
+    if (ix.intent === "respond") continue;
     if (!winner || compareByCreatedAt(winner, ix) < 0) winner = ix;
   }
   if (!winner) return null;
-  return winner.intent as Exclude<ResponseIntent, "unack">;
+  return winner.intent as Exclude<ResponseIntent, "respond">;
 }
 
 function compareByCreatedAt(a: Interaction, b: Interaction): number {
@@ -257,11 +258,9 @@ function emptyByIntent(): Record<InteractionIntent, Interaction[]> {
   return {
     comment: [],
     question: [],
-    request: [],
     blocker: [],
-    ack: [],
-    unack: [],
     accept: [],
     reject: [],
+    respond: [],
   };
 }
