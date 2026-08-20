@@ -173,10 +173,10 @@ describe("POST /api/interactions", () => {
     expect(r.body.error).toMatch(/authorRole/i);
   });
 
-  it("returns 400 for invalid (target, intent) pair (line + ack)", async () => {
+  it("returns 400 for invalid (target, intent) pair (line + respond)", async () => {
     const r = await postJson(
       `${baseUrl}/api/interactions`,
-      makeInteraction({ target: "line", intent: "ack" }),
+      makeInteraction({ target: "line", intent: "respond" }),
     );
     expect(r.status).toBe(400);
     expect(r.body.error).toMatch(/pair/i);
@@ -222,7 +222,7 @@ describe("POST /api/interactions", () => {
   it("accepts reply target with a response intent", async () => {
     const r = await postJson(
       `${baseUrl}/api/interactions`,
-      makeInteraction({ target: "reply", intent: "ack" }),
+      makeInteraction({ target: "reply", intent: "respond" }),
     );
     expect(r.status).toBe(200);
     expect(r.body.ok).toBe(true);
@@ -507,11 +507,11 @@ describe("POST /api/interactions stat wiring", () => {
 
   it("does not count a user interaction with a non-ask intent", async () => {
     // A valid user reply (target "reply" accepts response intents) with the
-    // non-ask intent "ack" — reaches the stat gate but fails its isAskIntent
-    // half, so it must not count.
+    // non-ask intent "accept" — reaches the stat gate but fails its
+    // isAskIntent half, so it must not count.
     await postJson(
       `${baseUrl}/api/interactions`,
-      makeInteraction({ target: "reply", intent: "ack", authorRole: "user" }),
+      makeInteraction({ target: "reply", intent: "accept", authorRole: "user" }),
     );
 
     expect(stats.names()).not.toContain("comment-posted-user");

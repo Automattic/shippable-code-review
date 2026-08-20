@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 8", () => {
-      expect(SCHEMA_HEAD).toBe(8);
+    it("is 9", () => {
+      expect(SCHEMA_HEAD).toBe(9);
     });
   });
 
@@ -374,6 +374,92 @@ describe("schema migrations", () => {
         .get("ix-oldk") as { thread_key: string; kind: string | null };
       expect(row.thread_key).toBe("note:h1:0");
       expect(row.kind).toBeNull();
+    });
+  });
+
+  describe("schema v9 - intent remap", () => {
+    // Builds a database at head, plants legacy-vocabulary rows, then rewinds
+    // the version to 8 and re-runs migrations so the v9 data pass runs over
+    // them. Safe because v9 is a pure data pass — no DDL to collide with.
+    function remigrate(rows: Array<{ id: string; target: string; intent: string; role: string }>) {
+      db = openDb(":memory:");
+      runMigrations(db);
+      for (const r of rows) {
+        db.prepare(
+          "INSERT INTO interactions (id, target, intent, author, author_role, body, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        ).run(r.id, r.target, r.intent, "A", r.role, "b", "2026-01-01T00:00:00.000Z", "{}");
+      }
+      db.exec("UPDATE schema_meta SET value = '8' WHERE key = 'schema_version'");
+      runMigrations(db);
+      const out = new Map<string, string>();
+      for (const row of db.prepare("SELECT id, intent FROM interactions").all() as Array<{ id: string; intent: string }>) {
+        out.set(row.id, row.intent);
+      }
+      return out;
+    }
+
+    it("remaps asks that were used as replies to respond", () => {
+      const intents = remigrate([
+        { id: "r-comment", target: "reply", intent: "comment", role: "user" },
+        { id: "r-question", target: "reply", intent: "question", role: "user" },
+        { id: "r-request", target: "reply", intent: "request", role: "agent" },
+        { id: "r-blocker", target: "reply", intent: "blocker", role: "user" },
+      ]);
+      expect(intents.get("r-comment")).toBe("respond");
+      expect(intents.get("r-question")).toBe("respond");
+      expect(intents.get("r-request")).toBe("respond");
+      expect(intents.get("r-blocker")).toBe("respond");
+    });
+
+    it("remaps a reviewer's ack to accept", () => {
+      const intents = remigrate([
+        { id: "u-ack", target: "reply", intent: "ack", role: "user" },
+      ]);
+      expect(intents.get("u-ack")).toBe("accept");
+    });
+
+    // An agent's ack meant "saw it, no commitment either way" — turning that
+    // into accept would fabricate a verdict the agent never rendered.
+    it("remaps an agent's ack to respond, not accept", () => {
+      const intents = remigrate([
+        { id: "a-ack", target: "reply", intent: "ack", role: "agent" },
+        { id: "ai-ack", target: "reply", intent: "ack", role: "ai" },
+      ]);
+      expect(intents.get("a-ack")).toBe("respond");
+      expect(intents.get("ai-ack")).toBe("respond");
+    });
+
+    it("remaps unack to respond", () => {
+      const intents = remigrate([
+        { id: "u-unack", target: "reply", intent: "unack", role: "user" },
+      ]);
+      expect(intents.get("u-unack")).toBe("respond");
+    });
+
+    it("remaps request heads to comment", () => {
+      const intents = remigrate([
+        { id: "h-request", target: "line", intent: "request", role: "agent" },
+        { id: "h-request-b", target: "block", intent: "request", role: "user" },
+      ]);
+      expect(intents.get("h-request")).toBe("comment");
+      expect(intents.get("h-request-b")).toBe("comment");
+    });
+
+    it("leaves already-valid rows untouched", () => {
+      const intents = remigrate([
+        { id: "h-comment", target: "line", intent: "comment", role: "user" },
+        { id: "h-question", target: "block", intent: "question", role: "ai" },
+        { id: "h-blocker", target: "line", intent: "blocker", role: "ai" },
+        { id: "r-accept", target: "reply", intent: "accept", role: "agent" },
+        { id: "r-reject", target: "reply", intent: "reject", role: "agent" },
+        { id: "r-respond", target: "reply", intent: "respond", role: "user" },
+      ]);
+      expect(intents.get("h-comment")).toBe("comment");
+      expect(intents.get("h-question")).toBe("question");
+      expect(intents.get("h-blocker")).toBe("blocker");
+      expect(intents.get("r-accept")).toBe("accept");
+      expect(intents.get("r-reject")).toBe("reject");
+      expect(intents.get("r-respond")).toBe("respond");
     });
   });
 

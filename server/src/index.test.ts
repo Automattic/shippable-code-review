@@ -488,7 +488,7 @@ describe("request body size cap", () => {
         worktreePath,
         parentId: "anything",
         body: huge,
-        intent: "ack",
+        intent: "respond",
       }),
     });
     expect(res.status).toBe(413);
@@ -551,7 +551,7 @@ describe("POST /api/agent/replies", () => {
       worktreePath,
       parentId: "no-such-id",
       body: "x",
-      intent: "ack",
+      intent: "respond",
     });
     expect(r.status).toBe(400);
     expect(String(r.body.error)).toMatch(/not an interaction for this worktree/);
@@ -617,7 +617,7 @@ describe("POST /api/agent/replies", () => {
       worktreePath,
       parentId: realCommentId,
       body: "first",
-      intent: "ack",
+      intent: "respond",
     });
     await postJson(`${baseUrl}/api/agent/replies`, {
       worktreePath,
@@ -644,7 +644,7 @@ describe("POST /api/agent/replies", () => {
         worktreePath,
         parentId: realCommentId,
         body: `reply-${i}`,
-        intent: "ack",
+        intent: "respond",
       });
     }
     const list = await getJson(
@@ -662,7 +662,7 @@ describe("POST /api/agent/replies", () => {
       file: "src/a.ts",
       lines: "12",
       body: "noticed this",
-      intent: "request",
+      intent: "comment",
       rationale: "this leaks a handle",
       suggestedFix: "close(fd)",
       confidence: "high",
@@ -685,7 +685,7 @@ describe("POST /api/agent/replies", () => {
       file: "src/a.ts",
       lines: "12",
       body: "noticed this",
-      intent: "request",
+      intent: "comment",
       rationale: "matters",
       confidence: "extreme",
     });

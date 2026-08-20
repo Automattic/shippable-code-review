@@ -966,17 +966,12 @@ async function handleWorktreesMcpStatus(
   }
 }
 
-const ASK_INTENTS: readonly AskIntent[] = [
-  "comment",
-  "question",
-  "request",
-  "blocker",
-];
+const ASK_INTENTS: readonly AskIntent[] = ["comment", "question", "blocker"];
 
 const RESPONSE_INTENTS_FOR_AGENT: readonly AgentResponseIntent[] = [
-  "ack",
   "accept",
   "reject",
+  "respond",
 ];
 
 async function handleGithubPrLoad(
@@ -1374,7 +1369,7 @@ async function handleAgentPostReply(
     res.writeHead(400, { "Content-Type": "application/json" });
     res.end(
       JSON.stringify({
-        error: "top-level intent must be comment | question | request | blocker",
+        error: "top-level intent must be comment | question | blocker",
       }),
     );
     return;

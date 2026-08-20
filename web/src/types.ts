@@ -567,13 +567,13 @@ export interface PrConversationItem {
 export type InteractionTarget = "line" | "block" | "reply";
 
 /** Asks start a thread on code, or restate the thread's ask in a reply. */
-export type AskIntent = "comment" | "question" | "request" | "blocker";
+export type AskIntent = "comment" | "question" | "blocker";
 
 /**
  * Responses are only valid as replies to other interactions; never start
  * a fresh thread on a line of code.
  */
-export type ResponseIntent = "ack" | "unack" | "accept" | "reject";
+export type ResponseIntent = "accept" | "reject" | "respond";
 
 export type InteractionIntent = AskIntent | ResponseIntent;
 
@@ -656,11 +656,11 @@ export interface Interaction {
 }
 
 export function isAskIntent(i: InteractionIntent): i is AskIntent {
-  return i === "comment" || i === "question" || i === "request" || i === "blocker";
+  return i === "comment" || i === "question" || i === "blocker";
 }
 
 export function isResponseIntent(i: InteractionIntent): i is ResponseIntent {
-  return i === "ack" || i === "unack" || i === "accept" || i === "reject";
+  return i === "accept" || i === "reject" || i === "respond";
 }
 
 /**

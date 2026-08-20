@@ -150,7 +150,6 @@ function viewReplies(s: ReviewState): Record<string, LegacyReply[]> {
         ix.authorRole === "user" &&
         (ix.intent === "comment" ||
           ix.intent === "question" ||
-          ix.intent === "request" ||
           ix.intent === "blocker")
       ) {
         userReplies.push(legacyReplyFromInteraction(ix));
@@ -1584,6 +1583,15 @@ describe("TOGGLE_ACK", () => {
     expect(ackedSet(s2).has(noteKey("cs1/f1#h1", 2))).toBe(false);
   });
 
+  // The acknowledge toggle is append-only: accepting a finding writes an
+  // accept, withdrawing that writes a respond — never a deleted row.
+  it("appends an accept, then a respond on the second toggle", () => {
+    const s1 = reducer(s0, { type: "TOGGLE_ACK", hunkId: "cs1/f1#h1", lineIdx: 2 });
+    const s2 = reducer(s1, { type: "TOGGLE_ACK", hunkId: "cs1/f1#h1", lineIdx: 2 });
+    const list = s2.interactions[lineNoteReplyKey("cs1/f1#h1", 2)];
+    expect(list.map((ix) => ix.intent)).toEqual(["accept", "respond"]);
+  });
+
   // A locally-created interaction must carry an anchor from birth. Without
   // one it has nothing to position from until the next load, since the anchor
   // is otherwise only derived at the persist boundary.
@@ -1636,7 +1644,7 @@ describe("TOGGLE_ACK", () => {
       interactions: {
         [key]: [{
           id: "ack1",
-          intent: "ack",
+          intent: "accept",
           author: "you",
           authorRole: "user",
           body: "",
@@ -1659,7 +1667,7 @@ describe("TOGGLE_ACK", () => {
       interactions: {
         [key]: [{
           id: "ack1",
-          intent: "ack",
+          intent: "accept",
           author: "you",
           authorRole: "user",
           body: "",
@@ -1859,7 +1867,7 @@ describe("MERGE_AGENT_REPLIES", () => {
   // Builds an Interaction-shaped polled-reply entry. `parentId` is the
   // client-authoritative interaction id the agent replied to — the reducer
   // matches it against each interaction's own `id`. Maps outcome → intent
-  // (addressed → accept, declined → reject, noted → ack).
+  // (addressed → accept, declined → reject, noted → respond).
   function polled(args: {
     id: string;
     parentId: string;
@@ -1867,12 +1875,12 @@ describe("MERGE_AGENT_REPLIES", () => {
     outcome: "addressed" | "declined" | "noted";
     postedAt: string;
   }): import("./state").PolledAgentReply {
-    const intent: "ack" | "accept" | "reject" =
+    const intent: "accept" | "reject" | "respond" =
       args.outcome === "addressed"
         ? "accept"
         : args.outcome === "declined"
           ? "reject"
-          : "ack";
+          : "respond";
     return {
       id: args.id,
       parentId: args.parentId,
@@ -2088,7 +2096,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
     file: string;
     lines: string;
     body?: string;
-    intent?: "comment" | "question" | "request" | "blocker";
+    intent?: "comment" | "question" | "blocker";
     target?: "line" | "block";
     postedAt?: string;
     rationale?: string;

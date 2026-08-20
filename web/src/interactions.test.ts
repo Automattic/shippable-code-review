@@ -89,7 +89,7 @@ function agentInteraction(
       ? "accept"
       : literal.outcome === "declined"
         ? "reject"
-        : "ack";
+        : "respond";
   void threadKey;
   return {
     id: literal.id,
@@ -163,7 +163,7 @@ const INGEST_TS = "0001-01-01T00:00:00.000Z";
 
 function aiNoteIntent(severity: AiNote["severity"]): InteractionIntent {
   if (severity === "question") return "question";
-  if (severity === "warning") return "request";
+  if (severity === "warning") return "blocker";
   return "comment";
 }
 
@@ -332,9 +332,9 @@ describe("selectInteractions — AI annotations", () => {
     expect(selectInteractions(state).all[0].intent).toBe("question");
   });
 
-  it("projects a warning note as intent: request (not blocker)", () => {
+  it("projects a warning note as intent: blocker", () => {
     const state = csWithAiNote({ severity: "warning", summary: "careful" });
-    expect(selectInteractions(state).all[0].intent).toBe("request");
+    expect(selectInteractions(state).all[0].intent).toBe("blocker");
   });
 
   it("concatenates summary + detail into the body", () => {
@@ -369,7 +369,7 @@ describe("selectInteractions — AI annotations", () => {
     const thread = sel.byThreadKey[lineNoteReplyKey(HUNK_ID, 1)];
     expect(thread).toHaveLength(2);
     expect(thread[0].authorRole).toBe("ai");
-    expect(thread[1].intent).toBe("ack");
+    expect(thread[1].intent).toBe("accept");
     expect(isReply(thread[1])).toBe(true);
     expect(thread[1].authorRole).toBe("user");
     expect(thread[1].body).toBe("");
@@ -530,7 +530,7 @@ describe("selectInteractions — agent replies", () => {
       ],
     });
     const agents = selectInteractions(state).all.filter((ix) => ix.authorRole === "agent");
-    expect(agents.map((a) => a.intent)).toEqual(["reject", "ack"]);
+    expect(agents.map((a) => a.intent)).toEqual(["reject", "respond"]);
   });
 });
 
@@ -546,7 +546,7 @@ describe("selectInteractions — indexed views", () => {
         aiNotes: { 1: note },
       }),
     );
-    expect(sel.byIntent.request).toHaveLength(1);
+    expect(sel.byIntent.blocker).toHaveLength(1);
     expect(sel.byIntent.comment).toHaveLength(0);
   });
 
@@ -589,7 +589,7 @@ describe("selectInteractions — thread summary", () => {
     const key = lineNoteReplyKey(HUNK_ID, 0);
     const seeded = seedState(cs, { aiNotes: { 0: note } });
     const state = withAcked(seeded, [noteKey(HUNK_ID, 0)]);
-    expect(chooseThread(state, key)?.currentResponse).toBe("ack");
+    expect(chooseThread(state, key)?.currentResponse).toBe("accept");
   });
 
   it("currentResponse stays null when the thread has only asks", () => {
@@ -599,6 +599,27 @@ describe("selectInteractions — thread summary", () => {
     const key = lineNoteReplyKey(HUNK_ID, 0);
     const seeded = seedState(cs, { aiNotes: { 0: note } });
     expect(chooseThread(seeded, key)?.currentResponse).toBeNull();
+  });
+
+  // `respond` is the neutral reply — an answer, not a verdict. The rollup
+  // reports verdicts only, so a respond never surfaces as currentResponse.
+  it("a respond never becomes the currentResponse", () => {
+    const cs = makeChangeset("cs1", [makeFile("cs1/f1", [makeHunk(HUNK_ID, 3)])]);
+    const key = userCommentKey(HUNK_ID, 0, "c1");
+    const state = withReplies(initialState([cs]), {
+      [key]: [
+        {
+          id: "u1",
+          author: "you",
+          body: "fix",
+          createdAt: "2026-05-06T10:00:00Z",
+          agentReplies: [
+            { id: "a1", body: "on it", outcome: "noted", postedAt: "2026-05-06T11:00:00Z" },
+          ],
+        },
+      ],
+    });
+    expect(selectInteractions(state).threads[0].currentResponse).toBeNull();
   });
 
   it("rolls up multiple authors — latest response wins across authors", () => {
@@ -754,7 +775,7 @@ describe("selectIngestSignals", () => {
           {
             id: "ack-1",
             kind: "annotation",
-            intent: "ack",
+            intent: "accept",
             author: "you",
             authorRole: "user",
             body: "",

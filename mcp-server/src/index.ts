@@ -36,8 +36,8 @@ const WATCH_TOOL_DESCRIPTION =
 
 const POST_COMMENT_DESCRIPTION =
   "Post a review interaction back to Shippable. Two modes, distinguished by which fields you supply:\n\n" +
-  "• Reply mode — set `parentInteractionId` (the id from a `<interaction>` element returned by `shippable_check_review_comments`) and `intent` to 'accept' | 'reject' | 'ack'. Use after addressing one of the reviewer's interactions.\n\n" +
-  "• Top-level mode — set `target` ('line' | 'block'), `file` (repo-relative path), `lines` (e.g. '118' or '72-79'), and `intent` to 'comment' | 'question' | 'request' | 'blocker'. Use when you noticed something on your own and want to start a fresh thread on a particular line or range. A top-level comment MUST include `rationale` (why it matters); it may also include `suggestedFix` (a concrete fix — backtick any code) and `confidence` ('low' | 'medium' | 'high'). These three fields apply to top-level mode only and are ignored in reply mode.\n\n" +
+  "• Reply mode — set `parentInteractionId` (the id from a `<interaction>` element returned by `shippable_check_review_comments`) and `intent` to 'accept' | 'reject' | 'respond'. Use after addressing one of the reviewer's interactions.\n\n" +
+  "• Top-level mode — set `target` ('line' | 'block'), `file` (repo-relative path), `lines` (e.g. '118' or '72-79'), and `intent` to 'comment' | 'question' | 'blocker'. Use when you noticed something on your own and want to start a fresh thread on a particular line or range. A top-level comment MUST include `rationale` (why it matters); it may also include `suggestedFix` (a concrete fix — backtick any code) and `confidence` ('low' | 'medium' | 'high'). These three fields apply to top-level mode only and are ignored in reply mode.\n\n" +
   "Put your prose in `replyText`. Also call when the user asks you to 'report back to shippable' or similar.";
 
 async function main(): Promise<void> {
@@ -131,14 +131,13 @@ async function main(): Promise<void> {
           .enum([
             "accept",
             "reject",
-            "ack",
+            "respond",
             "comment",
             "question",
-            "request",
             "blocker",
           ])
           .describe(
-            "Reply intents (use with parentInteractionId): 'accept' if you agreed and acted on it, 'reject' if you disagree and won't, 'ack' if you saw it but no commitment either way. Top-level intents (use with target+file+lines): 'comment' (observation), 'question' (expects an answer), 'request' (expects a code change, non-blocking), 'blocker' (expects a code change AND won't approve until it lands).",
+            "Reply intents (use with parentInteractionId): 'accept' if you agreed and acted on it, 'reject' if you disagree and won't, 'respond' for an answer or anything with no commitment either way. Top-level intents (use with target+file+lines): 'comment' (observation, including a requested-but-non-blocking change), 'question' (expects an answer), 'blocker' (expects a code change AND won't approve until it lands).",
           ),
         worktreePath: z
           .string()

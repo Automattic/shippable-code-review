@@ -317,14 +317,10 @@ function intentGlyph(intent: InteractionIntent): string {
       return "✓";
     case "reject":
       return "⊘";
-    case "ack":
-      return "ℹ";
-    case "unack":
-      return "↺";
+    case "respond":
+      return "↩";
     case "blocker":
       return "🚧";
-    case "request":
-      return "🔧";
     case "question":
       return "❓";
     case "comment":

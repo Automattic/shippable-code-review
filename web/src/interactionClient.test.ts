@@ -757,7 +757,7 @@ describe("upsertInteraction wire fields", () => {
   });
 
   it("derives target reply for a response intent", async () => {
-    const sent = await sentFor({ intent: "ack" });
+    const sent = await sentFor({ intent: "respond" });
     expect(sent.target).toBe("reply");
   });
 
