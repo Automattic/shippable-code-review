@@ -1,6 +1,9 @@
 # Migration step 5 — interaction model cutover
 
-Status: **spec agreed 2026-08-04; tasks not yet written.**
+Status: **all nine commits complete 2026-08-20.** Outstanding before merge:
+the in-app browser pass (AI-note path + resolution semantics — needs a dev
+server the agent sandbox can't bind), and an out-of-sandbox run of the nine
+socket-binding server suites against the commits after `f2072dd`.
 Branch `feat/migration-step5-anchors`, cut from `feat/migration-step2-progress`
 at `d53cc8c`.
 
@@ -487,13 +490,24 @@ threads only), and the ⇧S sign-off nudge holds until the count reaches zero
 — it points at n/N instead. Sign-off itself is not hard-blocked; nothing in
 the plan asked for that.
 
-### Next: browser exercise, then commit 9 — docs
+**Commit 9 (docs) is complete** (2026-08-20). `docs/architecture.md`'s
+interactions section now describes the post-cutover model (opaque thread
+ids, anchors, `kind`, the new vocabularies, thread resolution);
+`docs/concepts/ai-annotations.md` and `review-state.md` follow;
+`docs/plans/v1-incremental-migration.md` marks step 5 done with its
+residuals and resolves the `unack`-remap open question as the candidate
+rule.
 
-Two things now need the in-app pass (dev server required; the sandbox can't
-bind ports): the AI-note path that went live at the role remap, and the
-resolution behaviour above — the plan explicitly wants it exercised in the
-browser before merge, not only in tests. Then commit 9: plan/docs update
-marking step 5 done.
+### Outstanding before merge
+
+- **Browser pass** (dev server required; the sandbox can't bind ports): the
+  AI-note path that went live at the role remap, and the resolution
+  behaviour — the plan wants both exercised in the app, not only in tests.
+- **Socket suites** (nine files, `listen EPERM` in the sandbox): re-run
+  outside it against the post-`f2072dd` commits — they carry the updated
+  vocabulary and expectations.
+- The step's pile items that were never this branch's work: v8 seed bridge
+  removal (blocked), recents off embedded ChangeSets, prompts table.
 
 ### Still to exercise in a browser
 

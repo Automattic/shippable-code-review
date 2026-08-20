@@ -87,12 +87,23 @@ One worktree/branch per step; normal PR to `main`.
    `interactions.ts`/`view.ts` boundary; thread via `resolveRootAnchor`; then
    contract `threadKey`/`target`/`parentId` out of the client,
    `renderInteraction`, and the MCP tool together.
-   Also in this step's pile: remove step 2's v8 seed bridge — the read-only
-   `shippable:review:v1` blob, `readLegacyProgress`/`peekLegacyResume`, and
-   the legacy content-key rekey code they use (one release of coexistence);
-   move recents off their embedded ChangeSets once the serving cutover
-   exists (step-2 Q-S2); fold user prompt content into the server `prompts`
-   table.
+   **Done 2026-08-20** (`feat/migration-step5-anchors`; decisions and
+   checkpoints in `docs/superpowers/plans/2026-08-04-migration-step5-anchors.md`).
+   All five workstreams: anchors are the sole positioning field and thread
+   ids are opaque (contract at `f2072dd`); intent remap to
+   `comment|question|blocker` / `accept|reject|respond` with migration v9 —
+   an *agent's* ack ("no commitment either way") migrated to `respond`, not
+   `accept`, splitting the blanket rule by `author_role`; role remap to
+   `human|ai` with v10 (`author_id` backfill to the latest-seen human +
+   canonical `shippable-ai`; synthesised all-"no" checks on pre-checks agent
+   rows); `deriveChangesetId` covers dirty/range-dirty forms with v11
+   re-pointing stored ids from `source_json` (the client key remap proved
+   vacuous — wt-* stayed, only ephemeral dirty-form ids changed);
+   resolution semantics via `threadResolution` driving `n`/`N` and the
+   StatusBar's unresolved count.
+   Still in this step's pile, not done here: remove step 2's v8 seed bridge
+   (blocked until a release ships with step 2 in it); recents off embedded
+   ChangeSets (step-2 Q-S2); prompts into the server `prompts` table.
 6. **agent_queue + wait_for_work** *(depends on 3)* — new `agent_queue` table
    (`plan`/`review`/`interaction`/`prompt`, channel-scoped);
    `shippable_wait_for_work` lands beside the old check/watch tools; producers
@@ -199,10 +210,11 @@ on refresh.
 
 ## Open questions (decide before step 5)
 
-- **`unack` remap.** No revocation intent exists in v1 (interactions are
-  immutable; replies append). Candidate rule: latest verdict reply wins, and
-  historical `unack` rows migrate as `respond` noting the withdrawal. Decide
-  with step 5's resolution-semantics implementation.
+- **`unack` remap. Decided 2026-08-20, as the candidate rule:** historical
+  `unack` rows migrated to `respond` (v9), and a `respond` *after* a verdict
+  withdraws it — `deriveCurrentResponse` rolls up the latest surviving
+  verdict per author, and the acknowledge toggle writes append-only
+  `accept`/`respond` pairs.
 - **Role correction path.** `users.role` is first-sight-sticky and the
   headers are unauthenticated, so a wrong first claim (buggy script sending
   `-Role: ai` with a human's id, or vice versa) is permanent — there is no
