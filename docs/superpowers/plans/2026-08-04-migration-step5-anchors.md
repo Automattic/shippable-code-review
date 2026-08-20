@@ -508,6 +508,13 @@ rule.
   outside it against the post-`f2072dd` commits — they carry the updated
   vocabulary and expectations:
   `cd server && npx vitest run src/index.test.ts src/identity-flow.test.ts src/mcp-status.test.ts src/auth/endpoints.test.ts src/changeset-persist-flow.test.ts src/db/interaction-endpoints.test.ts src/progress-endpoints.test.ts src/progress-flow.test.ts src/stats/endpoints.test.ts`
+  The step-5 endpoint deltas themselves are already integration-verified
+  in-sandbox: `step5-vocabulary.inject.test.ts` drives the real
+  `createApp()` request listener with synthetic streams — same production
+  routing, one layer below the socket — covering the intent/role
+  vocabulary, the bodyless accept/respond rule, the (target, intent) pair,
+  the agent reply intents, and the `ai` author role on stored agent posts.
+  The TCP rerun is a confirmation pass, not the only coverage.
 - The step's pile items that were never this branch's work: v8 seed bridge
   removal (blocked), recents off embedded ChangeSets, prompts table.
 
