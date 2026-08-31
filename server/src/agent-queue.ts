@@ -250,6 +250,16 @@ export function readAllInteractions(worktreePath: string): Interaction[] {
   return storeListAllForWorktree(worktreePath).map(toWire);
 }
 
+/** Read-only: the given interactions for a worktree, as wire shapes. Backs
+ *  the wait-for-work claim, which knows the interaction id from the queue
+ *  row's payload rather than from a status drain. */
+export function getInteractionsByIds(
+  worktreePath: string,
+  ids: string[],
+): Interaction[] {
+  return storeGetByIds(worktreePath, ids).map(toWire);
+}
+
 /**
  * Append every parent a reply in `items` points at but that isn't already
  * present — read-only, so an agent pulling a reply also sees the comment it

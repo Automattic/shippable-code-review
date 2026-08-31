@@ -38,6 +38,12 @@ import {
   handlePrefsSet,
 } from "./progress-endpoints.ts";
 import { initDb, getDbStatus } from "./db/index.ts";
+import {
+  claimNext,
+  isAgentQueueRequestType,
+  sweepInFlight,
+  type AgentQueueRequestType,
+} from "./db/queue-store.ts";
 import { upsertUser } from "./db/user-store.ts";
 import { identityFrom, attachRequestIdentity, getRequestIdentity } from "./identity.ts";
 import {
@@ -77,6 +83,15 @@ const ALLOWED_ORIGINS = loadAllowedOrigins();
 // module is imported by tests we want to bind on an ephemeral port instead
 // of the default 3001.
 export function createApp(): Server {
+  // Stuck-row recovery (§7b): anything still in_progress was in flight when
+  // the previous process died. Runs at app construction — after main()'s
+  // initDb — and tolerates an unavailable DB the same way initDb does: the
+  // server still boots so /api/health can surface the real error.
+  try {
+    sweepInFlight();
+  } catch (err) {
+    console.error(`[server] agent_queue boot sweep skipped: ${String(err)}`);
+  }
   return createServer(async (req, res) => {
   let origin: string | null = null;
   try {
@@ -222,6 +237,9 @@ export function createApp(): Server {
     }
     if (req.method === "POST" && req.url === "/api/github/pr/branch-lookup") {
       return await handleGithubPrBranchLookup(req, res, origin);
+    }
+    if (req.method === "POST" && req.url === "/api/agent/wait-for-work") {
+      return await handleAgentWaitForWork(req, res, origin);
     }
     if (req.method === "POST" && req.url === "/api/agent/interactions") {
       return await handleAgentInteractions(req, res, origin);
@@ -1154,6 +1172,91 @@ function earliestCommitSha(interactions: Interaction[]): string {
     undefined,
   );
   return earliest?.commitSha ?? "";
+}
+
+// POST /api/agent/wait-for-work — body { channels: string[], types?: type[] }.
+// One atomic claim per call; the MCP subprocess supplies the polling loop,
+// same architecture as the watch tool it replaces. Channels are shape-checked
+// only — no assertGitDir: queue rows exist only for paths a real enqueue
+// named, so a bogus channel can never match anything, and this runs on every
+// poll tick.
+async function handleAgentWaitForWork(
+  req: IncomingMessage,
+  res: ServerResponse,
+  origin: string | null,
+) {
+  const body = await readBody(req);
+  let parsed: { channels?: unknown; types?: unknown };
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "invalid JSON body" }));
+    return;
+  }
+  const channels = Array.isArray(parsed.channels)
+    ? parsed.channels.filter(
+        (c): c is string => typeof c === "string" && c.length > 0,
+      )
+    : [];
+  if (channels.length === 0) {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({ error: "expected { channels: [worktreePath, ...] }" }),
+    );
+    return;
+  }
+  let types: AgentQueueRequestType[] | undefined;
+  if (parsed.types !== undefined) {
+    if (
+      !Array.isArray(parsed.types) ||
+      !parsed.types.every(isAgentQueueRequestType)
+    ) {
+      writeCorsHeaders(res, origin);
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: "types must be from: plan | review | interaction | prompt",
+        }),
+      );
+      return;
+    }
+    types = parsed.types;
+  }
+  // A poll is presence — the panel's "Agent is watching" indicator keys off
+  // these stamps, exactly as the old watch tool's polls did.
+  for (const channel of channels) agentQueue.markWatchPoll(channel);
+  const item = claimNext({
+    channels,
+    types,
+    claimedBy: getRequestIdentity(req)?.userId ?? null,
+  });
+  // Inline the type-specific context (§7b): for an interaction row, the
+  // rendered reviewer-feedback envelope, parents included — the same
+  // projection the old drain produced, so the agent-facing contract of the
+  // body text is unchanged.
+  let payload: string | null = null;
+  if (item && item.requestType === "interaction") {
+    const interactionId = item.payload.interactionId;
+    if (typeof interactionId === "string") {
+      const claimed = agentQueue.getInteractionsByIds(item.channelPath, [
+        interactionId,
+      ]);
+      const forPayload = agentQueue.withReferencedParents(
+        item.channelPath,
+        claimed,
+      );
+      payload = agentQueue.formatPayload(
+        forPayload,
+        earliestCommitSha(forPayload),
+      );
+    }
+  }
+  writeCorsHeaders(res, origin);
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ item, payload }));
 }
 
 // POST /api/agent/interactions — body { worktreePath, status }. `unread` drains
