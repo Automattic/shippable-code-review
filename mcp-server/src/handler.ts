@@ -1,12 +1,14 @@
-import { randomUUID } from "node:crypto";
+import { loadOrMintAgentId } from "./agent-id.js";
 import { discoverSidecarPort } from "./port-discovery.js";
 
 /**
  * This subprocess's identity, sent on every call to the local server as
- * `X-Shippable-User-Id` / `X-Shippable-User-Role: ai`. Minted once per
- * process, in memory only — a restart mints a new id (spec §13).
+ * `X-Shippable-User-Id` / `X-Shippable-User-Role: ai`. Persisted next to
+ * the port file and reused across restarts (step-6 plan, amending spec
+ * §13's mint-per-process rule), so `users` stops growing a row per restart
+ * and queue claims stay attributable.
  */
-export const AGENT_USER_ID = randomUUID();
+export const AGENT_USER_ID = loadOrMintAgentId();
 
 /** Headers every request to the Shippable server carries to identify this agent. */
 const AGENT_IDENTITY_HEADERS = {
