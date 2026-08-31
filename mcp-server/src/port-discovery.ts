@@ -12,23 +12,29 @@ interface PortFileContent {
   startedAt?: string;
 }
 
-export function portFilePath(env: NodeJS.ProcessEnv = process.env): string | null {
+/** The per-platform Shippable data directory both packages share. */
+export function dataDirPath(env: NodeJS.ProcessEnv = process.env): string | null {
   const platform = process.platform;
   if (platform === "darwin") {
     const home = env.HOME;
     if (!home) return null;
-    return join(home, "Library", "Application Support", "Shippable", "port.json");
+    return join(home, "Library", "Application Support", "Shippable");
   }
   if (platform === "win32") {
     const local = env.LOCALAPPDATA;
     if (!local) return null;
-    return join(local, "Shippable", "port.json");
+    return join(local, "Shippable");
   }
   const xdg = env.XDG_DATA_HOME;
-  if (xdg) return join(xdg, "Shippable", "port.json");
+  if (xdg) return join(xdg, "Shippable");
   const home = env.HOME;
   if (!home) return null;
-  return join(home, ".local", "share", "Shippable", "port.json");
+  return join(home, ".local", "share", "Shippable");
+}
+
+export function portFilePath(env: NodeJS.ProcessEnv = process.env): string | null {
+  const dir = dataDirPath(env);
+  return dir ? join(dir, "port.json") : null;
 }
 
 export interface DiscoveryDeps {
