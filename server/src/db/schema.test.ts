@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 11", () => {
-      expect(SCHEMA_HEAD).toBe(11);
+    it("is 12", () => {
+      expect(SCHEMA_HEAD).toBe(12);
     });
   });
 
@@ -752,6 +752,116 @@ describe("schema migrations", () => {
       const ids = (db.prepare("SELECT id FROM changesets ORDER BY id").all() as Array<{ id: string }>).map((r) => r.id);
       expect(ids).toEqual(["wt-dirty-1234567890ab", "wt-dirty:123456"]);
       expect((db.prepare("SELECT changeset_id FROM interactions").get() as { changeset_id: string }).changeset_id).toBe("wt-dirty:123456");
+    });
+  });
+
+  describe("schema v12 - agent_queue table + pending-interaction seed", () => {
+    // Same rewind pattern as v9-v11: build at head, plant legacy queue state
+    // on the interactions table, rewind to 11, re-run. The status column is
+    // not dropped in this step (contract retires only the write path), so
+    // rewound rows still carry it.
+    function remigrate(
+      rows: Array<{
+        id: string;
+        worktreePath: string | null;
+        queueStatus: string | null;
+        authorId?: string | null;
+        changesetId?: string | null;
+      }>,
+    ) {
+      db = openDb(":memory:");
+      runMigrations(db);
+      for (const r of rows) {
+        db.prepare(
+          `INSERT INTO interactions
+             (id, target, intent, author, author_role, body, created_at,
+              changeset_id, worktree_path, agent_queue_status, author_id, payload_json)
+           VALUES (?, 'line', 'comment', 'A', 'human', 'b',
+                   '2026-01-02T03:04:05.000Z', ?, ?, ?, ?, '{}')`,
+        ).run(r.id, r.changesetId ?? null, r.worktreePath, r.queueStatus, r.authorId ?? null);
+      }
+      db.exec("DELETE FROM agent_queue");
+      db.exec("UPDATE schema_meta SET value = '11' WHERE key = 'schema_version'");
+      runMigrations(db);
+    }
+
+    it("creates the agent_queue table with the full column set on a fresh migration", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+      db.prepare(
+        `INSERT INTO agent_queue
+           (id, request_type, channel_path, changeset_id, status, requested_at,
+            requested_by, claimed_at, claimed_by, completed_at, payload_json,
+            result_id, error_msg)
+         VALUES ('q-1', 'interaction', '/wt/a', NULL, 'pending',
+                 '2026-01-01T00:00:00.000Z', NULL, NULL, NULL, NULL,
+                 '{"interactionId":"r-1"}', NULL, NULL)`,
+      ).run();
+      const row = db
+        .prepare("SELECT * FROM agent_queue WHERE id = 'q-1'")
+        .get() as Record<string, unknown>;
+      expect(row.request_type).toBe("interaction");
+      expect(row.channel_path).toBe("/wt/a");
+      expect(row.changeset_id).toBeNull();
+      expect(row.status).toBe("pending");
+    });
+
+    it("seeds one interaction queue row per pending interaction", () => {
+      remigrate([
+        {
+          id: "r-pend",
+          worktreePath: "/wt/a",
+          queueStatus: "pending",
+          authorId: "u1",
+          changesetId: "wt-abc",
+        },
+      ]);
+      const row = db
+        .prepare("SELECT * FROM agent_queue")
+        .get() as Record<string, unknown>;
+      expect(row.id).toBe("q-seed-r-pend");
+      expect(row.request_type).toBe("interaction");
+      expect(row.channel_path).toBe("/wt/a");
+      expect(row.changeset_id).toBe("wt-abc");
+      expect(row.status).toBe("pending");
+      expect(row.requested_at).toBe("2026-01-02T03:04:05.000Z");
+      expect(row.requested_by).toBe("u1");
+      expect(JSON.parse(row.payload_json as string)).toEqual({
+        interactionId: "r-pend",
+      });
+    });
+
+    it("does not seed delivered or unenqueued interactions", () => {
+      remigrate([
+        { id: "r-del", worktreePath: "/wt/a", queueStatus: "delivered" },
+        { id: "r-none", worktreePath: null, queueStatus: null },
+      ]);
+      const n = db
+        .prepare("SELECT COUNT(*) AS n FROM agent_queue")
+        .get() as { n: number };
+      expect(n.n).toBe(0);
+    });
+
+    it("seeds a pending row with no author_id as requested_by null", () => {
+      remigrate([
+        { id: "r-anon", worktreePath: "/wt/a", queueStatus: "pending" },
+      ]);
+      const row = db
+        .prepare("SELECT requested_by, changeset_id FROM agent_queue")
+        .get() as Record<string, unknown>;
+      expect(row.requested_by).toBeNull();
+      expect(row.changeset_id).toBeNull();
+    });
+
+    it("leaves the interactions row's own queue state untouched (contract comes later)", () => {
+      remigrate([
+        { id: "r-pend2", worktreePath: "/wt/b", queueStatus: "pending" },
+      ]);
+      const row = db
+        .prepare("SELECT agent_queue_status, worktree_path FROM interactions WHERE id = 'r-pend2'")
+        .get() as Record<string, unknown>;
+      expect(row.agent_queue_status).toBe("pending");
+      expect(row.worktree_path).toBe("/wt/b");
     });
   });
 
