@@ -1330,7 +1330,9 @@ async function handleAgentPostReply(
     if (!isAgentResponseIntent(parsed.intent)) {
       writeCorsHeaders(res, origin);
       res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "reply intent must be ack | accept | reject" }));
+      res.end(
+        JSON.stringify({ error: "reply intent must be accept | reject | respond" }),
+      );
       return;
     }
     // Reject replies whose parentId isn't a real interaction for this
