@@ -3,7 +3,7 @@ import type { SqliteDb } from "./adapter.ts";
 // The `interactions` table and a `schema_meta` version row. `runMigrations`
 // applies ordered forward steps from the stored version up to `SCHEMA_HEAD`.
 
-export const SCHEMA_HEAD = 11;
+export const SCHEMA_HEAD = 12;
 
 type Migration = (db: SqliteDb) => void;
 
@@ -321,6 +321,56 @@ const MIGRATIONS: Migration[] = [
         ).run(newId, row.id);
       }
     }
+  },
+  // v11 → v12: the durable agent queue (v1-architecture §7b; step-6 plan
+  // docs/superpowers/plans/2026-08-31-migration-step6-queue.md). Expand half
+  // of the step: the table lands and pending deliveries migrate into it;
+  // `interactions.agent_queue_status` keeps being written until the contract
+  // commit retires the old path. Two §7b amendments, decided at sign-off:
+  // `changeset_id` and `requested_by` are nullable soft references — the
+  // data provably holds interactions whose changesets have no row, and a
+  // hard FK would make this a migration that can fail on real data.
+  // Routing runs on channel_path; the ids are metadata.
+  (db) => {
+    // Idempotent forms throughout (IF NOT EXISTS / OR IGNORE): the v9-v11
+    // data passes are re-runnable, and this step must not break that — a
+    // rewind-and-replay (tests, or a version rollback recovery) crosses it.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS agent_queue (
+        id            TEXT PRIMARY KEY,
+        request_type  TEXT NOT NULL,        -- 'plan' | 'review' | 'interaction' | 'prompt'
+        channel_path  TEXT NOT NULL,        -- worktree path (v1 channel)
+        changeset_id  TEXT,                 -- soft reference; null when unknown
+        status        TEXT NOT NULL,        -- 'pending' | 'in_progress' | 'done' | 'failed'
+        requested_at  TEXT NOT NULL,
+        requested_by  TEXT,                 -- soft reference to users.id
+        claimed_at    TEXT,
+        claimed_by    TEXT,                 -- soft reference to users.id
+        completed_at  TEXT,
+        payload_json  TEXT,                 -- type-specific parameters
+        result_id     TEXT,                 -- soft pointer to plans.id (type='plan', step 7)
+        error_msg     TEXT
+      )
+    `);
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS agent_queue_pending ON agent_queue(channel_path, status, request_type, requested_at)"
+    );
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS agent_queue_by_changeset ON agent_queue(changeset_id, status)"
+    );
+    // Per-entity migrate, not start-empty: every undelivered comment becomes
+    // a pending 'interaction' row. Deterministic 'q-seed-' ids make the seed
+    // a no-op on re-run (OR IGNORE hits the primary key).
+    db.exec(`
+      INSERT OR IGNORE INTO agent_queue
+        (id, request_type, channel_path, changeset_id, status, requested_at,
+         requested_by, payload_json)
+      SELECT
+        'q-seed-' || id, 'interaction', worktree_path, changeset_id, 'pending',
+        created_at, author_id, json_object('interactionId', id)
+      FROM interactions
+      WHERE agent_queue_status = 'pending' AND worktree_path IS NOT NULL
+    `);
   },
 ];
 
