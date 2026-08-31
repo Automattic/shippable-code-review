@@ -1,9 +1,9 @@
 # Migration step 5 — interaction model cutover
 
-Status: **all nine commits complete 2026-08-20.** Outstanding before merge:
-the in-app browser pass (AI-note path + resolution semantics — needs a dev
-server the agent sandbox can't bind), and an out-of-sandbox run of the nine
-socket-binding server suites against the commits after `f2072dd`.
+Status: **all nine commits complete 2026-08-20; both merge gates executed.**
+The nine socket-binding server suites ran out of sandbox 2026-08-24 (9 files,
+267 passed), and the in-app browser pass ran 2026-08-31 against the dev
+servers — all five checklist items verified (results under the checklist).
 Branch `feat/migration-step5-anchors`, cut from `feat/migration-step2-progress`
 at `d53cc8c`.
 
@@ -526,6 +526,20 @@ rule.
   removal (blocked), recents off embedded ChangeSets, prompts table.
 
 ### Browser pass checklist
+
+**Executed 2026-08-31** on `wt-a6863bd09690` (this worktree's own diff), with
+an AI note seeded through the production `POST /api/interactions` upsert and an
+agent thread posted through `POST /api/agent/replies`. All five items passed:
+the note rendered anchored at its line (✦ marker, "AI concerns" panel, jump);
+the agent's ask stayed the thread head with its ❓ glyph while the agent's
+`respond` reply rendered below it with ↩; `a` wrote the bodyless
+`accept`/`respond` pair (confirmed in SQLite) and flipped the acked state and
+the "N unresolved" cell both ways; a resolved question thread correctly did not
+count as unresolved while the verdict-less AI note did; and a fresh
+thread's first message stored `intent: comment, kind: comment` with a block
+anchor. (The full-read-coverage ⇧S-nudge branch was not driven by hand — 146
+files — it stays covered by `view.test.ts`.) A wire probe of the old `ack`
+reply intent returned 400.
 
 With `npm run dev` (web) + the server running, on a worktree changeset that
 has AI annotations:
