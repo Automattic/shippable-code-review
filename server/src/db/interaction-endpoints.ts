@@ -16,12 +16,17 @@ import { getRequestIdentity } from "../identity.ts";
 import {
   upsertInteraction,
   existingAuthorId,
+  getChangesetIdById,
   getInteractionsByChangeset,
   deleteInteraction,
   enqueueToWorktree,
   unenqueueFromWorktree,
   type StoredInteraction,
 } from "./interaction-store.ts";
+import {
+  deletePendingByInteractionId,
+  enqueueInteraction,
+} from "./queue-store.ts";
 
 // Known optional payload fields. Unknown keys are dropped — no pass-through of
 // arbitrary caller data into storage.
@@ -210,6 +215,14 @@ export async function handleInteractionsEnqueue(
     writeJson(res, origin, 404, { error: "interaction not found" });
     return;
   }
+  // Delivery rides the durable queue (step 6): the worktree stamp above
+  // anchors agent-side reads; this row is what a wait-for-work claim drains.
+  enqueueInteraction({
+    interactionId: b.id,
+    channelPath: b.worktreePath,
+    changesetId: getChangesetIdById(b.id) ?? null,
+    requestedBy: getRequestIdentity(req)?.userId ?? null,
+  });
   writeJson(res, origin, 200, { ok: true });
 }
 
@@ -231,14 +244,17 @@ export async function handleInteractionsUnenqueue(
     return;
   }
 
-  // Returns false if the id wasn't found OR the row isn't pending — both are 404.
-  const removed = unenqueueFromWorktree(b.id);
+  // The pending gate lives in the queue: nothing pending (unknown id, or the
+  // claim already happened) is a 404, and a claimed delivery can't be
+  // un-sent. Only a real removal also clears the worktree stamp.
+  const removed = deletePendingByInteractionId(b.id);
   if (!removed) {
     writeJson(res, origin, 404, {
       error: "no pending interaction found for that id",
     });
     return;
   }
+  unenqueueFromWorktree(b.id);
   writeJson(res, origin, 200, { ok: true });
 }
 

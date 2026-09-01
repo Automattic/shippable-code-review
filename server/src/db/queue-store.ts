@@ -85,7 +85,11 @@ function newQueueId(): string {
   return `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** Inserts a pending `interaction` row. Returns the queue row id. */
+/**
+ * Inserts a pending `interaction` row. Idempotent per interaction: while a
+ * pending row for the same interaction exists, re-enqueueing returns that
+ * row's id instead of stacking a duplicate delivery.
+ */
 export function enqueueInteraction(opts: {
   interactionId: string;
   channelPath: string;
@@ -93,15 +97,23 @@ export function enqueueInteraction(opts: {
   requestedBy?: string | null;
   requestedAt?: string;
 }): string {
-  const id = newQueueId();
-  getDb()
-    .prepare(
+  const db = getDb();
+  return db.transaction(() => {
+    const existing = db
+      .prepare(
+        `SELECT id FROM agent_queue
+          WHERE request_type = 'interaction' AND status = 'pending'
+            AND json_extract(payload_json, '$.interactionId') = ?`,
+      )
+      .get(opts.interactionId) as { id: string } | undefined;
+    if (existing) return existing.id;
+    const id = newQueueId();
+    db.prepare(
       `INSERT INTO agent_queue
          (id, request_type, channel_path, changeset_id, status, requested_at,
           requested_by, payload_json)
        VALUES (?, 'interaction', ?, ?, 'pending', ?, ?, ?)`,
-    )
-    .run(
+    ).run(
       id,
       opts.channelPath,
       opts.changesetId ?? null,
@@ -109,7 +121,77 @@ export function enqueueInteraction(opts: {
       opts.requestedBy ?? null,
       JSON.stringify({ interactionId: opts.interactionId }),
     );
-  return id;
+    return id;
+  });
+}
+
+/** Removes the pending queue row for an interaction (the reviewer's undo).
+ *  Returns false when nothing was pending — already claimed or never sent. */
+export function deletePendingByInteractionId(interactionId: string): boolean {
+  return (
+    getDb()
+      .prepare(
+        `DELETE FROM agent_queue
+          WHERE request_type = 'interaction' AND status = 'pending'
+            AND json_extract(payload_json, '$.interactionId') = ?`,
+      )
+      .run(interactionId).changes > 0
+  );
+}
+
+/**
+ * Queue-derived delivery state for the given interactions: `pending` while a
+ * pending row exists, `delivered` once a claim completed one. Feeds the
+ * changeset read so the UI's pip works without the retired status column.
+ */
+export function queueStatusForInteractionIds(
+  ids: string[],
+): Map<string, "pending" | "delivered"> {
+  const out = new Map<string, "pending" | "delivered">();
+  if (ids.length === 0) return out;
+  const slots = ids.map(() => "?").join(", ");
+  const rows = getDb()
+    .prepare(
+      `SELECT json_extract(payload_json, '$.interactionId') AS interaction_id, status
+         FROM agent_queue
+        WHERE request_type = 'interaction'
+          AND status IN ('pending', 'done')
+          AND json_extract(payload_json, '$.interactionId') IN (${slots})`,
+    )
+    .all(...ids) as Array<{ interaction_id: string; status: string }>;
+  for (const row of rows) {
+    // A pending re-send outranks an older completed delivery.
+    if (out.get(row.interaction_id) === "pending") continue;
+    out.set(
+      row.interaction_id,
+      row.status === "pending" ? "pending" : "delivered",
+    );
+  }
+  return out;
+}
+
+/** Completed interaction deliveries for a channel: which interaction, when. */
+export function listCompletedInteractions(
+  channelPath: string,
+): Array<{ interactionId: string; completedAt: string }> {
+  const rows = getDb()
+    .prepare(
+      `SELECT json_extract(payload_json, '$.interactionId') AS interaction_id,
+              completed_at
+         FROM agent_queue
+        WHERE request_type = 'interaction' AND status = 'done'
+          AND channel_path = ?
+        ORDER BY completed_at, id`,
+    )
+    .all(channelPath) as Array<{
+    interaction_id: string | null;
+    completed_at: string | null;
+  }>;
+  return rows.flatMap((r) =>
+    typeof r.interaction_id === "string" && typeof r.completed_at === "string"
+      ? [{ interactionId: r.interaction_id, completedAt: r.completed_at }]
+      : [],
+  );
 }
 
 /**

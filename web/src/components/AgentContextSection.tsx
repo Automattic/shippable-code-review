@@ -541,9 +541,9 @@ function tokenizeBackticks(text: string, symbols: SymbolIndex): MsgPart[] {
 // when present (and the npx form when not).
 
 /**
- * Two magic phrases — one per direction of the loop. `check shippable` pulls
- * pending reviewer interactions via the `shippable_check_review_comments`
- * tool; `report back to shippable` posts replies (or fresh top-level
+ * Two magic phrases — one per direction of the loop. `check shippable`
+ * claims pending reviewer work via the `shippable_wait_for_work` tool;
+ * `report back to shippable` posts replies (or fresh top-level
  * interactions) via `shippable_post_review_comment`. The descriptions on
  * both tools tune for implicit triggering, but a literal phrase is the
  * prompt-drift escape hatch — see docs/sdd/agent-reply-support/spec.md.
@@ -552,9 +552,8 @@ const MAGIC_PHRASE_PULL = "check shippable";
 const MAGIC_PHRASE_REPORT = "report back to shippable";
 /**
  * `watch shippable` enters watch mode: the agent loops on
- * `shippable_watch_review_comments` and picks up every comment live, so the
- * reviewer prompts once instead of per batch. See
- * docs/sdd/watch-review-comments/spec.md.
+ * `shippable_wait_for_work` and picks up every comment live, so the
+ * reviewer prompts once instead of per batch.
  */
 const MAGIC_PHRASE_WATCH = "watch shippable";
 

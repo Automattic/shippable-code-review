@@ -241,9 +241,6 @@ export function createApp(): Server {
     if (req.method === "POST" && req.url === "/api/agent/wait-for-work") {
       return await handleAgentWaitForWork(req, res, origin);
     }
-    if (req.method === "POST" && req.url === "/api/agent/interactions") {
-      return await handleAgentInteractions(req, res, origin);
-    }
     if (
       req.method === "GET" &&
       req.url &&
@@ -1159,12 +1156,6 @@ function isAgentResponseIntent(value: unknown): value is AgentResponseIntent {
   );
 }
 
-type AgentInteractionStatus = "unread" | "delivered" | "all";
-
-function isAgentInteractionStatus(v: unknown): v is AgentInteractionStatus {
-  return v === "unread" || v === "delivered" || v === "all";
-}
-
 // Earliest interaction's sha; entries in one batch usually share a sha anyway.
 function earliestCommitSha(interactions: Interaction[]): string {
   const earliest = interactions.reduce<Interaction | undefined>(
@@ -1257,73 +1248,6 @@ async function handleAgentWaitForWork(
   writeCorsHeaders(res, origin);
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ item, payload }));
-}
-
-// POST /api/agent/interactions — body { worktreePath, status }. `unread` drains
-// the pending queue (acks → delivered); `delivered`/`all` are read-only.
-async function handleAgentInteractions(
-  req: IncomingMessage,
-  res: ServerResponse,
-  origin: string | null,
-) {
-  const body = await readBody(req);
-  let parsed: { worktreePath?: unknown; status?: unknown; watch?: unknown };
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    writeCorsHeaders(res, origin);
-    res.writeHead(400, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "invalid JSON body" }));
-    return;
-  }
-  const wtPath =
-    typeof parsed.worktreePath === "string" ? parsed.worktreePath : "";
-  if (!wtPath) {
-    writeCorsHeaders(res, origin);
-    res.writeHead(400, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "expected { worktreePath: string }" }));
-    return;
-  }
-  if (!isAgentInteractionStatus(parsed.status)) {
-    writeCorsHeaders(res, origin);
-    res.writeHead(400, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({ error: "status must be one of: unread, delivered, all" }),
-    );
-    return;
-  }
-  try {
-    await assertGitDir(wtPath);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    writeCorsHeaders(res, origin);
-    res.writeHead(400, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: message }));
-    return;
-  }
-  // A watch-mode poll tags itself so the panel can show "Agent is watching".
-  // Watch mode only ever drains (status `unread`), but the marker is
-  // status-agnostic — it records that an agent is actively polling.
-  if (parsed.watch === true) {
-    agentQueue.markWatchPoll(wtPath);
-  }
-  const resolved =
-    parsed.status === "unread"
-      ? agentQueue.pullAndAck(wtPath)
-      : parsed.status === "delivered"
-        ? agentQueue.readInteractions(wtPath, ["delivered"])
-        : agentQueue.readAllInteractions(wtPath);
-  // `ids` reports only what this call resolved/drained; parents are pulled in
-  // read-only for context and must not count as delivered.
-  const ids = resolved.map((c) => c.id);
-  const forPayload = agentQueue.withReferencedParents(wtPath, resolved);
-  const payload = agentQueue.formatPayload(
-    forPayload,
-    earliestCommitSha(forPayload),
-  );
-  writeCorsHeaders(res, origin);
-  res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify({ payload, ids }));
 }
 
 async function handleAgentDelivered(

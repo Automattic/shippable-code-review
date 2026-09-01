@@ -9,7 +9,7 @@ import { resetForTests } from "./db/index.ts";
 import { getUser } from "./db/user-store.ts";
 import {
   upsertInteraction,
-  listAllForWorktree,
+  listAgentReplies,
   type StoredInteraction,
 } from "./db/interaction-store.ts";
 import { startTestServer, type TestServer } from "./test-helpers.ts";
@@ -130,7 +130,7 @@ describe("identity flow: request headers -> users table -> author_id", () => {
     const user = getUser("uuid-a");
     expect(user?.role).toBe("ai");
 
-    const [row] = listAllForWorktree(worktreePath);
+    const [row] = listAgentReplies(worktreePath);
     expect(row.authorId).toBe("uuid-a");
   });
 
