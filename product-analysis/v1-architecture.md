@@ -349,10 +349,10 @@ CREATE TABLE agent_queue (
   id              TEXT PRIMARY KEY,
   request_type    TEXT NOT NULL,                     -- 'plan' | 'review' | 'interaction' | 'prompt'
   channel_path    TEXT NOT NULL,                     -- worktree path (v1); broader in v1.5 (PR/url/etc.)
-  changeset_id    TEXT NOT NULL REFERENCES changesets(id),
+  changeset_id    TEXT,                              -- soft reference to changesets(id); nullable (amended at migration step 6 — real data holds interactions whose changesets have no row)
   status          TEXT NOT NULL,                     -- 'pending' | 'in_progress' | 'done' | 'failed'
   requested_at    TEXT NOT NULL,
-  requested_by    TEXT NOT NULL REFERENCES users(id),  -- always set to the requester's author_id (human for user-initiated/auto-queue-from-human-action; AI for future agent-to-agent enqueue)
+  requested_by    TEXT,                              -- soft reference to users(id); nullable (step-6 amendment — headers are unauthenticated and pre-identity rows exist)
   claimed_at      TEXT,
   claimed_by      TEXT REFERENCES users(id),       -- AI author once claimed
   completed_at    TEXT,
@@ -360,7 +360,7 @@ CREATE TABLE agent_queue (
   result_id       TEXT,                              -- FK to plans.id when type='plan'
   error_msg       TEXT
 );
-CREATE INDEX agent_queue_pending  ON agent_queue(channel_path, status, type, requested_at);
+CREATE INDEX agent_queue_pending  ON agent_queue(channel_path, status, request_type, requested_at);
 CREATE INDEX agent_queue_by_changeset    ON agent_queue(changeset_id, status);
 
 CREATE TABLE prompts (
@@ -384,7 +384,7 @@ CREATE TABLE quizzes (
 
 ### 3.2 Identity, secrets
 
-- **Identity.** Every Interaction, plan, agent_queue row, sign-off, read-line, pref, user prompt, and quiz response references `users.id`. Humans mint their `userId` client-side (UUID v4 in localStorage; `X-Shippable-User-Id` header); the server upserts the row on first sight (role `'human'`, no declared/observed). For AI, the **MCP subprocess** (`mcp-server/`, the stdio bridge between the LLM and the Node server) mints a UUID v4 on startup and attaches it as `X-Shippable-User-Id` to every HTTP call it makes; the LLM peer never sees the header. The Node server upserts a row (role `'ai'`) on first sight. Declared identity (handle, purpose, model) arrives via the optional `identity` parameter on `shippable_wait_for_work` — no separate handshake. Observed identity (worktree, harness, osUser, host) is filled from connection context and refreshed on every call. The subprocess holds its UUID in memory only — restarts mint a new id and a new `users` row; persistence is deferred (§18). No accounts, no auth in v1 — multi-user identity is deferred (§18).
+- **Identity.** Every Interaction, plan, agent_queue row, sign-off, read-line, pref, user prompt, and quiz response references `users.id`. Humans mint their `userId` client-side (UUID v4 in localStorage; `X-Shippable-User-Id` header); the server upserts the row on first sight (role `'human'`, no declared/observed). For AI, the **MCP subprocess** (`mcp-server/`, the stdio bridge between the LLM and the Node server) mints a UUID v4 on startup and attaches it as `X-Shippable-User-Id` to every HTTP call it makes; the LLM peer never sees the header. The Node server upserts a row (role `'ai'`) on first sight. Declared identity (handle, purpose, model) arrives via the optional `identity` parameter on `shippable_wait_for_work` — no separate handshake. Observed identity (worktree, harness, osUser, host) is filled from connection context and refreshed on every call. The subprocess persists its UUID in an `agent-id` file next to the port file and reuses it across restarts (amended at migration step 6; the original in-memory-only design grew a `users` row per restart). No accounts, no auth in v1 — multi-user identity is deferred (§18).
 - **Secrets.** Only GitHub tokens. Keychain in Tauri, server memory in dev. Server is the policy boundary; secrets never reach the client.
 - **No Anthropic key.** All AI work flows through MCP; agents hold their own credentials. Rationale, patterns, and degradation in §3b.
 
@@ -490,7 +490,7 @@ Three tools. Watch mode is the only flow; the agent reads diff content from the 
 - `shippable_post_interaction({changesetId, anchor, intent, body, checks, rationale?, suggestedFix?})` — one Interaction per call. Atomic. Replies use `anchor: { type: "interaction", interactionId }` — there is no separate `parentInteractionId`. `checks` is required (universal for AI authors). Used for review/prompt/reply output.
 - `shippable_post_plan({changesetId, headline, structure, claims[], entryPoints[], questions?})` — atomic Plan insert. Appends a new row; latest wins (§7). The caller's `userId` (from the `X-Shippable-User-Id` header) becomes the plan's `generated_by`. The optional `questions` array carries an AI quiz alongside the plan (§12); a rule-based quiz floor is generated at ingest regardless. **Write-time validation:** `claims[*].references` must be non-empty per claim; `entryPoints` longer than 3 is truncated server-side to the first 3 by array order (matches the prototype's `assemblePlan` behavior).
 
-**Auth header.** Every request to `/api/agent/*` carries `X-Shippable-User-Id: <uuid>`. The header is minted and attached by the **MCP subprocess** (`mcp-server/`) — a UUID v4 generated on startup, cached in memory for the subprocess lifetime. The LLM peer calling MCP tools never sees the header; identity is plumbing handled by the bridge. The Node server upserts an `users` row (role `'ai'`) on first sight from that id and refreshes `observed_json` + `last_seen_at` on every call. No prior handshake — the first `wait_for_work` is both registration and the first poll. Subprocess restart = new UUID = new `users` row; in-memory by design (§13).
+**Auth header.** Every request to `/api/agent/*` carries `X-Shippable-User-Id: <uuid>`. The header is minted and attached by the **MCP subprocess** (`mcp-server/`) — a UUID v4 generated on startup, cached in memory for the subprocess lifetime. The LLM peer calling MCP tools never sees the header; identity is plumbing handled by the bridge. The Node server upserts an `users` row (role `'ai'`) on first sight from that id and refreshes `observed_json` + `last_seen_at` on every call. No prior handshake — the first `wait_for_work` is both registration and the first poll. The subprocess id is persisted next to the DB and survives restarts (step-6 amendment to §13's in-memory design).
 
 ### 4.3 SSE per-ChangeSet
 

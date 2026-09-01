@@ -1,8 +1,14 @@
 # Migration step 6 — `agent_queue` + `shippable_wait_for_work`
 
-Status: **spec signed off 2026-08-31; decisions recorded below.** Branch
-`feat/migration-step6-queue`, cut from `feat/migration-step5-anchors` at
-`4419ad8`.
+Status: **implementation complete 2026-09-01.** All commits landed (the
+planned migrate/contract pair merged into one — see the amendment under
+Commit shape); in-sandbox gates green at every commit. Outstanding before
+merge: the out-of-sandbox socket-suite rerun (`index.test.ts` was ported
+to the claim model and is socket-bound) and an in-app pass — send a
+comment, watch `shippable_wait_for_work` claim it, see the pip flip
+pending → delivered and the "Agent is watching" indicator light up from a
+poll. Branch `feat/migration-step6-queue`, cut from
+`feat/migration-step5-anchors` at `4419ad8`.
 
 Definition of done is **full contraction**: the step is not complete while
 `agent_queue_status` still exists in the interactions write path or the old
@@ -129,6 +135,13 @@ system, and a clean migration.
 
 Each commit green through the full gates (server typecheck, web lint, both
 suites, web build). TDD: failing test first.
+
+**Amendment (2026-09-01):** commits 6 and 7 landed as one
+(`919d12c`) — the dual-write transition glue (status-column coherence
+writes in both directions, plus tests) would have existed for exactly one
+commit before the contract deleted it; churn with no shipped state between
+the two. The socket suite's port to the claim model became its own commit
+(`e44a56b`).
 
 1. **v12 expand** — `agent_queue` table + seed of `pending`
    `agent_queue_status` rows; rewind-and-replay migration tests.

@@ -108,6 +108,20 @@ One worktree/branch per step; normal PR to `main`.
    (`plan`/`review`/`interaction`/`prompt`, channel-scoped);
    `shippable_wait_for_work` lands beside the old check/watch tools; producers
    migrate; old tools retire.
+   **Done 2026-09-01** (`feat/migration-step6-queue`; decisions and commit
+   shape in `docs/superpowers/plans/2026-08-31-migration-step6-queue.md`).
+   The durable queue replaced the three-way delivery mechanism (status
+   column + in-memory watch markers + delivered-list reads) with one table
+   and one atomic single-consumer claim; v12 seeds pending deliveries.
+   Amendments recorded at sign-off: `changeset_id`/`requested_by` are
+   nullable soft references (§7b's hard FKs would fail on real data), and
+   the MCP subprocess now persists its UUID next to the DB (amends §13's
+   mint-per-process rule; kills the orphan-`users` growth, no GC needed).
+   The migrate+contract landed as one commit — the dual-write glue would
+   have lived exactly one commit. Auto-enqueue-on-watcher (§7b's firehose)
+   deliberately deferred to its own follow-up branch with an
+   `autoQueueInteraction` pref. `plan`/`review`/`prompt` producers are
+   steps 7+; the schema already carries all four types.
 7. **AI via MCP (D1)** *(depends on 6)* — rule plan moves server-side;
    plan/review become queue jobs; the server Anthropic path is removed after
    one deprecation release.
