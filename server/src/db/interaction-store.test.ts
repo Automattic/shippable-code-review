@@ -9,11 +9,15 @@ import {
   listAgentReplies,
   listByQueueStatus,
   postAgentInteraction,
-  pullAndAck,
   unenqueueFromWorktree,
   upsertInteraction,
   type StoredInteraction,
 } from "./interaction-store.ts";
+import {
+  claimNext,
+  deletePendingByInteractionId,
+  enqueueInteraction,
+} from "./queue-store.ts";
 
 function makeIx(over: Partial<StoredInteraction> = {}): StoredInteraction {
   return {
@@ -284,14 +288,15 @@ describe("deleteInteraction", () => {
 });
 
 describe("enqueueToWorktree", () => {
-  it("sets worktree_path and agent_queue_status=pending on an existing row", () => {
+  it("stamps worktree_path; delivery state derives from agent_queue", () => {
     upsertInteraction(makeIx({ id: "eq-1", changesetId: "cs-eq" }));
     const ok = enqueueToWorktree("eq-1", "/wt/alpha");
     expect(ok).toBe(true);
+    enqueueInteraction({ interactionId: "eq-1", channelPath: "/wt/alpha" });
     const [row] = getInteractionsByChangeset("cs-eq");
-    // Both keying columns present after one write.
     expect(row.worktreePath).toBe("/wt/alpha");
     expect(row.changesetId).toBe("cs-eq");
+    // Derived from the pending queue row — the column itself stays unwritten.
     expect(row.agentQueueStatus).toBe("pending");
   });
 
@@ -301,9 +306,11 @@ describe("enqueueToWorktree", () => {
 });
 
 describe("unenqueueFromWorktree", () => {
-  it("clears worktree_path and agent_queue_status back to null", () => {
+  it("clears the worktree stamp after the queue row is removed", () => {
     upsertInteraction(makeIx({ id: "uneq-1", changesetId: "cs-uneq" }));
     enqueueToWorktree("uneq-1", "/wt/beta");
+    enqueueInteraction({ interactionId: "uneq-1", channelPath: "/wt/beta" });
+    expect(deletePendingByInteractionId("uneq-1")).toBe(true);
     const ok = unenqueueFromWorktree("uneq-1");
     expect(ok).toBe(true);
     const [row] = getInteractionsByChangeset("cs-uneq");
@@ -317,99 +324,35 @@ describe("unenqueueFromWorktree", () => {
     expect(unenqueueFromWorktree("ghost")).toBe(false);
   });
 
-  it("returns false and leaves row delivered when called on a delivered row", () => {
+  it("a claimed delivery cannot be un-sent — the queue refuses the removal", () => {
     upsertInteraction(makeIx({ id: "uneq-delivered", changesetId: "cs-uneq-d" }));
     enqueueToWorktree("uneq-delivered", "/wt/delivered-test");
-    pullAndAck("/wt/delivered-test"); // now delivered
+    enqueueInteraction({
+      interactionId: "uneq-delivered",
+      channelPath: "/wt/delivered-test",
+    });
+    claimNext({ channels: ["/wt/delivered-test"], claimedBy: "agent" });
 
-    const ok = unenqueueFromWorktree("uneq-delivered");
-    expect(ok).toBe(false);
+    expect(deletePendingByInteractionId("uneq-delivered")).toBe(false);
 
-    // Row must still be delivered — un-enqueuing a delivered row is a no-op.
+    // Still delivered, still stamped — un-sending a claimed row is a no-op.
     const [row] = getInteractionsByChangeset("cs-uneq-d");
     expect(row.agentQueueStatus).toBe("delivered");
     expect(row.worktreePath).toBe("/wt/delivered-test");
   });
 });
 
-describe("pullAndAck", () => {
-  it("flips pending→delivered and returns the rows", () => {
-    upsertInteraction(makeIx({ id: "p1", changesetId: "cs-p", createdAt: "2026-01-01T00:00:00.000Z" }));
-    upsertInteraction(makeIx({ id: "p2", changesetId: "cs-p", createdAt: "2026-01-01T00:00:01.000Z" }));
-    enqueueToWorktree("p1", "/wt/gamma");
-    enqueueToWorktree("p2", "/wt/gamma");
-
-    const pulled = pullAndAck("/wt/gamma");
-    expect(pulled.map((r) => r.id)).toEqual(["p1", "p2"]);
-    expect(pulled.every((r) => r.agentQueueStatus === "delivered")).toBe(true);
-  });
-
-  it("returns empty array when no pending rows", () => {
-    expect(pullAndAck("/wt/nobody")).toEqual([]);
-  });
-
-  it("is transactional: a second pullAndAck immediately after returns []", () => {
-    upsertInteraction(makeIx({ id: "tx-1", changesetId: "cs-tx" }));
-    enqueueToWorktree("tx-1", "/wt/delta");
-
-    const first = pullAndAck("/wt/delta");
-    expect(first).toHaveLength(1);
-
-    // Already delivered — second pull finds nothing pending.
-    const second = pullAndAck("/wt/delta");
-    expect(second).toEqual([]);
-  });
-
-  it("does not pull rows belonging to a different worktree", () => {
-    upsertInteraction(makeIx({ id: "wt-a", changesetId: "cs-wt" }));
-    upsertInteraction(makeIx({ id: "wt-b", changesetId: "cs-wt" }));
-    enqueueToWorktree("wt-a", "/wt/one");
-    enqueueToWorktree("wt-b", "/wt/two");
-
-    const pulled = pullAndAck("/wt/one");
-    expect(pulled.map((r) => r.id)).toEqual(["wt-a"]);
-  });
-});
-
-describe("listByQueueStatus", () => {
-  it("returns only delivered rows for [\"delivered\"]", () => {
-    upsertInteraction(makeIx({ id: "ld-1", changesetId: "cs-ld", createdAt: "2026-01-01T00:00:00.000Z" }));
-    upsertInteraction(makeIx({ id: "ld-2", changesetId: "cs-ld", createdAt: "2026-01-01T00:00:01.000Z" }));
-    upsertInteraction(makeIx({ id: "ld-pending", changesetId: "cs-ld", createdAt: "2026-01-01T00:00:02.000Z" }));
-    enqueueToWorktree("ld-1", "/wt/epsilon");
-    enqueueToWorktree("ld-2", "/wt/epsilon");
-    enqueueToWorktree("ld-pending", "/wt/epsilon");
-    pullAndAck("/wt/epsilon");
-    enqueueToWorktree("ld-pending", "/wt/epsilon"); // re-enqueue → pending again
+describe("listByQueueStatus (legacy column read)", () => {
+  // The column stopped being written at step 6 — these rows model
+  // pre-migration data, seeded with the stored column value directly.
+  it("returns only rows whose stored column matches, sorted created_at, id", () => {
+    upsertInteraction(makeIx({ id: "ld-1", changesetId: "cs-ld", createdAt: "2026-01-01T00:00:00.000Z", worktreePath: "/wt/epsilon", agentQueueStatus: "delivered" }));
+    upsertInteraction(makeIx({ id: "ld-2", changesetId: "cs-ld", createdAt: "2026-01-01T00:00:01.000Z", worktreePath: "/wt/epsilon", agentQueueStatus: "delivered" }));
+    upsertInteraction(makeIx({ id: "ld-pending", changesetId: "cs-ld", createdAt: "2026-01-01T00:00:02.000Z", worktreePath: "/wt/epsilon", agentQueueStatus: "pending" }));
 
     const delivered = listByQueueStatus("/wt/epsilon", ["delivered"]);
     expect(delivered.map((r) => r.id)).toEqual(["ld-1", "ld-2"]);
     expect(delivered.every((r) => r.agentQueueStatus === "delivered")).toBe(true);
-  });
-
-  it("returns pending + delivered for [\"pending\", \"delivered\"], sorted created_at, id", () => {
-    upsertInteraction(makeIx({ id: "b", changesetId: "cs-all", createdAt: "2026-01-01T00:00:01.000Z" }));
-    upsertInteraction(makeIx({ id: "a", changesetId: "cs-all", createdAt: "2026-01-01T00:00:00.000Z" }));
-    upsertInteraction(makeIx({ id: "c", changesetId: "cs-all", createdAt: "2026-01-01T00:00:02.000Z" }));
-    enqueueToWorktree("a", "/wt/all");
-    enqueueToWorktree("b", "/wt/all");
-    enqueueToWorktree("c", "/wt/all");
-    pullAndAck("/wt/all"); // a, b, c → delivered
-    upsertInteraction(makeIx({ id: "d", changesetId: "cs-all", createdAt: "2026-01-01T00:00:03.000Z" }));
-    enqueueToWorktree("d", "/wt/all"); // d stays pending
-
-    const rows = listByQueueStatus("/wt/all", ["pending", "delivered"]);
-    expect(rows.map((r) => r.id)).toEqual(["a", "b", "c", "d"]);
-  });
-
-  it("is read-only — does not ack pending rows", () => {
-    upsertInteraction(makeIx({ id: "ro-1", changesetId: "cs-ro" }));
-    enqueueToWorktree("ro-1", "/wt/ro");
-
-    listByQueueStatus("/wt/ro", ["pending", "delivered"]);
-
-    const [row] = getInteractionsByChangeset("cs-ro");
-    expect(row.agentQueueStatus).toBe("pending");
   });
 
   it("returns empty array when nothing matches", () => {
@@ -417,17 +360,13 @@ describe("listByQueueStatus", () => {
   });
 
   it("returns [] for an empty statuses array without querying", () => {
-    upsertInteraction(makeIx({ id: "es-1", changesetId: "cs-es" }));
-    enqueueToWorktree("es-1", "/wt/es");
-
+    upsertInteraction(makeIx({ id: "es-1", changesetId: "cs-es", worktreePath: "/wt/es", agentQueueStatus: "pending" }));
     expect(listByQueueStatus("/wt/es", [])).toEqual([]);
   });
 
   it("does not return rows belonging to a different worktree", () => {
-    upsertInteraction(makeIx({ id: "iso-a", changesetId: "cs-iso" }));
-    upsertInteraction(makeIx({ id: "iso-b", changesetId: "cs-iso" }));
-    enqueueToWorktree("iso-a", "/wt/iso-a");
-    enqueueToWorktree("iso-b", "/wt/iso-b");
+    upsertInteraction(makeIx({ id: "iso-a", changesetId: "cs-iso", worktreePath: "/wt/iso-a", agentQueueStatus: "pending" }));
+    upsertInteraction(makeIx({ id: "iso-b", changesetId: "cs-iso", worktreePath: "/wt/iso-b", agentQueueStatus: "pending" }));
 
     const rows = listByQueueStatus("/wt/iso-a", ["pending", "delivered"]);
     expect(rows.map((r) => r.id)).toEqual(["iso-a"]);
@@ -533,10 +472,11 @@ describe("listAgentReplies", () => {
 });
 
 describe("interactionExistsForWorktree", () => {
-  it("returns true for a delivered interaction", () => {
+  it("returns true for a claimed (delivered) interaction", () => {
     upsertInteraction(makeIx({ id: "chk-1", changesetId: "cs-chk" }));
     enqueueToWorktree("chk-1", "/wt/mu");
-    pullAndAck("/wt/mu");
+    enqueueInteraction({ interactionId: "chk-1", channelPath: "/wt/mu" });
+    claimNext({ channels: ["/wt/mu"], claimedBy: "agent" });
 
     expect(interactionExistsForWorktree("/wt/mu", "chk-1")).toBe(true);
   });

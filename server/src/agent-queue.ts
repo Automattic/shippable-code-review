@@ -1,14 +1,12 @@
 import {
-  pullAndAck as storePullAndAck,
   listByQueueStatus as storeListByQueueStatus,
-  listAllForWorktree as storeListAllForWorktree,
   getByIdsForWorktree as storeGetByIds,
   postAgentInteraction,
   listAgentReplies,
   interactionExistsForWorktree as storeInteractionExists,
-  type AgentQueueStatus,
   type StoredInteraction,
 } from "./db/interaction-store.ts";
+import { listCompletedInteractions } from "./db/queue-store.ts";
 import { resetForTests as resetDb } from "./db/index.ts";
 
 /**
@@ -220,34 +218,30 @@ function nextCreatedAt(): string {
 // ─── Channel operations (DB-backed) ──────────────────────────────────────────
 
 /**
- * Atomic pull: drains the worktree's pending rows to `delivered` and returns
- * them as wire interactions. The transaction lives in interaction-store.ts.
+ * Everything delivered to the agent for this worktree: interactions claimed
+ * through agent_queue (stamped with the claim time), plus rows the retired
+ * status column marked delivered before step 6 — the historical record the
+ * migration keeps readable. New deliveries only ever come from the queue.
  */
-export function pullAndAck(worktreePath: string): Interaction[] {
-  return storePullAndAck(worktreePath).map(toWire);
-}
-
 export function listDelivered(worktreePath: string): DeliveredInteraction[] {
-  return storeListByQueueStatus(worktreePath, ["delivered"]).map((row) => ({
-    ...toWire(row),
-    deliveredAt: row.createdAt,
-  }));
-}
-
-/** Read-only: interactions for a worktree in any of `statuses`, as wire shapes. */
-export function readInteractions(
-  worktreePath: string,
-  statuses: AgentQueueStatus[],
-): Interaction[] {
-  return storeListByQueueStatus(worktreePath, statuses).map(toWire);
-}
-
-/**
- * Read-only: every interaction for a worktree — reviewer rows in any queue
- * state plus agent-authored rows — as wire shapes. Backs the `all` pull.
- */
-export function readAllInteractions(worktreePath: string): Interaction[] {
-  return storeListAllForWorktree(worktreePath).map(toWire);
+  const legacy = storeListByQueueStatus(worktreePath, ["delivered"]).map(
+    (row) => ({
+      ...toWire(row),
+      deliveredAt: row.createdAt,
+    }),
+  );
+  const completed = listCompletedInteractions(worktreePath);
+  const completedAtById = new Map(
+    completed.map((c) => [c.interactionId, c.completedAt]),
+  );
+  const claimed = storeGetByIds(worktreePath, [...completedAtById.keys()]).map(
+    (row) => ({
+      ...toWire(row),
+      deliveredAt: completedAtById.get(row.id)!,
+    }),
+  );
+  const seen = new Set(claimed.map((c) => c.id));
+  return [...claimed, ...legacy.filter((l) => !seen.has(l.id))];
 }
 
 /** Read-only: the given interactions for a worktree, as wire shapes. Backs

@@ -9,8 +9,7 @@ import { getDb } from "./index.ts";
 
 export type AgentQueueStatus = "pending" | "delivered";
 
-const PENDING: AgentQueueStatus = "pending";
-const DELIVERED: AgentQueueStatus = "delivered";
+import { queueStatusForInteractionIds } from "./queue-store.ts";
 
 /** Public shape — camelCase, payload parsed. */
 export interface StoredInteraction {
@@ -160,7 +159,25 @@ export function getInteractionsByChangeset(changesetId: string): StoredInteracti
       "SELECT * FROM interactions WHERE changeset_id = ? ORDER BY created_at, id",
     )
     .all(changesetId) as InteractionRow[];
-  return rows.map(rowToStored);
+  const stored = rows.map(rowToStored);
+  // Delivery state now lives in agent_queue (step 6); the column only holds
+  // what pre-migration rows recorded. Queue state wins where both exist so
+  // the UI pip tracks the live mechanism.
+  const derived = queueStatusForInteractionIds(stored.map((s) => s.id));
+  for (const s of stored) {
+    const q = derived.get(s.id);
+    if (q) s.agentQueueStatus = q;
+  }
+  return stored;
+}
+
+/** The changeset a stored interaction belongs to, or null/undefined when
+ *  unset/missing. Feeds the enqueue producer's queue row. */
+export function getChangesetIdById(id: string): string | null | undefined {
+  const row = getDb()
+    .prepare("SELECT changeset_id FROM interactions WHERE id = ?")
+    .get(id) as { changeset_id: string | null } | undefined;
+  return row === undefined ? undefined : row.changeset_id;
 }
 
 /**
@@ -182,59 +199,35 @@ export function deleteInteraction(id: string): boolean {
 // interactions are independent rows with author_role = 'ai'.
 
 /**
- * Mark an existing review interaction as pending for a worktree.
- * Updates worktree_path and agent_queue_status in a single write.
- * Returns false if the id was not found.
+ * Stamp a review interaction with the worktree it was sent to. Delivery
+ * state lives in agent_queue (step 6) — the caller inserts the queue row;
+ * this write only anchors the row to its channel so agent-side reads
+ * (parents, replies, existence checks) keep resolving. Returns false if
+ * the id was not found.
  */
 export function enqueueToWorktree(id: string, worktreePath: string): boolean {
   const result = getDb()
-    .prepare(
-      `UPDATE interactions SET worktree_path = ?, agent_queue_status = '${PENDING}' WHERE id = ?`,
-    )
+    .prepare(`UPDATE interactions SET worktree_path = ? WHERE id = ?`)
     .run(worktreePath, id);
   return result.changes > 0;
 }
 
 /**
- * Remove a *pending* review interaction from the worktree queue without
- * deleting it. Clears worktree_path and agent_queue_status back to NULL.
- * Returns false if the id was not found or the row is not pending (e.g.
- * already delivered) — un-enqueuing a delivered row is a no-op.
+ * Clear the worktree stamp after an un-send. The pending/claimed gate lives
+ * in agent_queue — callers un-enqueue there first and only clear this stamp
+ * when a pending row was actually removed.
  */
 export function unenqueueFromWorktree(id: string): boolean {
   const result = getDb()
-    .prepare(
-      `UPDATE interactions SET worktree_path = NULL, agent_queue_status = NULL WHERE id = ? AND agent_queue_status = '${PENDING}'`,
-    )
+    .prepare(`UPDATE interactions SET worktree_path = NULL WHERE id = ?`)
     .run(id);
   return result.changes > 0;
 }
 
 /**
- * Atomically pull all pending interactions for a worktree and mark them
- * delivered. Returns the pulled rows. A concurrent caller that pulls
- * immediately after gets [].
- */
-export function pullAndAck(worktreePath: string): StoredInteraction[] {
-  const db = getDb();
-  return db.transaction((): StoredInteraction[] => {
-    const rows = db
-      .prepare(
-        `SELECT * FROM interactions WHERE worktree_path = ? AND agent_queue_status = '${PENDING}' ORDER BY created_at, id`,
-      )
-      .all(worktreePath) as InteractionRow[];
-    if (rows.length === 0) return [];
-    db.prepare(
-      `UPDATE interactions SET agent_queue_status = '${DELIVERED}' WHERE worktree_path = ? AND agent_queue_status = '${PENDING}'`,
-    ).run(worktreePath);
-    // Reflect the delivered status in the returned objects without re-querying.
-    return rows.map((r) => rowToStored({ ...r, agent_queue_status: DELIVERED }));
-  });
-}
-
-/**
  * Read-only: all interactions for a worktree whose agent_queue_status is in
- * `statuses`, sorted oldest-first. Unlike pullAndAck, this never acks.
+ * `statuses`, sorted oldest-first. Legacy read: the column stopped being
+ * written at step 6, so this only ever surfaces pre-migration rows.
  */
 export function listByQueueStatus(
   worktreePath: string,
@@ -247,20 +240,6 @@ export function listByQueueStatus(
       `SELECT * FROM interactions WHERE worktree_path = ? AND agent_queue_status IN (${placeholders}) ORDER BY created_at, id`,
     )
     .all(worktreePath, ...statuses) as InteractionRow[];
-  return rows.map(rowToStored);
-}
-
-/**
- * Read-only: every interaction for a worktree regardless of queue status —
- * reviewer rows (pending/delivered) and agent-authored rows (status null)
- * alike. Sorted oldest-first. Unlike pullAndAck, this never acks.
- */
-export function listAllForWorktree(worktreePath: string): StoredInteraction[] {
-  const rows = getDb()
-    .prepare(
-      "SELECT * FROM interactions WHERE worktree_path = ? ORDER BY created_at, id",
-    )
-    .all(worktreePath) as InteractionRow[];
   return rows.map(rowToStored);
 }
 

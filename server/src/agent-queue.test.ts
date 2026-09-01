@@ -5,9 +5,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
-  pullAndAck,
+  getInteractionsByIds,
   listDelivered,
-  readAllInteractions,
   withReferencedParents,
   postReply,
   postTopLevel,
@@ -28,6 +27,7 @@ import {
   listAgentReplies,
   type StoredInteraction,
 } from "./db/interaction-store.ts";
+import { claimNext, enqueueInteraction } from "./db/queue-store.ts";
 import { assertGitDir } from "./worktree-validation.ts";
 
 const execFileAsync = promisify(execFile);
@@ -67,7 +67,32 @@ function seedEnqueued(
   };
   upsertInteraction(ix);
   enqueueToWorktree(id, worktreePath);
+  // Delivery rides agent_queue since step 6; requestedAt mirrors createdAt so
+  // claim order matches insertion order.
+  enqueueInteraction({
+    interactionId: id,
+    channelPath: worktreePath,
+    requestedAt: ix.createdAt,
+  });
   return id;
+}
+
+/**
+ * Drain the step-6 queue for a worktree the way an agent would — claim until
+ * empty — and return the claimed interactions as wire shapes. The old
+ * pullAndAck equivalent for tests that assert projection/ordering.
+ */
+function drainWire(worktreePath: string): Interaction[] {
+  const out: Interaction[] = [];
+  for (;;) {
+    const item = claimNext({ channels: [worktreePath], claimedBy: "test-agent" });
+    if (!item) break;
+    const interactionId = item.payload.interactionId;
+    if (typeof interactionId === "string") {
+      out.push(...getInteractionsByIds(worktreePath, [interactionId]));
+    }
+  }
+  return out;
 }
 
 beforeEach(async () => {
@@ -75,20 +100,20 @@ beforeEach(async () => {
   await initDb({ SHIPPABLE_DB_PATH: ":memory:" });
 });
 
-describe("enqueue / pullAndAck round trip", () => {
+describe("enqueue / claim round trip", () => {
   it("returns the enqueued interactions on first pull, empty on second", () => {
     const id = seedEnqueued(WT);
-    const first = pullAndAck(WT);
+    const first = drainWire(WT);
     expect(first).toHaveLength(1);
     expect(first[0].id).toBe(id);
     expect(first[0].enqueuedAt).toBeTruthy();
-    const second = pullAndAck(WT);
+    const second = drainWire(WT);
     expect(second).toHaveLength(0);
   });
 
   it("moves pulled interactions into delivered", () => {
     seedEnqueued(WT);
-    pullAndAck(WT);
+    drainWire(WT);
     const delivered = listDelivered(WT);
     expect(delivered).toHaveLength(1);
     expect(delivered[0].deliveredAt).toBeTruthy();
@@ -96,8 +121,8 @@ describe("enqueue / pullAndAck round trip", () => {
 
   it("scopes pulls to the requesting worktree", () => {
     seedEnqueued(WT);
-    expect(pullAndAck("/tmp/other-worktree")).toHaveLength(0);
-    expect(pullAndAck(WT)).toHaveLength(1);
+    expect(drainWire("/tmp/other-worktree")).toHaveLength(0);
+    expect(drainWire(WT)).toHaveLength(1);
   });
 });
 
@@ -116,7 +141,7 @@ describe("sort order", () => {
       payload: { anchorPath: "src/a.ts", lines: "20", originSha: "sha" },
     });
 
-    const pulled = pullAndAck(WT);
+    const pulled = drainWire(WT);
     const out = formatPayload(pulled, "sha");
     const order = [
       ...out.matchAll(
@@ -144,7 +169,7 @@ describe("sort order", () => {
     seedEnqueued(WT, {
       payload: { anchorPath: "x.ts", lines: "72-79", originSha: "sha" },
     });
-    const out = formatPayload(pullAndAck(WT), "sha");
+    const out = formatPayload(drainWire(WT), "sha");
     const linesAttrs = [...out.matchAll(/lines="([^"]+)"/g)].map((m) => m[1]);
     expect(linesAttrs).toEqual(["72-79", "100"]);
   });
@@ -158,7 +183,7 @@ describe("sort order", () => {
     seedEnqueued(WT, {
       payload: { anchorPath: "y.ts", anchorLineNo: 5, originSha: "sha" },
     });
-    const out = formatPayload(pullAndAck(WT), "sha");
+    const out = formatPayload(drainWire(WT), "sha");
     const linesAttrs = [...out.matchAll(/lines="([^"]+)"/g)].map((m) => m[1]);
     expect(linesAttrs).toEqual(["5", "200"]);
   });
@@ -169,7 +194,7 @@ describe("StoredInteraction → wire projection", () => {
     seedEnqueued(WT, {
       payload: { anchorPath: "src/x.ts", anchorLineNo: 42, originSha: "deadbeef" },
     });
-    const [pulled] = pullAndAck(WT);
+    const [pulled] = drainWire(WT);
     expect(pulled.file).toBe("src/x.ts");
     expect(pulled.lines).toBe("42");
     expect(pulled.commitSha).toBe("deadbeef");
@@ -182,7 +207,7 @@ describe("StoredInteraction → wire projection", () => {
         external: { source: "pr", htmlUrl: "https://github.com/o/r/pull/1" },
       },
     });
-    const [pulled] = pullAndAck(WT);
+    const [pulled] = drainWire(WT);
     expect(pulled.htmlUrl).toBe("https://github.com/o/r/pull/1");
   });
 
@@ -193,7 +218,7 @@ describe("StoredInteraction → wire projection", () => {
         htmlUrl: "https://github.com/o/r/pull/2#discussion_r99",
       },
     });
-    const [pulled] = pullAndAck(WT);
+    const [pulled] = drainWire(WT);
     expect(pulled.htmlUrl).toBe("https://github.com/o/r/pull/2#discussion_r99");
   });
 
@@ -204,7 +229,7 @@ describe("StoredInteraction → wire projection", () => {
         external: { source: "pr", htmlUrl: "https://github.com/o/r/pull/3" },
       },
     });
-    const [pulled] = pullAndAck(WT);
+    const [pulled] = drainWire(WT);
     expect(pulled.source).toBe("external");
   });
 
@@ -215,7 +240,7 @@ describe("StoredInteraction → wire projection", () => {
     seedEnqueued(WT, {
       payload: { anchorPath: "legacy.ts", external: { source: "pr" } },
     });
-    const [pulled] = pullAndAck(WT);
+    const [pulled] = drainWire(WT);
     expect(pulled.source).toBe("external");
   });
 
@@ -223,7 +248,7 @@ describe("StoredInteraction → wire projection", () => {
     seedEnqueued(WT, {
       payload: { anchorPath: "d.ts", anchorLineNo: 1, originSha: "sha" },
     });
-    const [pulled] = pullAndAck(WT);
+    const [pulled] = drainWire(WT);
     expect(pulled.source).toBe("local");
   });
 });
@@ -233,7 +258,7 @@ describe("delivered", () => {
     const id = seedEnqueued(WT);
     // True as soon as the row exists — independent of the pull lifecycle.
     expect(interactionExistsForWorktree(WT, id)).toBe(true);
-    pullAndAck(WT);
+    drainWire(WT);
     expect(interactionExistsForWorktree(WT, id)).toBe(true);
     expect(interactionExistsForWorktree(WT, "no-such-id")).toBe(false);
   });
@@ -393,28 +418,18 @@ describe("postReply / postTopLevel / listReplies", () => {
   });
 });
 
-describe("readAllInteractions", () => {
-  it("returns reviewer interactions and agent-authored interactions together", () => {
+describe("getInteractionsByIds", () => {
+  it("returns reviewer and agent-authored rows alike, scoped to the worktree", () => {
     const reviewerId = seedEnqueued(WT);
     const agentId = postReply(WT, {
       parentId: reviewerId,
       body: "on it",
       intent: "respond",
     });
-    const ids = readAllInteractions(WT).map((i) => i.id);
+    const ids = getInteractionsByIds(WT, [reviewerId, agentId]).map((i) => i.id);
     expect(ids).toContain(reviewerId);
     expect(ids).toContain(agentId);
-  });
-
-  it("does not drain pending reviewer interactions", () => {
-    seedEnqueued(WT);
-    readAllInteractions(WT);
-    expect(pullAndAck(WT)).toHaveLength(1);
-  });
-
-  it("scopes to the requesting worktree", () => {
-    postReply(WT, { parentId: "c1", body: "x", intent: "respond" });
-    expect(readAllInteractions("/tmp/other")).toEqual([]);
+    expect(getInteractionsByIds("/tmp/other", [reviewerId])).toEqual([]);
   });
 
   it("carries parentId through for agent replies", () => {
@@ -423,7 +438,7 @@ describe("readAllInteractions", () => {
       body: "done",
       intent: "accept",
     });
-    const reply = readAllInteractions(WT).find((i) => i.id === id);
+    const [reply] = getInteractionsByIds(WT, [id]);
     expect(reply?.parentId).toBe("rev-1");
   });
 });
@@ -437,12 +452,12 @@ describe("withReferencedParents", () => {
       body: "head",
       intent: "comment",
     });
-    postReply(WT, { parentId, body: "child", intent: "respond" });
-    const replyOnly = readAllInteractions(WT).filter((i) => i.target === "reply");
+    const replyId = postReply(WT, { parentId, body: "child", intent: "respond" });
+    const replyOnly = getInteractionsByIds(WT, [replyId]);
     expect(replyOnly).toHaveLength(1);
     const out = withReferencedParents(WT, replyOnly).map((i) => i.id);
     expect(out).toContain(parentId);
-    expect(out).toContain(replyOnly[0].id);
+    expect(out).toContain(replyId);
   });
 
   it("does not duplicate a parent already present in the set", () => {
@@ -453,14 +468,14 @@ describe("withReferencedParents", () => {
       body: "head",
       intent: "comment",
     });
-    postReply(WT, { parentId, body: "child", intent: "respond" });
-    const all = readAllInteractions(WT);
+    const replyId = postReply(WT, { parentId, body: "child", intent: "respond" });
+    const all = getInteractionsByIds(WT, [parentId, replyId]);
     expect(withReferencedParents(WT, all)).toHaveLength(all.length);
   });
 
   it("returns the input untouched when no reply references a missing parent", () => {
-    seedEnqueued(WT);
-    const items = readAllInteractions(WT);
+    const id = seedEnqueued(WT);
+    const items = getInteractionsByIds(WT, [id]);
     expect(withReferencedParents(WT, items)).toEqual(items);
   });
 
@@ -473,8 +488,8 @@ describe("withReferencedParents", () => {
       intent: "comment",
     });
     const mid = postReply(WT, { parentId: top, body: "mid", intent: "respond" });
-    postReply(WT, { parentId: mid, body: "leaf", intent: "respond" });
-    const leafOnly = readAllInteractions(WT).filter((i) => i.body === "leaf");
+    const leaf = postReply(WT, { parentId: mid, body: "leaf", intent: "respond" });
+    const leafOnly = getInteractionsByIds(WT, [leaf]);
     const out = withReferencedParents(WT, leafOnly).map((i) => i.id);
     expect(out).toContain(top);
     expect(out).toContain(mid);
@@ -484,7 +499,7 @@ describe("withReferencedParents", () => {
 describe("resetForTests", () => {
   it("closes the backing DB — channel calls then throw until re-init", () => {
     seedEnqueued(WT);
-    pullAndAck(WT);
+    drainWire(WT);
     expect(listDelivered(WT)).toHaveLength(1);
     resetForTests();
     expect(() => listDelivered(WT)).toThrow(/not initialised/);
