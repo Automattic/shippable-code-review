@@ -66,6 +66,11 @@ async function seedPending(
   return id;
 }
 
+/** One wait-for-work poll — the step-6 claim that replaced the status drain. */
+async function claimOnce(wtPath: string): Promise<JsonResponse> {
+  return postJson(`${baseUrl}/api/agent/wait-for-work`, { channels: [wtPath] });
+}
+
 interface JsonResponse {
   status: number;
   // We accept any shape because each endpoint returns a different one;
@@ -123,141 +128,58 @@ beforeEach(async () => {
   resetAuthStore();
 });
 
-describe("POST /api/agent/interactions", () => {
-  it("status=unread returns the formatted envelope and drains the queue", async () => {
+describe("POST /api/agent/wait-for-work", () => {
+  it("claims the pending item and returns the formatted envelope", async () => {
     await seedPending(worktreePath, { commitSha: "deadbeef", body: "hello" });
-    const r = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
-    });
+    const r = await claimOnce(worktreePath);
     expect(r.status).toBe(200);
+    expect(r.body.item.requestType).toBe("interaction");
+    expect(r.body.item.status).toBe("done");
     expect(r.body.payload).toMatch(/^<reviewer-feedback /);
     expect(r.body.payload).toContain('commit="deadbeef"');
     expect(r.body.payload).toContain("hello");
-    expect(Array.isArray(r.body.ids)).toBe(true);
-    expect(r.body.ids).toHaveLength(1);
 
-    // Drained: a second unread read finds nothing.
-    const again = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
-    });
-    expect(again.body.ids).toHaveLength(0);
-    expect(again.body.payload).toBe("");
+    // Claimed: a second poll finds nothing.
+    const again = await claimOnce(worktreePath);
+    expect(again.body.item).toBeNull();
+    expect(again.body.payload).toBeNull();
   });
 
-  it("status=unread first wins: a concurrent unread read returns an empty queue", async () => {
+  it("single-consumer under concurrency: exactly one of two racing polls wins", async () => {
     await seedPending(worktreePath, { body: "x" });
     const [r1, r2] = await Promise.all([
-      postJson(`${baseUrl}/api/agent/interactions`, { worktreePath, status: "unread" }),
-      postJson(`${baseUrl}/api/agent/interactions`, { worktreePath, status: "unread" }),
+      claimOnce(worktreePath),
+      claimOnce(worktreePath),
     ]);
-    const nonEmpty = [r1, r2].filter((r) => r.body.ids.length > 0);
-    const empty = [r1, r2].filter((r) => r.body.ids.length === 0);
-    expect(nonEmpty).toHaveLength(1);
-    expect(empty).toHaveLength(1);
-    expect(empty[0].body.payload).toBe("");
+    const winners = [r1, r2].filter((r) => r.body.item !== null);
+    expect(winners).toHaveLength(1);
   });
 
-  it("status=delivered returns delivered rows, read-only", async () => {
-    await seedPending(worktreePath, { body: "shipped" });
-    await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
-    });
-
-    const first = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "delivered",
-    });
-    expect(first.status).toBe(200);
-    expect(first.body.ids).toHaveLength(1);
-    expect(first.body.payload).toContain("shipped");
-
-    // Read-only — calling again returns the same row.
-    const second = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "delivered",
-    });
-    expect(second.body.ids).toHaveLength(1);
-  });
-
-  it("status=all returns pending + delivered without draining pending", async () => {
+  it("claims oldest-first, one item per poll", async () => {
     await seedPending(worktreePath, { body: "first" });
-    await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
-    }); // first → delivered
-    await seedPending(worktreePath, { body: "second" }); // stays pending
-
-    const all = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "all",
-    });
-    expect(all.status).toBe(200);
-    expect(all.body.ids).toHaveLength(2);
-    expect(all.body.payload).toContain("first");
-    expect(all.body.payload).toContain("second");
-
-    // 'all' did not ack — 'second' is still pending and drainable.
-    const drained = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
-    });
-    expect(drained.body.ids).toHaveLength(1);
-    expect(drained.body.payload).toContain("second");
+    await seedPending(worktreePath, { body: "second" });
+    const one = await claimOnce(worktreePath);
+    const two = await claimOnce(worktreePath);
+    expect(one.body.payload).toContain("first");
+    expect(one.body.payload).not.toContain("second");
+    expect(two.body.payload).toContain("second");
   });
 
-  it("status=all includes agent-authored replies carrying their parentId", async () => {
-    const reviewerId = await seedPending(worktreePath, { body: "please fix" });
-    // Drain to delivered so the reply's parentId passes the delivered check.
-    await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
+  it("honors a types filter", async () => {
+    await seedPending(worktreePath, { body: "typed" });
+    const none = await postJson(`${baseUrl}/api/agent/wait-for-work`, {
+      channels: [worktreePath],
+      types: ["plan"],
     });
-    const reply = await postJson(`${baseUrl}/api/agent/replies`, {
-      worktreePath,
-      parentId: reviewerId,
-      body: "fixed it",
-      intent: "accept",
+    expect(none.body.item).toBeNull();
+    const got = await postJson(`${baseUrl}/api/agent/wait-for-work`, {
+      channels: [worktreePath],
+      types: ["interaction"],
     });
-    expect(reply.status).toBe(200);
-
-    const all = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "all",
-    });
-    expect(all.status).toBe(200);
-    expect(all.body.payload).toContain("fixed it");
-    expect(all.body.payload).toContain(`parentId="${reviewerId}"`);
+    expect(got.body.item).not.toBeNull();
   });
 
-  it("status=all returns a worktree comment authored but never enqueued", async () => {
-    // A comment authored in a worktree session carries worktree_path from
-    // birth — `all` returns it even though it was never enqueued.
-    const up = await postJson(`${baseUrl}/api/interactions`, {
-      id: "rev-authored-not-queued",
-      changesetId: "cs-int-test",
-      target: "line",
-      intent: "comment",
-      author: "you",
-      authorRole: "human",
-      body: "authored but never queued",
-      worktreePath,
-      anchorPath: "src/foo.ts",
-      anchorLineNo: 3,
-    });
-    expect(up.status).toBe(200);
-
-    const all = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "all",
-    });
-    expect(all.status).toBe(200);
-    expect(all.body.payload).toContain("authored but never queued");
-  });
-
-  it("status=unread surfaces a reviewer reply to an agent comment with its parent", async () => {
+  it("surfaces a reviewer reply to an agent comment with its parent", async () => {
     // Agent posts a top-level finding.
     const post = await postJson(`${baseUrl}/api/agent/replies`, {
       worktreePath,
@@ -287,23 +209,18 @@ describe("POST /api/agent/interactions", () => {
       worktreePath,
     });
 
-    const unread = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
-    });
-    expect(unread.status).toBe(200);
-    // Only the reply is drained — the parent rides along read-only.
-    expect(unread.body.ids).toEqual(["rev-reply-ctx"]);
-    // The reply links to the agent comment, and the agent comment's text
-    // is included so the agent has the context it replied to.
-    expect(unread.body.payload).toContain(`parentId="${agentCommentId}"`);
-    expect(unread.body.payload).toContain("thanks, will fix");
-    expect(unread.body.payload).toContain("agent finding");
+    const claimed = await claimOnce(worktreePath);
+    expect(claimed.status).toBe(200);
+    // Only the reply is claimed — the parent rides along read-only.
+    expect(claimed.body.item.payload.interactionId).toBe("rev-reply-ctx");
+    expect(claimed.body.payload).toContain(`parentId="${agentCommentId}"`);
+    expect(claimed.body.payload).toContain("thanks, will fix");
+    expect(claimed.body.payload).toContain("agent finding");
   });
 
-  it("status=unread surfaces a reply's parent when the parent was authored in-session but never enqueued", async () => {
+  it("surfaces a reply's parent when the parent was authored in-session but never enqueued", async () => {
     // Reviewer top-level comment — authored in the worktree session (so it
-    // carries worktree_path) but never enqueued to the agent's queue.
+    // carries worktree_path) but never sent to the agent.
     const upTop = await postJson(`${baseUrl}/api/interactions`, {
       id: "rev-top-unenqueued",
       changesetId: "cs-int-test",
@@ -318,7 +235,7 @@ describe("POST /api/agent/interactions", () => {
     });
     expect(upTop.status).toBe(200);
 
-    // A reviewer reply to it — this one IS enqueued.
+    // A reviewer reply to it — this one IS sent.
     const upReply = await postJson(`${baseUrl}/api/interactions`, {
       id: "rev-reply-to-unenqueued",
       changesetId: "cs-int-test",
@@ -336,50 +253,37 @@ describe("POST /api/agent/interactions", () => {
       worktreePath,
     });
 
-    const unread = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
-    });
-    expect(unread.status).toBe(200);
-    // Only the reply drains; the never-enqueued parent rides along read-only.
-    expect(unread.body.ids).toEqual(["rev-reply-to-unenqueued"]);
-    expect(unread.body.payload).toContain(`parentId="rev-top-unenqueued"`);
-    expect(unread.body.payload).toContain("never mind, it's guarded on line 9");
-    expect(unread.body.payload).toContain("why can this be null here?");
+    const claimed = await claimOnce(worktreePath);
+    expect(claimed.status).toBe(200);
+    // Only the reply is claimed; the never-sent parent rides along read-only.
+    expect(claimed.body.item.payload.interactionId).toBe("rev-reply-to-unenqueued");
+    expect(claimed.body.payload).toContain(`parentId="rev-top-unenqueued"`);
+    expect(claimed.body.payload).toContain("never mind, it's guarded on line 9");
+    expect(claimed.body.payload).toContain("why can this be null here?");
   });
 
-  it("rejects a missing status", async () => {
-    const r = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
+  it("rejects a missing channels array", async () => {
+    const r = await postJson(`${baseUrl}/api/agent/wait-for-work`, {});
+    expect(r.status).toBe(400);
+  });
+
+  it("rejects an empty channels array", async () => {
+    const r = await postJson(`${baseUrl}/api/agent/wait-for-work`, {
+      channels: [],
     });
     expect(r.status).toBe(400);
   });
 
-  it("rejects an invalid status", async () => {
-    const r = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "bogus",
-    });
-    expect(r.status).toBe(400);
-  });
-
-  it("rejects a missing worktreePath", async () => {
-    const r = await postJson(`${baseUrl}/api/agent/interactions`, {
-      status: "unread",
-    });
-    expect(r.status).toBe(400);
-  });
-
-  it("rejects a non-git worktreePath", async () => {
-    const r = await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath: path.join(os.tmpdir(), `shippable-not-git-${Date.now()}`),
-      status: "unread",
+  it("rejects an invalid types value", async () => {
+    const r = await postJson(`${baseUrl}/api/agent/wait-for-work`, {
+      channels: [worktreePath],
+      types: ["bogus"],
     });
     expect(r.status).toBe(400);
   });
 
   it("rejects a malformed JSON body", async () => {
-    const res = await fetch(`${baseUrl}/api/agent/interactions`, {
+    const res = await fetch(`${baseUrl}/api/agent/wait-for-work`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{not json",
@@ -396,9 +300,9 @@ describe("GET /api/agent/delivered", () => {
 
   it("returns delivered comments oldest-first", async () => {
     await seedPending(worktreePath, { body: "first" });
-    await postJson(`${baseUrl}/api/agent/interactions`, { worktreePath, status: "unread" });
+    await claimOnce(worktreePath);
     await seedPending(worktreePath, { body: "second" });
-    await postJson(`${baseUrl}/api/agent/interactions`, { worktreePath, status: "unread" });
+    await claimOnce(worktreePath);
 
     const r = await getJson(
       `${baseUrl}/api/agent/delivered?path=${encodeURIComponent(worktreePath)}`,
@@ -416,7 +320,7 @@ describe("GET /api/agent/delivered", () => {
     try {
       await execFileAsync("git", ["init"], { cwd: spacedPath });
       await seedPending(spacedPath, { body: "spaced" });
-      await postJson(`${baseUrl}/api/agent/interactions`, { worktreePath: spacedPath, status: "unread" });
+      await claimOnce(spacedPath);
 
       const r = await getJson(
         `${baseUrl}/api/agent/delivered?path=${encodeURIComponent(spacedPath)}`,
@@ -448,6 +352,14 @@ describe("legacy endpoints are gone (slice 5 cleanup)", () => {
     const r = await postJson(`${baseUrl}/api/worktrees/inbox`, {
       path: worktreePath,
       message: "x",
+    });
+    expect(r.status).toBe(404);
+  });
+
+  it("POST /api/agent/interactions returns 404 (retired at migration step 6)", async () => {
+    const r = await postJson(`${baseUrl}/api/agent/interactions`, {
+      worktreePath,
+      status: "unread",
     });
     expect(r.status).toBe(404);
   });
@@ -586,7 +498,7 @@ describe("POST /api/agent/replies", () => {
     // endpoint validates that parentId is a real interaction for the
     // worktree (defensive per spec § Data Flow).
     const realCommentId = await seedPending(worktreePath, { body: "hi" });
-    await postJson(`${baseUrl}/api/agent/interactions`, { worktreePath, status: "unread" });
+    await claimOnce(worktreePath);
 
     const r = await postJson(`${baseUrl}/api/agent/replies`, {
       worktreePath,
@@ -611,7 +523,7 @@ describe("POST /api/agent/replies", () => {
 
   it("appends multiple replies to the same parentId", async () => {
     const realCommentId = await seedPending(worktreePath, { body: "hi" });
-    await postJson(`${baseUrl}/api/agent/interactions`, { worktreePath, status: "unread" });
+    await claimOnce(worktreePath);
 
     await postJson(`${baseUrl}/api/agent/replies`, {
       worktreePath,
@@ -637,7 +549,7 @@ describe("POST /api/agent/replies", () => {
 
   it("persists the full reply list (DB-backed, no in-memory cap)", async () => {
     const realCommentId = await seedPending(worktreePath, { body: "hi" });
-    await postJson(`${baseUrl}/api/agent/interactions`, { worktreePath, status: "unread" });
+    await claimOnce(worktreePath);
 
     for (let i = 0; i < 30; i++) {
       await postJson(`${baseUrl}/api/agent/replies`, {
@@ -706,10 +618,7 @@ describe("POST /api/agent/replies stat wiring", () => {
 
   it("counts comment-posted-agent for a reply", async () => {
     const parentId = await seedPending(worktreePath, { body: "hi" });
-    await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
-    });
+    await claimOnce(worktreePath);
 
     await postJson(`${baseUrl}/api/agent/replies`, {
       worktreePath,
@@ -760,26 +669,26 @@ describe("GET /api/agent/replies", () => {
     expect(r.body.replies).toEqual([]);
   });
 
-  it("reports `watching` true only after an interactions read tagged watch:true", async () => {
-    const repliesUrl = `${baseUrl}/api/agent/replies?worktreePath=${encodeURIComponent(worktreePath)}`;
+  it("reports `watching` true only after a wait-for-work poll", async () => {
+    // Every claim poll stamps presence, and the marker is in-memory per
+    // process — use a dedicated channel so earlier tests' polls don't bleed
+    // into this one.
+    const watchedPath = await fs.mkdtemp(
+      path.join(os.tmpdir(), "shippable-watch-"),
+    );
+    try {
+      await execFileAsync("git", ["init"], { cwd: watchedPath });
+      const repliesUrl = `${baseUrl}/api/agent/replies?worktreePath=${encodeURIComponent(watchedPath)}`;
 
-    const before = await getJson(repliesUrl);
-    expect(before.body.watching).toBe(false);
+      const before = await getJson(repliesUrl);
+      expect(before.body.watching).toBe(false);
 
-    await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
-    });
-    const afterPlain = await getJson(repliesUrl);
-    expect(afterPlain.body.watching).toBe(false);
-
-    await postJson(`${baseUrl}/api/agent/interactions`, {
-      worktreePath,
-      status: "unread",
-      watch: true,
-    });
-    const afterWatch = await getJson(repliesUrl);
-    expect(afterWatch.body.watching).toBe(true);
+      await claimOnce(watchedPath);
+      const after = await getJson(repliesUrl);
+      expect(after.body.watching).toBe(true);
+    } finally {
+      await fs.rm(watchedPath, { recursive: true, force: true });
+    }
   });
 });
 
