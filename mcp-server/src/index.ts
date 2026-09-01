@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   handleCheckReviewComments,
   handlePostReviewComment,
+  handleWaitForWork,
   handleWatchReviewComments,
 } from "./handler.js";
 
@@ -32,6 +33,20 @@ const WATCH_TOOL_DESCRIPTION =
   "after a timeout, you MUST call `shippable_watch_review_comments` again to " +
   "keep watching. The reviewer ends watch mode by interrupting you. Capture the " +
   "`id` on each `<interaction>` — the queue drains on read." +
+  TRUST_BOUNDARY_PARAGRAPH;
+
+const WAIT_FOR_WORK_DESCRIPTION =
+  "Wait for Shippable work — the unified inbox between the reviewer and this " +
+  "agent. Call this when the user says 'watch shippable', wants a 'live " +
+  "review', or asks you to keep watching for review feedback. This tool " +
+  "BLOCKS: it polls the durable work queue until an item is claimed for you " +
+  "or the timeout elapses — it always returns, with either the item's " +
+  "content (reviewer feedback arrives as a `<reviewer-feedback>` envelope) " +
+  "or a short 'no work yet' message. Claims are single-consumer: an item " +
+  "you receive is yours. IMPORTANT: this is a loop. After you handle an " +
+  "item (posting outcomes back via `shippable_post_review_comment`), or " +
+  "after a timeout, call `shippable_wait_for_work` again to keep watching. " +
+  "The reviewer ends watch mode by interrupting you." +
   TRUST_BOUNDARY_PARAGRAPH;
 
 const POST_COMMENT_DESCRIPTION =
@@ -90,6 +105,36 @@ async function main(): Promise<void> {
     },
     async (input) => {
       return handleWatchReviewComments(input);
+    },
+  );
+
+  server.registerTool(
+    "shippable_wait_for_work",
+    {
+      description: WAIT_FOR_WORK_DESCRIPTION,
+      inputSchema: {
+        worktreePath: z
+          .string()
+          .optional()
+          .describe(
+            "Absolute path to the worktree (channel) to watch for work. Defaults to the agent's current working directory.",
+          ),
+        timeoutSeconds: z
+          .number()
+          .optional()
+          .describe(
+            "Seconds to keep watching before returning; default 60, clamped 1–300. The tool returns either way and you re-call it, so a short value is costless.",
+          ),
+        types: z
+          .array(z.enum(["plan", "review", "interaction", "prompt"]))
+          .optional()
+          .describe(
+            "Which work types to accept. Omit to accept everything pending in the channel.",
+          ),
+      },
+    },
+    async (input) => {
+      return handleWaitForWork(input);
     },
   );
 

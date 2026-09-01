@@ -41,6 +41,17 @@ export const WATCH_IDLE_HINT =
   "No comments arrived yet — call `shippable_watch_review_comments` again to " +
   "keep watching. The reviewer ends watch mode by interrupting you.";
 
+/** Appended to a wait_for_work result that delivered work. */
+export const WAIT_DELIVERED_HINT =
+  "Address the reviewer feedback above. After you handle each item, post the " +
+  "outcome back with `shippable_post_review_comment`. Then call " +
+  "`shippable_wait_for_work` again to keep watching for the next item.";
+
+/** Appended to a wait_for_work result that timed out with nothing pending. */
+export const WAIT_IDLE_HINT =
+  "No work arrived yet — call `shippable_wait_for_work` again to keep " +
+  "watching. The reviewer ends watch mode by interrupting you.";
+
 export interface HandlerDeps {
   fetchFn?: typeof fetch;
   port?: number;
@@ -228,6 +239,101 @@ export async function handleWatchReviewComments(
           {
             type: "text",
             text: `No reviewer comments arrived within the watch window.\n\n${WATCH_IDLE_HINT}`,
+          },
+        ],
+      };
+    }
+    await sleepFn(POLL_INTERVAL_MS);
+  }
+}
+
+export type AgentQueueRequestType = "plan" | "review" | "interaction" | "prompt";
+
+interface WaitForWorkResponse {
+  item: {
+    requestType?: string;
+    payload?: Record<string, unknown>;
+  } | null;
+  payload: string | null;
+}
+
+/**
+ * The step-6 consumer: loop the atomic-claim endpoint until work lands or
+ * the window closes, then return either way — the agent re-calls, so live
+ * watching needs only one kickoff prompt (same contract as the watch tool
+ * this replaces). The server claims one item per poll; the rendered
+ * reviewer-feedback envelope arrives inlined for `interaction` items, and
+ * any other type (producers land in later steps) is surfaced as its raw
+ * queue item.
+ */
+export async function handleWaitForWork(
+  input: {
+    worktreePath?: string;
+    timeoutSeconds?: number;
+    types?: AgentQueueRequestType[];
+  },
+  deps?: HandlerDeps,
+): Promise<ToolResult> {
+  const port = await resolvePort(deps);
+  const worktreePath = resolveWorktreePath(input, deps);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const url = `${baseUrl}/api/agent/wait-for-work`;
+  const fetchFn = deps?.fetchFn ?? fetch;
+  const sleepFn = deps?.sleepFn ?? realSleep;
+  const nowFn = deps?.nowFn ?? Date.now;
+
+  const timeoutSeconds = clampTimeoutSeconds(input.timeoutSeconds);
+  const deadline = nowFn() + timeoutSeconds * 1000;
+
+  for (;;) {
+    let response: Response;
+    try {
+      response = await fetchFn(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...AGENT_IDENTITY_HEADERS },
+        body: JSON.stringify({
+          channels: [worktreePath],
+          ...(input.types !== undefined ? { types: input.types } : {}),
+        }),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return errorResult(
+        `Error contacting Shippable server at ${baseUrl}: ${message}`,
+      );
+    }
+
+    if (!response.ok) {
+      return errorResult(
+        `Error contacting Shippable server at ${baseUrl}: HTTP ${response.status}`,
+      );
+    }
+
+    let body: WaitForWorkResponse;
+    try {
+      body = (await response.json()) as WaitForWorkResponse;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return errorResult(
+        `Error contacting Shippable server at ${baseUrl}: invalid JSON response (${message})`,
+      );
+    }
+
+    if (body.item !== null && body.item !== undefined) {
+      const text =
+        typeof body.payload === "string" && body.payload.length > 0
+          ? body.payload
+          : JSON.stringify(body.item, null, 2);
+      return {
+        content: [{ type: "text", text: `${text}\n\n${WAIT_DELIVERED_HINT}` }],
+      };
+    }
+    if (nowFn() >= deadline) {
+      return {
+        content: [
+          {
+            type: "text",
+            text: `No work arrived within the watch window.\n\n${WAIT_IDLE_HINT}`,
           },
         ],
       };
