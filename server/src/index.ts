@@ -254,6 +254,9 @@ export function createApp(): Server {
     if (req.method === "POST" && req.url === "/api/agent/plans") {
       return await handleAgentPostPlan(req, res, origin);
     }
+    if (req.method === "POST" && req.url === "/api/agent-queue/jobs") {
+      return await handleAgentQueueJobs(req, res, origin);
+    }
     if (
       req.method === "GET" &&
       (req.url === "/api/plans" || req.url?.startsWith("/api/plans?"))
@@ -1198,6 +1201,64 @@ function handlePlansGet(
   writeCorsHeaders(res, origin);
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ plan: latestPlanForChangeset(changesetId) }));
+}
+
+// POST /api/agent-queue/jobs — the UI's producer for user-initiated plan
+// and review jobs (§7 lifecycle 4). Refuses when no agent is watching the
+// channel: the button disables client-side, but the server is the boundary
+// that guarantees no unclaimable job ever lands. `interaction` rows ride
+// the interactions enqueue path, not this one.
+async function handleAgentQueueJobs(
+  req: IncomingMessage,
+  res: ServerResponse,
+  origin: string | null,
+) {
+  const body = await readBody(req);
+  let parsed: { type?: unknown; changesetId?: unknown; worktreePath?: unknown };
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "invalid JSON body" }));
+    return;
+  }
+  if (
+    (parsed.type !== "plan" && parsed.type !== "review") ||
+    typeof parsed.changesetId !== "string" ||
+    parsed.changesetId === "" ||
+    typeof parsed.worktreePath !== "string" ||
+    parsed.worktreePath === ""
+  ) {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        error:
+          "expected { type: 'plan' | 'review', changesetId: string, worktreePath: string }",
+      }),
+    );
+    return;
+  }
+  if (!agentQueue.isWatching(parsed.worktreePath)) {
+    writeCorsHeaders(res, origin);
+    res.writeHead(409, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        error: "no agent is watching this worktree — connect one first",
+      }),
+    );
+    return;
+  }
+  const id = enqueueJob({
+    requestType: parsed.type,
+    channelPath: parsed.worktreePath,
+    changesetId: parsed.changesetId,
+    requestedBy: getRequestIdentity(req)?.userId ?? null,
+  });
+  writeCorsHeaders(res, origin);
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ id }));
 }
 
 // POST /api/agent/plans — the HTTP edge behind shippable_post_plan. Zod
