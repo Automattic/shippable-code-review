@@ -167,6 +167,41 @@ export function enqueueJob(opts: {
   });
 }
 
+export type CompleteJobResult = "done" | "failed" | "not_found" | "not_claimed";
+
+/**
+ * The agent's explicit completion for claimed plan/review jobs (§7b
+ * lifecycle). Only an `in_progress` row transitions — completing a job
+ * that was never claimed is a caller error, not a repair path.
+ */
+export function completeJob(opts: {
+  id: string;
+  ok: boolean;
+  errorMsg?: string | null;
+  now?: string;
+}): CompleteJobResult {
+  const db = getDb();
+  return db.transaction((): CompleteJobResult => {
+    const row = db
+      .prepare("SELECT status FROM agent_queue WHERE id = ?")
+      .get(opts.id) as { status: string } | undefined;
+    if (!row) return "not_found";
+    if (row.status !== "in_progress") return "not_claimed";
+    const status = opts.ok ? "done" : "failed";
+    db.prepare(
+      `UPDATE agent_queue
+          SET status = ?, completed_at = ?, error_msg = ?
+        WHERE id = ?`,
+    ).run(
+      status,
+      opts.now ?? new Date().toISOString(),
+      opts.ok ? null : (opts.errorMsg ?? "agent reported failure"),
+      opts.id,
+    );
+    return status;
+  });
+}
+
 /** Removes the pending queue row for an interaction (the reviewer's undo).
  *  Returns false when nothing was pending — already claimed or never sent. */
 export function deletePendingByInteractionId(interactionId: string): boolean {
