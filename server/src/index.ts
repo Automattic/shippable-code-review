@@ -41,11 +41,14 @@ import { initDb, getDbStatus } from "./db/index.ts";
 import {
   claimNext,
   completeJob,
+  completePlanJobForChangeset,
   enqueueJob,
   isAgentQueueRequestType,
   sweepInFlight,
   type AgentQueueRequestType,
 } from "./db/queue-store.ts";
+import { PostPlanSchema } from "./plan-wire.ts";
+import { insertPlan } from "./db/plan-store.ts";
 import { getPrefs } from "./db/prefs-store.ts";
 import { latestPlanForChangeset } from "./db/plan-store.ts";
 import { upsertUser } from "./db/user-store.ts";
@@ -247,6 +250,9 @@ export function createApp(): Server {
     }
     if (req.method === "POST" && req.url === "/api/agent/queue/complete") {
       return await handleAgentQueueComplete(req, res, origin);
+    }
+    if (req.method === "POST" && req.url === "/api/agent/plans") {
+      return await handleAgentPostPlan(req, res, origin);
     }
     if (
       req.method === "GET" &&
@@ -1192,6 +1198,55 @@ function handlePlansGet(
   writeCorsHeaders(res, origin);
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ plan: latestPlanForChangeset(changesetId) }));
+}
+
+// POST /api/agent/plans — the HTTP edge behind shippable_post_plan. Zod
+// wire validation (plan-wire.ts), then an atomic append: insert the ai
+// plan (generated_by from the identity header) and mark the claimed plan
+// job done with result_id. Posting with no claimed job still inserts —
+// regenerate is agent-initiated (§7 lifecycle 4).
+async function handleAgentPostPlan(
+  req: IncomingMessage,
+  res: ServerResponse,
+  origin: string | null,
+) {
+  const body = await readBody(req);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(body);
+  } catch {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "invalid JSON body" }));
+    return;
+  }
+  const parsed = PostPlanSchema.safeParse(raw);
+  if (!parsed.success) {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        error: `invalid plan: ${parsed.error.issues
+          .map((i) => `${i.path.join(".")}: ${i.message}`)
+          .join("; ")}`,
+      }),
+    );
+    return;
+  }
+  const b = parsed.data;
+  const planId = insertPlan({
+    changesetId: b.changesetId,
+    source: "ai",
+    headline: b.headline,
+    structure: b.structure,
+    claims: b.claims,
+    entryPoints: b.entryPoints,
+    generatedBy: getRequestIdentity(req)?.userId ?? null,
+  });
+  completePlanJobForChangeset(b.changesetId, planId);
+  writeCorsHeaders(res, origin);
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ id: planId }));
 }
 
 // POST /api/agent/queue/complete — body { id, ok, errorMsg? }. The agent's
