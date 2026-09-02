@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import * as agentQueue from "./agent-queue.ts";
 import { getDb, resetForTests } from "./db/index.ts";
-import { insertPlan } from "./db/plan-store.ts";
-import { enqueueJob } from "./db/queue-store.ts";
+import { insertPlan, latestPlanForChangeset } from "./db/plan-store.ts";
+import { claimNext, enqueueJob } from "./db/queue-store.ts";
 import { startInjectedApp, type InjectedApp } from "./test-helpers.ts";
 
 let app: InjectedApp;
@@ -63,6 +63,104 @@ describe("GET /api/plans", () => {
 
   it("rejects a missing changesetId", async () => {
     const r = await app.inject({ method: "GET", url: "/api/plans" });
+    expect(r.status).toBe(400);
+  });
+});
+
+describe("POST /api/agent/plans", () => {
+  function validBody(over: Record<string, unknown> = {}) {
+    return {
+      changesetId: "wt-abc",
+      headline: "tighten the parser",
+      structure: { files: [{ path: "a.ts" }], symbols: [] },
+      claims: [
+        { text: "parser now rejects x", evidence: [{ kind: "file", path: "a.ts" }] },
+      ],
+      entryPoints: [],
+      ...over,
+    };
+  }
+
+  it("inserts the AI plan and completes the claimed plan job with result_id", async () => {
+    enqueueJob({ requestType: "plan", channelPath: "/wt/a", changesetId: "wt-abc" });
+    const claimed = claimNext({ channels: ["/wt/a"], claimedBy: "agent-1" })!;
+    expect(claimed.requestType).toBe("plan");
+    expect(claimed.status).toBe("in_progress");
+
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent/plans",
+      headers: { "x-shippable-user-id": "agent-1", "x-shippable-user-role": "ai" },
+      body: validBody(),
+    });
+    expect(r.status).toBe(200);
+    const planId = r.body.id as string;
+    expect(planId).toMatch(/^p-/);
+
+    const plan = latestPlanForChangeset("wt-abc")!;
+    expect(plan.id).toBe(planId);
+    expect(plan.source).toBe("ai");
+    expect(plan.generatedBy).toBe("agent-1");
+
+    const job = getDb()
+      .prepare("SELECT status, result_id FROM agent_queue WHERE id = ?")
+      .get(claimed.id) as Record<string, unknown>;
+    expect(job.status).toBe("done");
+    expect(job.result_id).toBe(planId);
+  });
+
+  it("still inserts when no plan job is claimed (agent-initiated regenerate)", async () => {
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent/plans",
+      headers: { "x-shippable-user-id": "agent-1" },
+      body: validBody(),
+    });
+    expect(r.status).toBe(200);
+    expect(latestPlanForChangeset("wt-abc")).not.toBeNull();
+  });
+
+  it("truncates entryPoints to three", async () => {
+    await app.inject({
+      method: "POST",
+      url: "/api/agent/plans",
+      body: validBody({
+        entryPoints: [
+          { fileId: "f1", reason: { text: "a", evidence: [] } },
+          { fileId: "f2", reason: { text: "b", evidence: [] } },
+          { fileId: "f3", reason: { text: "c", evidence: [] } },
+          { fileId: "f4", reason: { text: "d", evidence: [] } },
+        ],
+      }),
+    });
+    expect(latestPlanForChangeset("wt-abc")!.entryPoints).toHaveLength(3);
+  });
+
+  it("rejects a claim with no evidence (§7 write-time invariant)", async () => {
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent/plans",
+      body: validBody({ claims: [{ text: "unbacked", evidence: [] }] }),
+    });
+    expect(r.status).toBe(400);
+    expect(latestPlanForChangeset("wt-abc")).toBeNull();
+  });
+
+  it("rejects a missing or empty headline", async () => {
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent/plans",
+      body: validBody({ headline: "" }),
+    });
+    expect(r.status).toBe(400);
+  });
+
+  it("rejects a non-object structure", async () => {
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent/plans",
+      body: validBody({ structure: "nope" }),
+    });
     expect(r.status).toBe(400);
   });
 });

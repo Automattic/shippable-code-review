@@ -167,6 +167,27 @@ export function enqueueJob(opts: {
   });
 }
 
+/**
+ * Marks the claimed plan job for a changeset done with the posted plan's id
+ * (§7 lifecycle 2). No claimed job is fine — regenerate is agent-initiated
+ * and posts without one. Returns how many rows completed (0 or 1 by the
+ * enqueue idempotency).
+ */
+export function completePlanJobForChangeset(
+  changesetId: string,
+  resultId: string,
+  now: string = new Date().toISOString(),
+): number {
+  return getDb()
+    .prepare(
+      `UPDATE agent_queue
+          SET status = 'done', completed_at = ?, result_id = ?
+        WHERE request_type = 'plan' AND status = 'in_progress'
+          AND changeset_id = ?`,
+    )
+    .run(now, resultId, changesetId).changes;
+}
+
 export type CompleteJobResult = "done" | "failed" | "not_found" | "not_claimed";
 
 /**
