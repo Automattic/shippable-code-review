@@ -40,12 +40,14 @@ import {
 import { initDb, getDbStatus } from "./db/index.ts";
 import {
   claimNext,
+  completeJob,
   enqueueJob,
   isAgentQueueRequestType,
   sweepInFlight,
   type AgentQueueRequestType,
 } from "./db/queue-store.ts";
 import { getPrefs } from "./db/prefs-store.ts";
+import { latestPlanForChangeset } from "./db/plan-store.ts";
 import { upsertUser } from "./db/user-store.ts";
 import { identityFrom, attachRequestIdentity, getRequestIdentity } from "./identity.ts";
 import {
@@ -242,6 +244,15 @@ export function createApp(): Server {
     }
     if (req.method === "POST" && req.url === "/api/agent/wait-for-work") {
       return await handleAgentWaitForWork(req, res, origin);
+    }
+    if (req.method === "POST" && req.url === "/api/agent/queue/complete") {
+      return await handleAgentQueueComplete(req, res, origin);
+    }
+    if (
+      req.method === "GET" &&
+      (req.url === "/api/plans" || req.url?.startsWith("/api/plans?"))
+    ) {
+      return handlePlansGet(req, res, origin);
     }
     if (
       req.method === "GET" &&
@@ -1157,6 +1168,80 @@ function isAgentResponseIntent(value: unknown): value is AgentResponseIntent {
     typeof value === "string" &&
     RESPONSE_INTENTS_FOR_AGENT.includes(value as AgentResponseIntent)
   );
+}
+
+// GET /api/plans?changesetId=<id> → { plan: StoredPlan | null }. The
+// latest-wins reader (§7); null means the changeset never had an ingest
+// that wrote a floor — pre-step-4 loads and pasted diffs — and the client
+// falls back to its own rule plan.
+function handlePlansGet(
+  req: IncomingMessage,
+  res: ServerResponse,
+  origin: string | null,
+) {
+  const url = new URL(req.url ?? "", "http://localhost");
+  const changesetId = url.searchParams.get("changesetId");
+  if (!changesetId) {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({ error: "missing required query param: changesetId" }),
+    );
+    return;
+  }
+  writeCorsHeaders(res, origin);
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ plan: latestPlanForChangeset(changesetId) }));
+}
+
+// POST /api/agent/queue/complete — body { id, ok, errorMsg? }. The agent's
+// explicit transition for claimed plan/review jobs; only in_progress rows
+// move, so a never-claimed job is a 409, not a repair.
+async function handleAgentQueueComplete(
+  req: IncomingMessage,
+  res: ServerResponse,
+  origin: string | null,
+) {
+  const body = await readBody(req);
+  let parsed: { id?: unknown; ok?: unknown; errorMsg?: unknown };
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "invalid JSON body" }));
+    return;
+  }
+  if (typeof parsed.id !== "string" || parsed.id === "" || typeof parsed.ok !== "boolean") {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({ error: "expected { id: string, ok: boolean, errorMsg?: string }" }),
+    );
+    return;
+  }
+  const result = completeJob({
+    id: parsed.id,
+    ok: parsed.ok,
+    errorMsg: typeof parsed.errorMsg === "string" ? parsed.errorMsg : undefined,
+  });
+  if (result === "not_found") {
+    writeCorsHeaders(res, origin);
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "no queue row with that id" }));
+    return;
+  }
+  if (result === "not_claimed") {
+    writeCorsHeaders(res, origin);
+    res.writeHead(409, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({ error: "job is not in_progress — only a claimed job completes" }),
+    );
+    return;
+  }
+  writeCorsHeaders(res, origin);
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ ok: true, status: result }));
 }
 
 /**
