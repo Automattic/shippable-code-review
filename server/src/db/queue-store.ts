@@ -125,6 +125,48 @@ export function enqueueInteraction(opts: {
   });
 }
 
+/**
+ * Inserts a pending `plan` or `review` job (§7b producers). Idempotent per
+ * (type, channel, changeset): while a matching pending job exists,
+ * re-requesting returns its id instead of stacking a duplicate claim.
+ */
+export function enqueueJob(opts: {
+  requestType: "plan" | "review";
+  channelPath: string;
+  changesetId: string | null;
+  requestedBy?: string | null;
+  requestedAt?: string;
+}): string {
+  const db = getDb();
+  return db.transaction(() => {
+    const existing = db
+      .prepare(
+        `SELECT id FROM agent_queue
+          WHERE request_type = ? AND status = 'pending'
+            AND channel_path = ? AND changeset_id IS ?`,
+      )
+      .get(opts.requestType, opts.channelPath, opts.changesetId) as
+      | { id: string }
+      | undefined;
+    if (existing) return existing.id;
+    const id = newQueueId();
+    db.prepare(
+      `INSERT INTO agent_queue
+         (id, request_type, channel_path, changeset_id, status, requested_at,
+          requested_by)
+       VALUES (?, ?, ?, ?, 'pending', ?, ?)`,
+    ).run(
+      id,
+      opts.requestType,
+      opts.channelPath,
+      opts.changesetId,
+      opts.requestedAt ?? new Date().toISOString(),
+      opts.requestedBy ?? null,
+    );
+    return id;
+  });
+}
+
 /** Removes the pending queue row for an interaction (the reviewer's undo).
  *  Returns false when nothing was pending — already claimed or never sent. */
 export function deletePendingByInteractionId(interactionId: string): boolean {

@@ -1,4 +1,5 @@
 import { parseDiff } from "../../web/src/parseDiff.ts";
+import { planReview } from "../../web/src/plan.ts";
 import { remapFileRanges } from "../../web/src/readLineRanges.ts";
 import type { DiffLine } from "../../web/src/types.ts";
 import {
@@ -11,6 +12,7 @@ import {
   copyForwardProgress,
   copyForwardRemappedFile,
 } from "./db/progress-store.ts";
+import { insertPlan } from "./db/plan-store.ts";
 import type { ChangesetResult } from "./worktrees.ts";
 
 // Reproduces the changeset id the client mints in
@@ -141,6 +143,21 @@ export function persistIngestedChangeset(args: {
     files,
     onInserted,
   );
+
+  // The rule plan floor (§7 lifecycle 1, step 7): every ingest appends its
+  // own source='rule' generation, no key or agent required. The generator is
+  // the client's — one source of truth; the server already imports web
+  // modules. Headline prefers the commit subject the git layer resolved
+  // (parseDiff has no title to offer).
+  const rulePlan = planReview(cs);
+  insertPlan({
+    changesetId: id,
+    source: "rule",
+    headline: result.subject || rulePlan.headline,
+    structure: rulePlan.map,
+    claims: rulePlan.intent,
+    entryPoints: rulePlan.entryPoints,
+  });
 
   return id;
 }

@@ -12,6 +12,7 @@ import {
   deriveChangesetId,
   persistIngestedChangeset,
 } from "./changeset-ingest.ts";
+import { latestPlanForChangeset } from "./db/plan-store.ts";
 import type { ChangesetResult } from "./worktrees.ts";
 
 beforeEach(async () => {
@@ -425,6 +426,30 @@ describe("persistIngestedChangeset", () => {
     expect(second).toBe(first);
     expect(getChangeset(first)?.parentChangesetId).toBeNull();
     expect(listDiffFiles(first)).toHaveLength(1);
+  });
+});
+
+describe("persistIngestedChangeset: rule plan floor (step 7)", () => {
+  it("writes a source-rule plan row for the ingested changeset", () => {
+    const id = persistIngestedChangeset({
+      worktreePath: "/wt/plan",
+      result: makeResult({ diff: ADDED_FILE_DIFF, sha: "bbbbbbbbbbbb2222" }),
+    });
+    const plan = latestPlanForChangeset(id);
+    expect(plan).not.toBeNull();
+    expect(plan!.source).toBe("rule");
+    expect(plan!.generatedBy).toBeNull();
+    expect(plan!.headline).toBe("test commit");
+    const structure = plan!.structure as { files: Array<{ path: string }> };
+    expect(structure.files.map((f) => f.path)).toEqual(["foo.ts"]);
+  });
+
+  it("writes no plan when the diff has no files (persist short-circuits)", () => {
+    const id = persistIngestedChangeset({
+      worktreePath: "/wt/plan-empty",
+      result: makeResult({ diff: "", sha: "cccccccccccc3333" }),
+    });
+    expect(latestPlanForChangeset(id)).toBeNull();
   });
 });
 
