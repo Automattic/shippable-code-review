@@ -30,17 +30,18 @@ interface Props {
   status?: "idle" | "loading" | "ready" | "fallback";
   /** Error message to surface when status === "fallback". */
   error?: string;
-  /** Whether an Anthropic credential is configured. Drives the new
-   *  AI-forward layout (hide static map while loading and once AI is
-   *  ready) plus the privacy chip and Regenerate button. When false the
-   *  view falls back to the original full-Map layout. */
-  aiEnabled?: boolean;
-  /** Click handler for the Regenerate button. Shown only when
-   *  `aiEnabled` and `status` is "ready" or "fallback". */
+  /** Whether an agent is watching this changeset's worktree channel —
+   *  AI plans arrive through the agent queue (step 7). Drives the
+   *  AI-forward layout and the watching chip; when false the view shows
+   *  the connect-an-agent banner and the full-Map layout. */
+  watching?: boolean;
+  /** True when jobs can actually be queued: an agent is watching AND the
+   *  changeset came from a worktree (the queue's channel). */
+  canQueueJobs?: boolean;
+  /** Click handler for the Regenerate button — queues a plan job. */
   onRegenerate?: () => void;
-  /** Click handler for the "Configure API key" link surfaced in the
-   *  no-key path. Should open the credentials/settings panel. */
-  onConfigureKey?: () => void;
+  /** Click handler for the queue-AI-review button — queues a review job. */
+  onQueueReview?: () => void;
   changeset?: ChangeSet;
   /** Reload the diff filtered to a single commit. When provided, commit SHAs
    *  in the per-commit list render as clickable buttons. */
@@ -53,9 +54,10 @@ export function ReviewPlanView({
   onNavigate,
   status,
   error,
-  aiEnabled,
+  watching,
+  canQueueJobs,
   onRegenerate,
-  onConfigureKey,
+  onQueueReview,
   changeset,
   onFilterToCommit,
 }: Props) {
@@ -74,7 +76,7 @@ export function ReviewPlanView({
   // hidden too, so the first paint is just headline + PR body + commits.
   // On fallback we revert to today's layout so the user is not left blank.
   const hideStaticMap =
-    !!aiEnabled && (status === "loading" || status === "ready");
+    !!watching && (status === "loading" || status === "ready");
 
   return (
     <section className="plan">
@@ -85,10 +87,11 @@ export function ReviewPlanView({
             <h1 className="plan__headline">{plan.headline}</h1>
           </div>
           <PlanHeaderActions
-            aiEnabled={aiEnabled}
+            watching={watching}
+            canQueueJobs={canQueueJobs}
             status={status}
             onRegenerate={onRegenerate}
-            onConfigureKey={onConfigureKey}
+            onQueueReview={onQueueReview}
           />
         </div>
         {status === "loading" && (
@@ -156,26 +159,27 @@ export function ReviewPlanView({
 }
 
 function PlanHeaderActions({
-  aiEnabled,
+  watching,
+  canQueueJobs,
   status,
   onRegenerate,
-  onConfigureKey,
+  onQueueReview,
 }: {
-  aiEnabled?: boolean;
+  watching?: boolean;
+  canQueueJobs?: boolean;
   status?: Props["status"];
   onRegenerate?: () => void;
-  onConfigureKey?: () => void;
+  onQueueReview?: () => void;
 }) {
-  if (aiEnabled) {
-    const canRegenerate =
-      (status === "ready" || status === "fallback") && !!onRegenerate;
+  if (watching) {
+    const canRegenerate = !!canQueueJobs && !!onRegenerate && status !== "loading";
     return (
       <div className="plan__h-meta">
         <span
           className="plan__chip plan__chip--ai"
-          title="Diffs are sent to Claude when you open a review"
+          title="An agent is watching this worktree; plans and reviews arrive through the MCP work queue"
         >
-          Auto-sending diff to Claude
+          Agent watching — AI via MCP
         </span>
         {canRegenerate && (
           <button
@@ -186,23 +190,28 @@ function PlanHeaderActions({
             regenerate
           </button>
         )}
+        {!!canQueueJobs && !!onQueueReview && (
+          <button
+            type="button"
+            className="plan__h-btn"
+            onClick={onQueueReview}
+          >
+            queue AI review
+          </button>
+        )}
       </div>
     );
   }
-  if (status === "idle" && onConfigureKey) {
-    return (
-      <div className="plan__h-meta">
-        <button
-          type="button"
-          className="plan__h-link"
-          onClick={onConfigureKey}
-        >
-          configure api key to enable AI plan
-        </button>
-      </div>
-    );
-  }
-  return null;
+  return (
+    <div className="plan__h-meta">
+      <span
+        className="plan__chip"
+        title="Showing the rule-based plan. Connect an agent (see the Agent context panel) and it will pick up plan and review jobs from the work queue."
+      >
+        Connect an agent for AI plans
+      </span>
+    </div>
+  );
 }
 
 function IntentSection({

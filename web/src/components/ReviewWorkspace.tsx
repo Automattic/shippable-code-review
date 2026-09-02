@@ -95,6 +95,7 @@ import {
   unenqueueInteraction,
   upsertInteraction,
 } from "../interactionClient";
+import { queueAgentJob } from "../planClient";
 import { buildReplyAnchor } from "../anchor";
 import {
   fetchWorktreeChangeset,
@@ -551,33 +552,21 @@ function ReviewWorkspaceInner({
     regenerate: regeneratePlan,
   } = usePlan(cs);
   const setActivePlanCs = useSetActivePlanCs();
-  // Auto-fire: as soon as a ChangeSet is in view and an Anthropic credential
-  // is configured, ask the cache to load the AI plan. The trigger is
-  // idempotent — if this CS is already cached (any status), it is a no-op.
-  // We do NOT wait for the overlay to be open, so the sidebar can use the
-  // plan even when the overlay is dismissed.
+  // Auto-fetch: as soon as a ChangeSet is in view, read the server's latest
+  // plan (one cheap GET — no key gating since step 7; AI plans arrive
+  // through the agent queue). Idempotent per cache key. We do NOT wait for
+  // the overlay to be open, so the sidebar can use the plan even when the
+  // overlay is dismissed.
   useEffect(() => {
-    if (!hasAnthropicCredential) return;
     generatePlan();
-  }, [cs, hasAnthropicCredential, generatePlan]);
-  // Auto-retry on fallback: when the user opens the plan overlay and the
-  // current CS sits in a fallback state, silently retry. We watch a
-  // false→true transition on showPlan rather than firing on every render
-  // so a user staring at the fallback view does not get a re-fire storm.
-  const prevShowPlanRef = useRef(false);
+  }, [cs, generatePlan]);
+  // Tell the provider which CS the user is actively viewing — and its
+  // worktree channel, where a Regenerate queues its plan job — so a CS
+  // switch cancels a stale job poll.
   useEffect(() => {
-    const opened = showPlan && !prevShowPlanRef.current;
-    prevShowPlanRef.current = showPlan;
-    if (opened && hasAnthropicCredential && planStatus === "fallback") {
-      regeneratePlan();
-    }
-  }, [showPlan, hasAnthropicCredential, planStatus, regeneratePlan]);
-  // Tell the provider which CS the user is actively viewing so it can abort
-  // a Regenerate request that is no longer relevant.
-  useEffect(() => {
-    setActivePlanCs(cs);
+    setActivePlanCs(cs, wtPath);
     return () => setActivePlanCs(null);
-  }, [cs, setActivePlanCs]);
+  }, [cs, wtPath, setActivePlanCs]);
   const [showRegenConfirm, setShowRegenConfirm] = useState(false);
   useEffect(() => {
     if (planQuestions.length === 0) return;
@@ -2234,9 +2223,23 @@ function ReviewWorkspaceInner({
               changeset={cs}
               status={planStatus}
               error={planError}
-              aiEnabled={hasAnthropicCredential}
+              watching={agentWatching}
+              canQueueJobs={agentWatching && wtPath !== null}
               onRegenerate={() => setShowRegenConfirm(true)}
-              onConfigureKey={() => setShowSettings(true)}
+              onQueueReview={
+                wtPath
+                  ? () => {
+                      queueAgentJob("review", cs.id, wtPath).catch(
+                        (err: unknown) => {
+                          console.warn(
+                            "[shippable] review job queue failed:",
+                            err,
+                          );
+                        },
+                      );
+                    }
+                  : undefined
+              }
               onJumpToEntry={(entry) => {
                 const f = cs.files.find((ff) => ff.id === entry.fileId);
                 if (!f) return;

@@ -8,8 +8,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { apiUrl } from "./apiUrl";
 import { planReview } from "./plan";
+import {
+  fetchLatestPlan,
+  queueAgentJob,
+  serverPlanToReviewPlan,
+} from "./planClient";
 import type { ChangeSet, Question, ReviewPlan } from "./types";
 
 export type PlanStatus = "idle" | "loading" | "ready" | "fallback";
@@ -32,7 +36,7 @@ interface PlanContextValue {
   get(cs: ChangeSet): PlanState;
   trigger(cs: ChangeSet): void;
   regenerate(cs: ChangeSet): void;
-  setActive(cs: ChangeSet | null): void;
+  setActive(cs: ChangeSet | null, worktreePath?: string | null): void;
 }
 
 const PlanContext = createContext<PlanContextValue | null>(null);
@@ -47,29 +51,41 @@ function cacheKey(cs: ChangeSet): string {
   return `${cs.id}|${files}|${commits}`;
 }
 
-/** Cache + auto-fire coordinator for the AI review plan. One provider wraps
- *  the workspace; the overlay and the file sidebar both consume from here so
- *  that plans survive overlay open/close and reach the sidebar without prop
- *  drilling.
+/** How the queued-job poll paces itself: every POLL_MS, at most MAX_POLLS
+ *  (~90s). MCP is request/response — the agent buffers and posts atomically
+ *  (§7, "no streaming") — so arrival is a single flip the poll watches for.
+ *  SSE (step 8) replaces the poll with an event. */
+const POLL_MS = 2500;
+const MAX_POLLS = 36;
+
+/** Plan cache + job coordinator (step 7: AI via MCP). Reads come from the
+ *  server's plans table — the rule floor is written at ingest, AI
+ *  generations arrive through the agent queue — and regenerate queues a
+ *  `plan` job instead of calling a model from the server. One provider
+ *  wraps the workspace; the overlay and the file sidebar both consume from
+ *  here so plans survive overlay open/close.
  *
- *  Cache is in-session (a plain Map in state, dropped on reload). Two kinds
- *  of requests can be in flight:
- *    - auto: fires on first sight of a ChangeSet when a key is configured.
- *            Never aborted on CS switch — the result lands in the cache so a
- *            revisit is instant.
- *    - regenerate: user-initiated. Aborted if the user switches away while it
- *                  is still in flight; the previous cache entry is restored. */
+ *  Cache is in-session (a plain Map in state, dropped on reload). An auto
+ *  fetch is one GET and lands into the cache; a regenerate polls for the
+ *  posted plan and is cancelled if the user switches changesets. */
 export function PlanProvider({ children }: { children: ReactNode }) {
   const [entries, setEntries] = useState<Map<string, CacheEntry>>(
     () => new Map(),
   );
 
-  // Regenerate is "tied to the active CS." Track the in-flight regenerate
-  // controller separately so a CS switch can abort it.
-  const regenerateRef = useRef<
-    { key: string; controller: AbortController } | null
-  >(null);
+  // Auto-fetch idempotence: one server read per cache key per session,
+  // regardless of whether it found an AI plan (no entry is written when it
+  // didn't — the rule floor renders from the client generator either way).
+  const attemptedRef = useRef<Set<string>>(new Set());
+  // The active changeset's worktree channel — where regenerate queues its
+  // job. Null for non-worktree sources (PR, file, paste): no channel, no
+  // queue, and the UI disables the button.
+  const channelRef = useRef<string | null>(null);
   const activeKeyRef = useRef<string | null>(null);
+  // In-flight regenerate poll; `cancelled` is flipped by a CS switch.
+  const regenerateRef = useRef<{ key: string; cancelled: boolean } | null>(
+    null,
+  );
 
   const writeEntry = useCallback((key: string, entry: CacheEntry) => {
     setEntries((prev) => {
@@ -91,120 +107,116 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const fireRequest = useCallback(
-    (cs: ChangeSet, kind: "auto" | "regenerate") => {
+  const trigger = useCallback(
+    (cs: ChangeSet) => {
       const key = cacheKey(cs);
+      if (attemptedRef.current.has(key)) return;
+      attemptedRef.current.add(key);
+      fetchLatestPlan(cs.id)
+        .then((server) => {
+          if (!server || server.source !== "ai") return;
+          writeEntry(key, {
+            status: "ready",
+            plan: serverPlanToReviewPlan(server),
+            questions: [],
+          });
+        })
+        .catch(() => {
+          // Unreachable server or unpersisted changeset — the rule floor
+          // renders regardless; a retry happens via regenerate.
+          attemptedRef.current.delete(key);
+        });
+    },
+    [writeEntry],
+  );
+
+  const regenerate = useCallback(
+    (cs: ChangeSet) => {
+      const key = cacheKey(cs);
+      const channel = channelRef.current;
       const previous = entries.get(key);
+      if (regenerateRef.current?.key === key) {
+        regenerateRef.current.cancelled = true;
+      }
+      if (!channel) {
+        writeEntry(key, {
+          status: "fallback",
+          plan: previous?.plan,
+          questions: previous?.questions ?? [],
+          error:
+            "AI plans need a worktree changeset with a connected agent.",
+        });
+        return;
+      }
+      const token = { key, cancelled: false };
+      regenerateRef.current = token;
       writeEntry(key, {
         status: "loading",
         plan: previous?.plan,
         questions: previous?.questions ?? [],
       });
 
-      let signal: AbortSignal | undefined;
-      if (kind === "regenerate") {
-        const ctrl = new AbortController();
-        regenerateRef.current = { key, controller: ctrl };
-        signal = ctrl.signal;
-      }
+      const sleep = (ms: number) =>
+        new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-      apiUrl("/api/plan")
-        .then((url) =>
-          fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ changeset: cs }),
-            signal,
-          }),
-        )
-        .then(async (res) => {
-          if (!res.ok) {
-            const body = await res.text();
-            throw new Error(`HTTP ${res.status}: ${body}`);
-          }
-          return res.json() as Promise<{
-            plan: ReviewPlan;
-            questions: Question[];
-          }>;
-        })
-        .then((body) => {
-          writeEntry(key, {
-            status: "ready",
-            plan: body.plan,
-            questions: body.questions ?? [],
-          });
-        })
-        .catch((err: unknown) => {
-          if (err instanceof DOMException && err.name === "AbortError") {
-            restoreOrClear(key, previous);
+      (async () => {
+        const baseline = (await fetchLatestPlan(cs.id).catch(() => null))
+          ?.createdAt;
+        await queueAgentJob("plan", cs.id, channel);
+        for (let i = 0; i < MAX_POLLS; i++) {
+          await sleep(POLL_MS);
+          if (token.cancelled) return;
+          const latest = await fetchLatestPlan(cs.id).catch(() => null);
+          if (
+            latest &&
+            latest.source === "ai" &&
+            (!baseline || latest.createdAt > baseline)
+          ) {
+            writeEntry(key, {
+              status: "ready",
+              plan: serverPlanToReviewPlan(latest),
+              questions: [],
+            });
             return;
           }
-          const message = err instanceof Error ? err.message : String(err);
-          writeEntry(key, {
-            status: "fallback",
-            plan: previous?.plan,
-            questions: previous?.questions ?? [],
-            error: message,
-          });
-        })
-        .finally(() => {
-          if (
-            kind === "regenerate" &&
-            regenerateRef.current?.key === key
-          ) {
-            regenerateRef.current = null;
-          }
+        }
+        if (token.cancelled) return;
+        writeEntry(key, {
+          status: "fallback",
+          plan: previous?.plan,
+          questions: previous?.questions ?? [],
+          error:
+            "No AI plan arrived — is an agent still watching this worktree?",
         });
+      })().catch((err: unknown) => {
+        if (token.cancelled) {
+          restoreOrClear(key, previous);
+          return;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        writeEntry(key, {
+          status: "fallback",
+          plan: previous?.plan,
+          questions: previous?.questions ?? [],
+          error: message,
+        });
+      });
     },
     [entries, writeEntry, restoreOrClear],
   );
 
-  const trigger = useCallback(
-    (cs: ChangeSet) => {
-      const key = cacheKey(cs);
-      // Idempotent: any prior entry (loading/ready/fallback) wins. Re-firing
-      // happens through regenerate() or a fallback-aware re-arm in the host.
-      if (entries.has(key)) return;
-      fireRequest(cs, "auto");
-    },
-    [entries, fireRequest],
-  );
-
-  const regenerate = useCallback(
-    (cs: ChangeSet) => {
-      const key = cacheKey(cs);
-      // If a regenerate for this cs is in flight, abort it before starting
-      // a new one. Auto-fire requests are not aborted here — they will land
-      // harmlessly into the cache slot that this new fetch is about to
-      // overwrite (the latest writer wins). In practice they have already
-      // resolved by the time the user clicks Regenerate.
-      if (regenerateRef.current?.key === key) {
-        regenerateRef.current.controller.abort();
+  const setActive = useCallback(
+    (cs: ChangeSet | null, worktreePath?: string | null) => {
+      const key = cs ? cacheKey(cs) : null;
+      activeKeyRef.current = key;
+      channelRef.current = worktreePath ?? null;
+      if (regenerateRef.current && regenerateRef.current.key !== key) {
+        regenerateRef.current.cancelled = true;
         regenerateRef.current = null;
       }
-      // Evict and refire. The fireRequest function will see no previous entry
-      // and treat this as a fresh load.
-      setEntries((prev) => {
-        const next = new Map(prev);
-        next.delete(key);
-        return next;
-      });
-      fireRequest(cs, "regenerate");
     },
-    [fireRequest],
+    [],
   );
-
-  const setActive = useCallback((cs: ChangeSet | null) => {
-    const key = cs ? cacheKey(cs) : null;
-    activeKeyRef.current = key;
-    if (
-      regenerateRef.current &&
-      regenerateRef.current.key !== key
-    ) {
-      regenerateRef.current.controller.abort();
-      regenerateRef.current = null;
-    }
-  }, []);
 
   const get = useCallback(
     (cs: ChangeSet): PlanState => {
@@ -256,7 +268,10 @@ export function useRegeneratePlan(): (cs: ChangeSet) => void {
   return ctx.regenerate;
 }
 
-export function useSetActivePlanCs(): (cs: ChangeSet | null) => void {
+export function useSetActivePlanCs(): (
+  cs: ChangeSet | null,
+  worktreePath?: string | null,
+) => void {
   const ctx = useContext(PlanContext);
   if (!ctx) throw new Error("useSetActivePlanCs: missing PlanProvider");
   return ctx.setActive;
