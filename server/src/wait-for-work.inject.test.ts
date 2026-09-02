@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import * as agentQueue from "./agent-queue.ts";
 import { getDb, initDb, resetForTests } from "./db/index.ts";
-import { enqueueInteraction } from "./db/queue-store.ts";
+import { insertPlan } from "./db/plan-store.ts";
+import { enqueueInteraction, enqueueJob } from "./db/queue-store.ts";
 import { upsertInteraction, type StoredInteraction } from "./db/interaction-store.ts";
 import { startInjectedApp, type InjectedApp } from "./test-helpers.ts";
 
@@ -107,6 +108,47 @@ describe("POST /api/agent/wait-for-work", () => {
       body: { channels: ["/wt/a"] },
     });
     expect(second.body.item).toBeNull();
+  });
+
+  it("inlines a work instruction for a claimed plan job, existing plan included", async () => {
+    insertPlan({
+      changesetId: "wt-abc",
+      source: "rule",
+      headline: "the current floor",
+      structure: { files: [], symbols: [] },
+      claims: [],
+      entryPoints: [],
+    });
+    enqueueJob({ requestType: "plan", channelPath: "/wt/a", changesetId: "wt-abc" });
+
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent/wait-for-work",
+      body: { channels: ["/wt/a"] },
+    });
+    const item = r.body.item as Record<string, unknown>;
+    expect(item.requestType).toBe("plan");
+    expect(item.status).toBe("in_progress");
+    const payload = String(r.body.payload);
+    expect(payload).toContain("wt-abc");
+    expect(payload).toContain("shippable_post_plan");
+    expect(payload).toContain("the current floor");
+  });
+
+  it("inlines a work instruction for a claimed review job naming the completion tool", async () => {
+    enqueueJob({ requestType: "review", channelPath: "/wt/a", changesetId: "wt-abc" });
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent/wait-for-work",
+      body: { channels: ["/wt/a"] },
+    });
+    const item = r.body.item as Record<string, unknown>;
+    expect(item.requestType).toBe("review");
+    const payload = String(r.body.payload);
+    expect(payload).toContain("wt-abc");
+    expect(payload).toContain("shippable_post_review_comment");
+    expect(payload).toContain("shippable_complete_work");
+    expect(payload).toContain(String(item.id));
   });
 
   it("rejects a body without a non-empty channels array", async () => {

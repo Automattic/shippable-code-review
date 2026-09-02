@@ -1426,6 +1426,11 @@ async function handleAgentWaitForWork(
         earliestCommitSha(forPayload),
       );
     }
+  } else if (
+    item &&
+    (item.requestType === "plan" || item.requestType === "review")
+  ) {
+    payload = agentQueue.renderJobInstruction(item);
   }
   writeCorsHeaders(res, origin);
   res.writeHead(200, { "Content-Type": "application/json" });
