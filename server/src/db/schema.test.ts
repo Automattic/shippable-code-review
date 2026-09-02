@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 12", () => {
-      expect(SCHEMA_HEAD).toBe(12);
+    it("is 13", () => {
+      expect(SCHEMA_HEAD).toBe(13);
     });
   });
 
@@ -862,6 +862,36 @@ describe("schema migrations", () => {
         .get() as Record<string, unknown>;
       expect(row.agent_queue_status).toBe("pending");
       expect(row.worktree_path).toBe("/wt/b");
+    });
+  });
+
+  describe("schema v13 - plans table", () => {
+    it("creates the plans table with the full column set on a fresh migration", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+      db.prepare(
+        `INSERT INTO plans
+           (id, changeset_id, source, headline, structure_json, claims_json,
+            entry_points_json, generated_by, created_at)
+         VALUES ('p-1', 'wt-abc', 'rule', 'add the thing',
+                 '{"files":[],"symbols":[]}', '[]', '[]', NULL,
+                 '2026-09-02T00:00:00.000Z')`,
+      ).run();
+      const row = db
+        .prepare("SELECT * FROM plans WHERE id = 'p-1'")
+        .get() as Record<string, unknown>;
+      expect(row.changeset_id).toBe("wt-abc");
+      expect(row.source).toBe("rule");
+      expect(row.headline).toBe("add the thing");
+      expect(row.generated_by).toBeNull();
+    });
+
+    it("is re-runnable — a rewind across v13 does not throw", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+      db.exec("UPDATE schema_meta SET value = '12' WHERE key = 'schema_version'");
+      expect(() => runMigrations(db)).not.toThrow();
+      expect(getSchemaVersion(db)).toBe(SCHEMA_HEAD);
     });
   });
 
