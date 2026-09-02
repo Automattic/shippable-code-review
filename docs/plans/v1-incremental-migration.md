@@ -125,6 +125,22 @@ One worktree/branch per step; normal PR to `main`.
 7. **AI via MCP (D1)** *(depends on 6)* — rule plan moves server-side;
    plan/review become queue jobs; the server Anthropic path is removed after
    one deprecation release.
+   **Done 2026-09-02** (`feat/migration-step7-ai-via-mcp`; decisions and
+   commit shape in
+   `docs/superpowers/plans/2026-09-02-migration-step7-ai-via-mcp.md`).
+   `plans` table (v13, append-only latest-wins, soft references per the
+   step-6 precedent); the rule floor is written at ingest from the
+   client's own `planReview` (one source of truth) with a plan job
+   auto-queued when a watcher is present (`autoQueuePlan` default on);
+   the AI plan arrives via `shippable_post_plan` (the old Zod schemas
+   surviving as wire validation — an unbacked claim is unstorable), and
+   `shippable_complete_work` is the explicit review-job transition. The
+   web reads plans from the server and its regenerate / queue-AI-review
+   buttons insert queue jobs, refused server-side when no agent watches
+   the channel. `/api/plan` + `/api/review` are stamped Deprecation for
+   one release; their removal is the scheduled follow-up on main. Quiz
+   `questions` on post_plan wait for step 9; prompt jobs stay with the
+   prompt-library workstream.
 8. **SSE + one external-update path** — per-changeset SSE replaces polling
    surface-by-surface; the `MERGE_*` reducers consolidate into a single
    `APPLY_EXTERNAL_UPDATE`.

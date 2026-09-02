@@ -1,8 +1,13 @@
 # Migration step 7 — AI via MCP (D1)
 
-Status: **spec signed off 2026-09-02.** Branch
-`feat/migration-step7-ai-via-mcp`, cut from `feat/migration-step6-queue` at
-`00437d5`.
+Status: **implementation complete 2026-09-02; in-sandbox gates green at
+every commit.** Outstanding before merge: the out-of-sandbox socket rerun
+(nine files, unchanged commands) and an in-app pass — load a worktree
+changeset (rule plan renders from the server floor), connect an agent,
+watch a claimed plan job arrive via `shippable_post_plan` and replace the
+floor, and see the no-watcher banner + disabled buttons when the agent
+disconnects. Branch `feat/migration-step7-ai-via-mcp`, cut from
+`feat/migration-step6-queue` at `00437d5`.
 
 Authority: `docs/plans/v1-incremental-migration.md` step 7; design source
 `product-analysis/v1-architecture.md` §7 (plan as a document), §7b (queue
