@@ -2,13 +2,14 @@
 
 Status: **implementation complete 2026-09-01.** All commits landed (the
 planned migrate/contract pair merged into one — see the amendment under
-Commit shape); in-sandbox gates green at every commit. Outstanding before
-merge: the out-of-sandbox socket-suite rerun (`index.test.ts` was ported
-to the claim model and is socket-bound) and an in-app pass — send a
-comment, watch `shippable_wait_for_work` claim it, see the pip flip
-pending → delivered and the "Agent is watching" indicator light up from a
-poll. Branch `feat/migration-step6-queue`, cut from
-`feat/migration-step5-anchors` at `4419ad8`.
+Commit shape); in-sandbox gates green at every commit. The out-of-sandbox
+socket rerun executed 2026-09-02: 9 files, 265 passed — including the
+ported claim suite (single-consumer race over real sockets) at `dac74c2`.
+Outstanding before merge: the in-app pass — send a comment, watch
+`shippable_wait_for_work` claim it, see the pip flip pending → delivered
+and the "Agent is watching" indicator light up from a poll. Branch
+`feat/migration-step6-queue`, cut from `feat/migration-step5-anchors` at
+`4419ad8`.
 
 Definition of done is **full contraction**: the step is not complete while
 `agent_queue_status` still exists in the interactions write path or the old
