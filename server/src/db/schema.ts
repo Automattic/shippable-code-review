@@ -3,7 +3,7 @@ import type { SqliteDb } from "./adapter.ts";
 // The `interactions` table and a `schema_meta` version row. `runMigrations`
 // applies ordered forward steps from the stored version up to `SCHEMA_HEAD`.
 
-export const SCHEMA_HEAD = 12;
+export const SCHEMA_HEAD = 13;
 
 type Migration = (db: SqliteDb) => void;
 
@@ -371,6 +371,31 @@ const MIGRATIONS: Migration[] = [
       FROM interactions
       WHERE agent_queue_status = 'pending' AND worktree_path IS NOT NULL
     `);
+  },
+  // v12 → v13: the plans table (v1-architecture §7; step-7 plan
+  // docs/superpowers/plans/2026-09-02-migration-step7-ai-via-mcp.md).
+  // Append-only, latest-wins — no UPDATE/DELETE path exists. Soft
+  // references per the step-6 precedent: changeset_id is required but not
+  // FK-enforced; generated_by is null for rule plans. Consciously starts
+  // empty (release note): rule plans regenerate at the next ingest.
+  // Idempotent forms — rewinds cross this step.
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS plans (
+        id                TEXT PRIMARY KEY,
+        changeset_id      TEXT NOT NULL,   -- soft reference to changesets.id
+        source            TEXT NOT NULL,   -- 'rule' | 'ai'
+        headline          TEXT NOT NULL,
+        structure_json    TEXT NOT NULL,   -- StructureMap (§7)
+        claims_json       TEXT NOT NULL,   -- Claim[]
+        entry_points_json TEXT NOT NULL,   -- EntryPoint[] (≤3, truncated at write)
+        generated_by      TEXT,            -- soft reference to users.id; null = rule
+        created_at        TEXT NOT NULL
+      )
+    `);
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS plans_by_changeset ON plans(changeset_id, created_at DESC)"
+    );
   },
 ];
 
