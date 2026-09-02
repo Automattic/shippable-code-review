@@ -5,9 +5,15 @@ planned migrate/contract pair merged into one — see the amendment under
 Commit shape); in-sandbox gates green at every commit. The out-of-sandbox
 socket rerun executed 2026-09-02: 9 files, 265 passed — including the
 ported claim suite (single-consumer race over real sockets) at `dac74c2`.
-Outstanding before merge: the in-app pass — send a comment, watch
-`shippable_wait_for_work` claim it, see the pip flip pending → delivered
-and the "Agent is watching" indicator light up from a poll. Branch
+The in-app pass executed 2026-09-02 against the dev servers on
+`wt-3fdbe1cc11a7` (this branch's own diff): a comment authored in the UI
+landed as a pending `agent_queue` row (identity stamped, changeset
+linked), the claim endpoint returned it `done` with `claimedBy` and the
+rendered envelope, the derived `agentQueueStatus` flipped pending →
+delivered, the delivered panel picked it up within a poll, and the
+"Agent is watching" indicator lit from the claim's presence stamp. The
+v12 seed rows (step-5-era pending comments) were confirmed present in
+the production DB. **Both merge gates are done.** Branch
 `feat/migration-step6-queue`, cut from `feat/migration-step5-anchors` at
 `4419ad8`.
 
