@@ -199,6 +199,116 @@ export async function handleWaitForWork(
   }
 }
 
+/** Reads the server's `{ error }` body off a non-2xx response, tolerating
+ *  non-JSON bodies — the message is for the agent, not for parsing. */
+async function responseError(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: unknown };
+    if (typeof body.error === "string" && body.error.length > 0) {
+      return body.error;
+    }
+  } catch {
+    // Non-JSON error body — fall through to the status line.
+  }
+  return `HTTP ${response.status}`;
+}
+
+export interface PostPlanInput {
+  changesetId: string;
+  headline: string;
+  structure: unknown;
+  claims: unknown[];
+  entryPoints: unknown[];
+}
+
+/**
+ * The producer half of a claimed plan job (§7 lifecycle 2): post the full
+ * plan atomically. The server validates the wire shape (unbacked claims are
+ * rejected), inserts the ai plan, and completes the claimed job — nothing
+ * further for the agent to transition.
+ */
+export async function handlePostPlan(
+  input: PostPlanInput,
+  deps?: HandlerDeps,
+): Promise<ToolResult> {
+  const port = await resolvePort(deps);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const fetchFn = deps?.fetchFn ?? fetch;
+
+  let response: Response;
+  try {
+    response = await fetchFn(`${baseUrl}/api/agent/plans`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...AGENT_IDENTITY_HEADERS },
+      body: JSON.stringify(input),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return errorResult(
+      `Error contacting Shippable server at ${baseUrl}: ${message}`,
+    );
+  }
+  if (!response.ok) {
+    return errorResult(
+      `Shippable rejected the plan: ${await responseError(response)}`,
+    );
+  }
+  const body = (await response.json()) as { id?: unknown };
+  return {
+    content: [
+      {
+        type: "text",
+        text: `Plan posted as ${String(body.id)}. The claimed plan job (if any) is complete — call \`shippable_wait_for_work\` again to keep watching.`,
+      },
+    ],
+  };
+}
+
+/**
+ * Explicit completion for a claimed `review` job (plan jobs complete on
+ * post). `ok: false` records the agent's failure message on the queue row.
+ */
+export async function handleCompleteWork(
+  input: { queueId: string; ok: boolean; errorMsg?: string },
+  deps?: HandlerDeps,
+): Promise<ToolResult> {
+  const port = await resolvePort(deps);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const fetchFn = deps?.fetchFn ?? fetch;
+
+  let response: Response;
+  try {
+    response = await fetchFn(`${baseUrl}/api/agent/queue/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...AGENT_IDENTITY_HEADERS },
+      body: JSON.stringify({
+        id: input.queueId,
+        ok: input.ok,
+        ...(input.errorMsg !== undefined ? { errorMsg: input.errorMsg } : {}),
+      }),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return errorResult(
+      `Error contacting Shippable server at ${baseUrl}: ${message}`,
+    );
+  }
+  if (!response.ok) {
+    return errorResult(
+      `Shippable refused the transition: ${await responseError(response)}`,
+    );
+  }
+  const body = (await response.json()) as { status?: unknown };
+  return {
+    content: [
+      {
+        type: "text",
+        text: `Job ${input.queueId} marked ${String(body.status)}. Call \`shippable_wait_for_work\` again to keep watching.`,
+      },
+    ],
+  };
+}
+
 export type AgentResponseIntent = "accept" | "reject" | "respond";
 export type AskIntent = "comment" | "question" | "blocker";
 export type AgentIntent = AgentResponseIntent | AskIntent;

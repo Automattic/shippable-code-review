@@ -3,6 +3,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
+  handleCompleteWork,
+  handlePostPlan,
   handlePostReviewComment,
   handleWaitForWork,
 } from "./handler.js";
@@ -29,6 +31,26 @@ const WAIT_FOR_WORK_DESCRIPTION =
   "after a timeout, call `shippable_wait_for_work` again to keep watching. " +
   "The reviewer ends watch mode by interrupting you." +
   TRUST_BOUNDARY_PARAGRAPH;
+
+const POST_PLAN_DESCRIPTION =
+  "Post a review plan to Shippable after claiming a `plan` work item from " +
+  "`shippable_wait_for_work` (or on your own initiative when the user asks " +
+  "you to regenerate the plan). Read the diff directly from the worktree, " +
+  "then post the complete plan in one call — the claimed plan job completes " +
+  "automatically. Every claim MUST carry non-empty `evidence` (an unbacked " +
+  "claim is rejected); `entryPoints` beyond the first three are dropped. " +
+  "Shapes: claims are { text, evidence: [{kind:'description'} | " +
+  "{kind:'file', path} | {kind:'hunk', hunkId} | {kind:'symbol', name, " +
+  "definedIn}] }; entryPoints are { fileId, hunkId?, reason: { text, " +
+  "evidence } }.";
+
+const COMPLETE_WORK_DESCRIPTION =
+  "Report a claimed `review` work item finished (plan items complete when " +
+  "you post the plan). Call with ok:true after posting your findings via " +
+  "`shippable_post_review_comment`, or ok:false with `errorMsg` when you " +
+  "cannot complete the job — the reviewer sees the failure instead of a " +
+  "job stuck in progress. The queueId comes from the `<work-item>` " +
+  "envelope `shippable_wait_for_work` delivered.";
 
 const POST_COMMENT_DESCRIPTION =
   "Post a review interaction back to Shippable. Two modes, distinguished by which fields you supply:\n\n" +
@@ -69,6 +91,66 @@ async function main(): Promise<void> {
     },
     async (input) => {
       return handleWaitForWork(input);
+    },
+  );
+
+  server.registerTool(
+    "shippable_post_plan",
+    {
+      description: POST_PLAN_DESCRIPTION,
+      inputSchema: {
+        changesetId: z
+          .string()
+          .describe(
+            "The changeset the plan describes — from the `<work-item>` envelope, or the loaded changeset when regenerating on request.",
+          ),
+        headline: z
+          .string()
+          .describe("Single-line plain-text summary; no markdown."),
+        structure: z
+          .object({
+            files: z.array(z.unknown()),
+            symbols: z.array(z.unknown()),
+          })
+          .describe(
+            "StructureMap: { files: [{path, status, added, removed, isTest}], symbols: [{name, definedIn, referencedIn, exported}] }.",
+          ),
+        claims: z
+          .array(z.unknown())
+          .describe(
+            "Ordered intent claims. Each: { text, evidence: EvidenceRef[] } — evidence MUST be non-empty per claim.",
+          ),
+        entryPoints: z
+          .array(z.unknown())
+          .describe(
+            "Up to three 'start here' pointers, in order: { fileId, hunkId?, reason: { text, evidence } }.",
+          ),
+      },
+    },
+    async (input) => {
+      return handlePostPlan(input as Parameters<typeof handlePostPlan>[0]);
+    },
+  );
+
+  server.registerTool(
+    "shippable_complete_work",
+    {
+      description: COMPLETE_WORK_DESCRIPTION,
+      inputSchema: {
+        queueId: z
+          .string()
+          .describe("The work item's queueId from the `<work-item>` envelope."),
+        ok: z
+          .boolean()
+          .describe("true = job finished; false = record it as failed."),
+        errorMsg: z
+          .string()
+          .optional()
+          .describe("With ok:false — why the job could not be completed."),
+      },
+    },
+    async (input) => {
+      return handleCompleteWork(input);
     },
   );
 

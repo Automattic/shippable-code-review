@@ -7,6 +7,7 @@ import {
   type StoredInteraction,
 } from "./db/interaction-store.ts";
 import { listCompletedInteractions } from "./db/queue-store.ts";
+import { latestPlanForChangeset } from "./db/plan-store.ts";
 import { resetForTests as resetDb } from "./db/index.ts";
 
 /**
@@ -242,6 +243,43 @@ export function listDelivered(worktreePath: string): DeliveredInteraction[] {
   );
   const seen = new Set(claimed.map((c) => c.id));
   return [...claimed, ...legacy.filter((l) => !seen.has(l.id))];
+}
+
+/**
+ * The instruction envelope for a claimed plan/review job (§4.2's inlined
+ * context, adapted to the tools that exist). The agent reads the diff from
+ * the worktree itself — no diff content rides the wire — and the current
+ * visible plan comes along as context for a plan job.
+ */
+export function renderJobInstruction(item: {
+  id: string;
+  requestType: string;
+  channelPath: string;
+  changesetId: string | null;
+}): string {
+  const changeset = item.changesetId ?? "(unknown)";
+  if (item.requestType === "plan") {
+    const current = item.changesetId
+      ? latestPlanForChangeset(item.changesetId)
+      : null;
+    return [
+      `<work-item type="plan" queueId="${escapeXmlAttr(item.id)}" changesetId="${escapeXmlAttr(changeset)}">`,
+      `Generate a review plan for changeset ${changeset}. Read the diff`,
+      `directly from the worktree at ${item.channelPath}. When done, post the`,
+      `plan with \`shippable_post_plan\` — the job completes automatically on`,
+      `post. The currently visible plan, for context:`,
+      current ? JSON.stringify(current, null, 2) : "(none yet)",
+      `</work-item>`,
+    ].join("\n");
+  }
+  return [
+    `<work-item type="${escapeXmlAttr(item.requestType)}" queueId="${escapeXmlAttr(item.id)}" changesetId="${escapeXmlAttr(changeset)}">`,
+    `Review changeset ${changeset}. Read the diff directly from the worktree`,
+    `at ${item.channelPath}. Post one \`shippable_post_review_comment\` per`,
+    `finding, then report the job finished with \`shippable_complete_work\``,
+    `(queueId "${item.id}").`,
+    `</work-item>`,
+  ].join("\n");
 }
 
 /** Read-only: the given interactions for a worktree, as wire shapes. Backs
