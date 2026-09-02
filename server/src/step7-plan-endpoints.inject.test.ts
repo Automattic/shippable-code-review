@@ -67,6 +67,26 @@ describe("GET /api/plans", () => {
   });
 });
 
+describe("deprecated Anthropic endpoints (step 7)", () => {
+  it("stamps /api/plan with a Deprecation header while it still answers", async () => {
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/plan",
+      body: { changeset: { id: "x", files: [] } },
+    });
+    expect(r.headers?.deprecation).toBe("true");
+  });
+
+  it("stamps /api/review with a Deprecation header while it still answers", async () => {
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/review",
+      body: { text: "hi" },
+    });
+    expect(r.headers?.deprecation).toBe("true");
+  });
+});
+
 describe("POST /api/agent-queue/jobs", () => {
   it("queues a plan job for a watched channel, identity stamped", async () => {
     agentQueue.markWatchPoll("/wt/a");

@@ -37,6 +37,9 @@ export async function startTestServer(): Promise<TestServer> {
 export interface InjectResponse {
   status: number;
   body: Record<string, unknown>;
+  /** Response headers, lower-cased — both setHeader() and writeHead()'s
+   *  header bag are captured. */
+  headers: Record<string, string>;
 }
 
 export interface InjectedApp {
@@ -82,8 +85,14 @@ export async function startInjectedApp(): Promise<InjectedApp> {
     return new Promise((resolve, reject) => {
       let status = 0;
       let payload = "";
-      res.writeHead = ((code: number) => {
+      const writtenHeaders: Record<string, string> = {};
+      res.writeHead = ((code: number, headers?: Record<string, unknown>) => {
         status = code;
+        if (headers && typeof headers === "object") {
+          for (const [k, v] of Object.entries(headers)) {
+            writtenHeaders[k.toLowerCase()] = String(v);
+          }
+        }
         return res;
       }) as typeof res.writeHead;
       res.write = ((chunk: unknown) => {
@@ -93,9 +102,17 @@ export async function startInjectedApp(): Promise<InjectedApp> {
       res.end = ((chunk?: unknown) => {
         if (chunk !== undefined && chunk !== null) payload += String(chunk);
         try {
+          // setHeader() writes land on the real ServerResponse; merge them
+          // under the writeHead() bag (writeHead wins, matching Node).
+          const headers: Record<string, string> = {};
+          for (const [k, v] of Object.entries(res.getHeaders())) {
+            headers[k.toLowerCase()] = String(v);
+          }
+          Object.assign(headers, writtenHeaders);
           resolve({
             status: status || res.statusCode,
             body: payload ? JSON.parse(payload) : {},
+            headers,
           });
         } catch (err) {
           reject(err);

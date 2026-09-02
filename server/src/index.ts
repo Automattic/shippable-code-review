@@ -146,10 +146,17 @@ export function createApp(): Server {
         }
       }
     }
+    // Deprecated at migration step 7 — plan and review generation moved to
+    // MCP agents via the work queue (plan doc
+    // docs/superpowers/plans/2026-09-02-migration-step7-ai-via-mcp.md).
+    // Both endpoints keep working for one release, stamped so a caller can
+    // see it coming; removal is the scheduled follow-up.
     if (req.method === "POST" && req.url === "/api/plan") {
+      markDeprecatedAnthropicEndpoint(res, "/api/plan");
       return await handlePlan(req, res, origin);
     }
     if (req.method === "POST" && req.url === "/api/review") {
+      markDeprecatedAnthropicEndpoint(res, "/api/review");
       return await handleReview(req, res, origin);
     }
     if (req.method === "GET" && req.url === "/api/definition/capabilities") {
@@ -395,6 +402,26 @@ function checkReviewRateLimit(ip: string): { allowed: true } | { allowed: false;
   live.push(now);
   reviewRequestLog.set(ip, live);
   return { allowed: true };
+}
+
+// One warning per endpoint per process — enough for a dev console, no log
+// spam from a polling caller.
+const deprecationWarned = new Set<string>();
+function markDeprecatedAnthropicEndpoint(
+  res: ServerResponse,
+  endpoint: string,
+): void {
+  res.setHeader("Deprecation", "true");
+  res.setHeader(
+    "Link",
+    '<docs/superpowers/plans/2026-09-02-migration-step7-ai-via-mcp.md>; rel="deprecation"',
+  );
+  if (!deprecationWarned.has(endpoint)) {
+    deprecationWarned.add(endpoint);
+    console.warn(
+      `[server] ${endpoint} is deprecated (migration step 7): plan/review generation moved to MCP agents via the work queue; this endpoint is scheduled for removal next release`,
+    );
+  }
 }
 
 async function handleReview(
