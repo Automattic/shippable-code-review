@@ -67,6 +67,72 @@ describe("GET /api/plans", () => {
   });
 });
 
+describe("POST /api/agent-queue/jobs", () => {
+  it("queues a plan job for a watched channel, identity stamped", async () => {
+    agentQueue.markWatchPoll("/wt/a");
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent-queue/jobs",
+      headers: { "x-shippable-user-id": "u-romina" },
+      body: { type: "plan", changesetId: "wt-abc", worktreePath: "/wt/a" },
+    });
+    expect(r.status).toBe(200);
+    const row = getDb()
+      .prepare("SELECT * FROM agent_queue WHERE id = ?")
+      .get(r.body.id) as Record<string, unknown>;
+    expect(row.request_type).toBe("plan");
+    expect(row.status).toBe("pending");
+    expect(row.changeset_id).toBe("wt-abc");
+    expect(row.requested_by).toBe("u-romina");
+  });
+
+  it("queues a review job the same way", async () => {
+    agentQueue.markWatchPoll("/wt/a");
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent-queue/jobs",
+      body: { type: "review", changesetId: "wt-abc", worktreePath: "/wt/a" },
+    });
+    expect(r.status).toBe(200);
+    const row = getDb()
+      .prepare("SELECT request_type FROM agent_queue WHERE id = ?")
+      .get(r.body.id) as { request_type: string };
+    expect(row.request_type).toBe("review");
+  });
+
+  it("409s when no agent is watching the channel — never queue an unclaimable job", async () => {
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent-queue/jobs",
+      body: { type: "plan", changesetId: "wt-abc", worktreePath: "/wt/nobody" },
+    });
+    expect(r.status).toBe(409);
+    const n = getDb()
+      .prepare("SELECT COUNT(*) AS n FROM agent_queue")
+      .get() as { n: number };
+    expect(n.n).toBe(0);
+  });
+
+  it("rejects an interaction type — those ride the enqueue path", async () => {
+    agentQueue.markWatchPoll("/wt/a");
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent-queue/jobs",
+      body: { type: "interaction", changesetId: "wt-abc", worktreePath: "/wt/a" },
+    });
+    expect(r.status).toBe(400);
+  });
+
+  it("rejects missing fields", async () => {
+    const r = await app.inject({
+      method: "POST",
+      url: "/api/agent-queue/jobs",
+      body: { type: "plan" },
+    });
+    expect(r.status).toBe(400);
+  });
+});
+
 describe("POST /api/agent/plans", () => {
   function validBody(over: Record<string, unknown> = {}) {
     return {
