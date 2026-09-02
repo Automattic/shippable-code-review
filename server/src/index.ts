@@ -40,10 +40,12 @@ import {
 import { initDb, getDbStatus } from "./db/index.ts";
 import {
   claimNext,
+  enqueueJob,
   isAgentQueueRequestType,
   sweepInFlight,
   type AgentQueueRequestType,
 } from "./db/queue-store.ts";
+import { getPrefs } from "./db/prefs-store.ts";
 import { upsertUser } from "./db/user-store.ts";
 import { identityFrom, attachRequestIdentity, getRequestIdentity } from "./identity.ts";
 import {
@@ -664,6 +666,7 @@ async function handleWorktreesChangeset(
         sha: result.sha,
       });
     }
+    maybeEnqueuePlanJob(req, wtPath, changesetId);
     writeCorsHeaders(res, origin);
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ...result, changesetId }));
@@ -1154,6 +1157,45 @@ function isAgentResponseIntent(value: unknown): value is AgentResponseIntent {
     typeof value === "string" &&
     RESPONSE_INTENTS_FOR_AGENT.includes(value as AgentResponseIntent)
   );
+}
+
+/**
+ * The step-7 plan producer (§7 lifecycle 2): a fresh ingest auto-queues an
+ * AI plan job — but only when an agent is actually watching the channel (no
+ * watcher, no orphan job) and the requester hasn't turned `autoQueuePlan`
+ * off. The pref defaults to on (§7b); an unidentified request follows the
+ * default. Failures never break the ingest response — the rule plan floor
+ * is already written.
+ */
+function maybeEnqueuePlanJob(
+  req: IncomingMessage,
+  worktreePath: string,
+  changesetId: string,
+): void {
+  try {
+    if (!agentQueue.isWatching(worktreePath)) return;
+    const userId = getRequestIdentity(req)?.userId ?? null;
+    if (userId && !autoQueuePlanEnabled(userId)) return;
+    enqueueJob({
+      requestType: "plan",
+      channelPath: worktreePath,
+      changesetId,
+      requestedBy: userId,
+    });
+  } catch (err) {
+    console.warn(`[server] plan-job enqueue skipped: ${String(err)}`);
+  }
+}
+
+function autoQueuePlanEnabled(userId: string): boolean {
+  const raw = getPrefs(userId)["autoQueuePlan"];
+  if (raw === undefined) return true;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v !== false && v !== "off";
+  } catch {
+    return true;
+  }
 }
 
 // Earliest interaction's sha; entries in one batch usually share a sha anyway.
