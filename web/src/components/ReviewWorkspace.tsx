@@ -2240,6 +2240,25 @@ function ReviewWorkspaceInner({
                     }
                   : undefined
               }
+              onConnectAgent={
+                // The Agent context panel (and the queue channel itself)
+                // only exists for worktree changesets — pasted diffs and
+                // PR loads keep the passive chip.
+                wtPath
+                  ? () => {
+                      setShowPlan(false);
+                      setShowInspector(true);
+                      // Wait for the inspector to render; in detached mode
+                      // the section lives in another window and this finds
+                      // nothing, which is fine.
+                      requestAnimationFrame(() => {
+                        document
+                          .querySelector(".ac")
+                          ?.scrollIntoView({ block: "start" });
+                      });
+                    }
+                  : undefined
+              }
               onJumpToEntry={(entry) => {
                 const f = cs.files.find((ff) => ff.id === entry.fileId);
                 if (!f) return;

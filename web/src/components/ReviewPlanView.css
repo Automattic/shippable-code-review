@@ -93,6 +93,13 @@
   border-color: var(--border-active, var(--border));
   color: var(--fg-dim);
 }
+.plan__chip--link {
+  cursor: pointer;
+}
+.plan__chip--link:hover {
+  color: var(--fg);
+  border-color: var(--border-active, var(--border));
+}
 .plan__sec {
   padding: 14px 20px;
   border-bottom: 1px solid var(--border);
