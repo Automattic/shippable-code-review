@@ -144,6 +144,11 @@ One worktree/branch per step; normal PR to `main`.
 8. **SSE + one external-update path** — per-changeset SSE replaces polling
    surface-by-surface; the `MERGE_*` reducers consolidate into a single
    `APPLY_EXTERNAL_UPDATE`.
+   Noted 2026-09-04 (step-7 in-app use): queueing a `review` job gives no
+   UI feedback today — findings just appear via polling, and a review that
+   finds nothing is indistinguishable from a click that did nothing. Queue
+   row transitions (pending/claimed/done/failed) belong among the
+   SSE-pushed surfaces so the user can see the review happening.
 9. **Capabilities, quiz, guards, polish** — `Capability` context; quiz
    tables/UI; React-free-core ESLint + test guard; AGENTS.md deployment-modes
    update per D2.
