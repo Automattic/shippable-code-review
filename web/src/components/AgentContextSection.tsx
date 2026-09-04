@@ -48,6 +48,12 @@ interface Props {
   /** Manually re-run the fetch (after an error, or to refresh on demand). */
   onRefresh: () => void;
   /**
+   * Bumped each time the user asks how to connect an agent (the plan
+   * overlay's connect chip). Any change forces the MCP setup instructions
+   * open, even when the affordance is collapsed as installed/dismissed.
+   */
+  setupExpandTick?: number;
+  /**
    * Delivered comments for this worktree (newest first). Drives the
    * Delivered (N) details block between the transcript tail and the
    * composer. The list is bounded server-side at 200 — see
@@ -102,6 +108,7 @@ export function AgentContextSection({
   agentStartedThreads,
   onPickSession,
   onRefresh,
+  setupExpandTick,
 }: Props) {
   // Note: we deliberately don't early-return on "no slice + no candidates";
   // Inspector only renders this section when the active changeset has a
@@ -127,7 +134,11 @@ export function AgentContextSection({
         </button>
       </div>
 
-      <McpInstallAffordance mcpStatus={mcpStatus} onSetUp={onMcpSetUp} />
+      <McpInstallAffordance
+        mcpStatus={mcpStatus}
+        onSetUp={onMcpSetUp}
+        setupExpandTick={setupExpandTick}
+      />
 
       {watching && (
         <div className="ac__watching" role="status">
@@ -553,6 +564,7 @@ const MAGIC_PHRASE_WATCH = "watch shippable";
 function McpInstallAffordance({
   mcpStatus,
   onSetUp,
+  setupExpandTick,
 }: {
   mcpStatus: { installed: boolean; installCommand: string } | null;
   /**
@@ -562,6 +574,8 @@ function McpInstallAffordance({
    * — Claude Code is the only client we can guide from a browser.
    */
   onSetUp?: () => void;
+  /** Any change forces the instructions open past installed/dismissed. */
+  setupExpandTick?: number;
 }) {
   // Read the dismiss flag synchronously on mount so the install section
   // doesn't briefly flash for users who already dismissed.
@@ -572,25 +586,37 @@ function McpInstallAffordance({
       return false;
     }
   });
+  const [expanded, setExpanded] = useState(false);
+  // Adjust-during-render: a tick change means the user just asked how to
+  // connect, so force the instructions open past installed/dismissed.
+  const [seenTick, setSeenTick] = useState(setupExpandTick ?? 0);
+  if ((setupExpandTick ?? 0) !== seenTick) {
+    setSeenTick(setupExpandTick ?? 0);
+    setExpanded(true);
+  }
 
   // While mcpStatus is still loading and the user hasn't dismissed yet,
   // render nothing — better than a flash of "set up" copy that disappears
   // when the fetch lands.
   if (mcpStatus === null && !dismissed) return null;
 
-  if (dismissed || (mcpStatus && mcpStatus.installed)) {
+  const installed = !!(mcpStatus && mcpStatus.installed);
+  if ((dismissed || installed) && !expanded) {
     return (
       <div className="ac__mcp ac__mcp--ok">
         <span className="ac__mcp-ok">✓</span>
         <span className="ac__mcp-ok-text">MCP installed</span>
+        <button
+          type="button"
+          className="ac__mcp-how"
+          onClick={() => setExpanded(true)}
+          title="Installed is half the story — see the prompts that make an agent watch this worktree"
+        >
+          how to connect ▸
+        </button>
       </div>
     );
   }
-  // After the two checks above, the dismiss flag is false AND either
-  // `mcpStatus` is non-null or we've early-returned. Belt-and-suspenders
-  // null-guard so the chip render below can read `installCommand` without
-  // a non-null assertion.
-  if (mcpStatus === null) return null;
 
   function dismiss() {
     try {
@@ -604,30 +630,44 @@ function McpInstallAffordance({
 
   return (
     <div className="ac__mcp">
-      <div className="ac__mcp-line">
-        <span className="ac__mcp-icon" aria-hidden>
-          ⚙
-        </span>
-        <span className="ac__mcp-text">
-          Install the Shippable MCP server so your agent can fetch review
-          comments.
-        </span>
-      </div>
-      <div className="ac__mcp-row">
-        <div className="ac__mcp-label">Install:</div>
-        {onSetUp ? (
-          <button
-            type="button"
-            className="ac__mcp-chip"
-            onClick={onSetUp}
-            title="Show copy-paste snippets for each MCP client"
-          >
-            Set up Shippable MCP →
-          </button>
-        ) : (
-          <CopyChip text={mcpStatus.installCommand} />
-        )}
-      </div>
+      {installed ? (
+        <div className="ac__mcp-line">
+          <span className="ac__mcp-ok" aria-hidden>
+            ✓
+          </span>
+          <span className="ac__mcp-text">
+            MCP installed. To connect an agent, run it in this worktree and
+            prompt:
+          </span>
+        </div>
+      ) : (
+        <div className="ac__mcp-line">
+          <span className="ac__mcp-icon" aria-hidden>
+            ⚙
+          </span>
+          <span className="ac__mcp-text">
+            Install the Shippable MCP server so your agent can fetch review
+            comments.
+          </span>
+        </div>
+      )}
+      {!installed && mcpStatus && (
+        <div className="ac__mcp-row">
+          <div className="ac__mcp-label">Install:</div>
+          {onSetUp ? (
+            <button
+              type="button"
+              className="ac__mcp-chip"
+              onClick={onSetUp}
+              title="Show copy-paste snippets for each MCP client"
+            >
+              Set up Shippable MCP →
+            </button>
+          ) : (
+            <CopyChip text={mcpStatus.installCommand} />
+          )}
+        </div>
+      )}
       <div className="ac__mcp-row">
         <div className="ac__mcp-label">Pull comments:</div>
         <CopyChip text={MAGIC_PHRASE_PULL} />
@@ -645,13 +685,23 @@ function McpInstallAffordance({
         comment live as you write it, no re-prompting.
       </div>
       <div className="ac__mcp-actions">
-        <button
-          className="ac__mcp-dismiss"
-          onClick={dismiss}
-          title="hide this prompt — persisted per-machine"
-        >
-          I installed it
-        </button>
+        {!installed && !dismissed && (
+          <button
+            className="ac__mcp-dismiss"
+            onClick={dismiss}
+            title="hide this prompt — persisted per-machine"
+          >
+            I installed it
+          </button>
+        )}
+        {(installed || dismissed) && (
+          <button
+            className="ac__mcp-collapse"
+            onClick={() => setExpanded(false)}
+          >
+            hide ▾
+          </button>
+        )}
       </div>
     </div>
   );

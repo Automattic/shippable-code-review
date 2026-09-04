@@ -521,3 +521,20 @@
   border-color: var(--accent);
   color: var(--accent);
 }
+.ac__mcp-how,
+.ac__mcp-collapse {
+  background: transparent;
+  border: none;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 10.5px;
+  padding: 0;
+  margin-left: auto;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ac__mcp-how:hover,
+.ac__mcp-collapse:hover {
+  color: var(--accent);
+}
