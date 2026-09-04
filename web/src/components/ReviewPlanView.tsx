@@ -42,6 +42,9 @@ interface Props {
   onRegenerate?: () => void;
   /** Click handler for the queue-AI-review button — queues a review job. */
   onQueueReview?: () => void;
+  /** Click handler for the connect-an-agent chip shown when no agent is
+   *  watching — routes to the Agent context panel's setup instructions. */
+  onConnectAgent?: () => void;
   changeset?: ChangeSet;
   /** Reload the diff filtered to a single commit. When provided, commit SHAs
    *  in the per-commit list render as clickable buttons. */
@@ -58,6 +61,7 @@ export function ReviewPlanView({
   canQueueJobs,
   onRegenerate,
   onQueueReview,
+  onConnectAgent,
   changeset,
   onFilterToCommit,
 }: Props) {
@@ -92,6 +96,7 @@ export function ReviewPlanView({
             status={status}
             onRegenerate={onRegenerate}
             onQueueReview={onQueueReview}
+            onConnectAgent={onConnectAgent}
           />
         </div>
         {status === "loading" && (
@@ -166,12 +171,14 @@ function PlanHeaderActions({
   status,
   onRegenerate,
   onQueueReview,
+  onConnectAgent,
 }: {
   watching?: boolean;
   canQueueJobs?: boolean;
   status?: Props["status"];
   onRegenerate?: () => void;
   onQueueReview?: () => void;
+  onConnectAgent?: () => void;
 }) {
   if (watching) {
     const canRegenerate = !!canQueueJobs && !!onRegenerate && status !== "loading";
@@ -204,14 +211,24 @@ function PlanHeaderActions({
       </div>
     );
   }
+  const connectTitle =
+    "Showing the rule-based plan. Connect an agent and it will pick up plan and review jobs from the work queue.";
   return (
     <div className="plan__h-meta">
-      <span
-        className="plan__chip"
-        title="Showing the rule-based plan. Connect an agent (see the Agent context panel) and it will pick up plan and review jobs from the work queue."
-      >
-        Connect an agent for AI plans
-      </span>
+      {onConnectAgent ? (
+        <button
+          type="button"
+          className="plan__chip plan__chip--link"
+          title={connectTitle}
+          onClick={onConnectAgent}
+        >
+          Connect an agent for AI plans →
+        </button>
+      ) : (
+        <span className="plan__chip" title={connectTitle}>
+          Connect an agent for AI plans
+        </span>
+      )}
     </div>
   );
 }
