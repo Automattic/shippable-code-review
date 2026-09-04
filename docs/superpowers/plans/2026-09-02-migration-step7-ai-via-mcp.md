@@ -1,13 +1,21 @@
 # Migration step 7 — AI via MCP (D1)
 
-Status: **implementation complete 2026-09-02; in-sandbox gates green at
-every commit.** Outstanding before merge: the out-of-sandbox socket rerun
-(nine files, unchanged commands) and an in-app pass — load a worktree
-changeset (rule plan renders from the server floor), connect an agent,
-watch a claimed plan job arrive via `shippable_post_plan` and replace the
-floor, and see the no-watcher banner + disabled buttons when the agent
-disconnects. Branch `feat/migration-step7-ai-via-mcp`, cut from
-`feat/migration-step6-queue` at `00437d5`.
+Status: **complete — both merge gates executed.** The socket rerun passed
+out of sandbox 2026-09-04 (all nine files). The in-app pass ran 2026-09-04
+against the dev servers on `wt-091a98becf50` (this branch's own diff):
+the server rule floor rendered (source `rule`, headline from the tip
+commit, 169 files, no key anywhere); with no watcher the overlay showed
+the connect-an-agent banner and no job buttons; a wait-for-work poll
+flipped the header to the watching chip with regenerate + queue-AI-review
+within one poll cycle; regenerate queued a real `plan` job that the agent
+claimed as an in-progress `<work-item>` envelope; the posted plan
+(`shippable_post_plan` wire) replaced the floor in the overlay within a
+poll, and the queue row finished `done` with `result_id` pointing at it —
+rule and ai generations sitting append-only in `plans`. Two stale strings
+the pass surfaced (the regenerate confirm's send-to-Claude copy, the
+loading status) were fixed in the same sweep. Branch
+`feat/migration-step7-ai-via-mcp`, cut from `feat/migration-step6-queue`
+at `00437d5`.
 
 Authority: `docs/plans/v1-incremental-migration.md` step 7; design source
 `product-analysis/v1-architecture.md` §7 (plan as a document), §7b (queue

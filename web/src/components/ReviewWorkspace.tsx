@@ -2292,8 +2292,8 @@ function ReviewWorkspaceInner({
       {showRegenConfirm && (
         <ConfirmModal
           title="regenerate plan"
-          message="Send the diff to Claude again? This uses API tokens."
-          confirmLabel="send"
+          message="Queue a plan job for the watching agent? It reads the diff from the worktree and posts a fresh plan."
+          confirmLabel="queue"
           onConfirm={() => {
             regeneratePlan();
             setShowRegenConfirm(false);
