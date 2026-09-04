@@ -95,7 +95,9 @@ export function ReviewPlanView({
           />
         </div>
         {status === "loading" && (
-          <div className="plan__h-status">Claude is reading the diff…</div>
+          <div className="plan__h-status">
+            Waiting for the agent's plan — it reads the diff from the worktree…
+          </div>
         )}
         {status === "fallback" && (
           <div className="plan__h-status plan__h-status--err errrow">
