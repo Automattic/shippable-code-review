@@ -75,6 +75,9 @@ export interface AgentContextProps {
   agentStartedThreads: Array<{ threadKey: string; head: Interaction }>;
   onPickSession: (sessionFilePath: string) => void;
   onRefresh: () => void;
+  /** Bumped by the plan overlay's connect chip — forces the MCP setup
+   *  instructions open in the section. */
+  setupExpandTick?: number;
 }
 
 interface Props {
@@ -303,6 +306,7 @@ export function Inspector({
           agentStartedThreads={agentContext.agentStartedThreads}
           onJump={onJump}
           onPickSession={agentContext.onPickSession}
+          setupExpandTick={agentContext.setupExpandTick}
           onRefresh={agentContext.onRefresh}
         />
       )}

@@ -39,17 +39,18 @@ interface RenderOpts {
   lastSuccessfulPollAt?: string | null;
   mcpStatus?: { installed: boolean; installCommand: string } | null;
   onMcpSetUp?: () => void;
+  setupExpandTick?: number;
 }
 
 const DEFAULT_INSTALL_LINE =
   "claude mcp add shippable -- node /tmp/test/mcp-server/dist/index.js";
 
-function renderPanel(opts: RenderOpts = {}) {
+function panelEl(opts: RenderOpts = {}) {
   // Default mcpStatus → installed (the panel collapses to the ✓ line).
   // Tests that exercise the install affordance pass an explicit
   // `installed: false` shape with a representative installCommand.
   const defaultMcp = { installed: true, installCommand: DEFAULT_INSTALL_LINE };
-  return render(
+  return (
     <AgentContextSection
       slice={null}
       candidates={[]}
@@ -67,8 +68,13 @@ function renderPanel(opts: RenderOpts = {}) {
       agentStartedThreads={[]}
       onPickSession={noop}
       onRefresh={noop}
-    />,
+      setupExpandTick={opts.setupExpandTick}
+    />
   );
+}
+
+function renderPanel(opts: RenderOpts = {}) {
+  return render(panelEl(opts));
 }
 
 // In Node 22+ (used by vitest 4), there's a built-in `localStorage` global
@@ -291,6 +297,32 @@ describe("AgentContextSection — MCP install affordance (slice 5)", () => {
     );
     fireEvent.click(button!);
     expect(setUpClicks.length).toBe(1);
+  });
+});
+
+describe("AgentContextSection — how-to-connect expansion", () => {
+  it("the installed state offers a how-to-connect toggle that reveals the magic phrases", () => {
+    const { container } = renderPanel(); // default: installed → collapsed
+    expect(container.querySelectorAll(".ac__mcp-chip").length).toBe(0);
+    const how = container.querySelector(".ac__mcp-how") as HTMLButtonElement | null;
+    expect(how).not.toBeNull();
+    fireEvent.click(how!);
+    // Three phrase chips (pull, report, watch) — no install row: it's installed.
+    const text = container.querySelector(".ac__mcp")?.textContent ?? "";
+    expect(text).toContain("check shippable");
+    expect(text).toContain("report back to shippable");
+    expect(text).toContain("watch shippable");
+    expect(container.querySelectorAll(".ac__mcp-chip").length).toBe(3);
+    expect(text).not.toContain(DEFAULT_INSTALL_LINE);
+  });
+
+  it("a setupExpandTick change expands the instructions even when installed", () => {
+    const r = render(panelEl({ setupExpandTick: 0 }));
+    expect(r.container.querySelectorAll(".ac__mcp-chip").length).toBe(0);
+    r.rerender(panelEl({ setupExpandTick: 1 }));
+    const text = r.container.querySelector(".ac__mcp")?.textContent ?? "";
+    expect(text).toContain("watch shippable");
+    expect(r.container.querySelectorAll(".ac__mcp-chip").length).toBe(3);
   });
 });
 

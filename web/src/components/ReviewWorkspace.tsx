@@ -254,6 +254,7 @@ function ReviewWorkspaceInner({
   const [showHelp, setShowHelp] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showInspector, setShowInspector] = useState(getStoredShowInspector);
+  const [connectSetupTick, setConnectSetupTick] = useState(0);
   const [inlineComments, setInlineComments] = useState(getStoredInlineComments);
   const [ligatures, setLigatures] = useLigatures();
   const [hideNonActiveComments, setHideNonActiveComments] = useState(
@@ -2187,6 +2188,7 @@ function ReviewWorkspaceInner({
                     onPickSession: (fp) => setPinnedSession(fp),
                     onRefresh: () => setAgentRefreshTick((t) => t + 1),
                     onMcpSetUp,
+                    setupExpandTick: connectSetupTick,
                   }
                 : undefined
             }
@@ -2248,6 +2250,9 @@ function ReviewWorkspaceInner({
                   ? () => {
                       setShowPlan(false);
                       setShowInspector(true);
+                      // Forces the MCP setup instructions open even when
+                      // the affordance is collapsed as installed/dismissed.
+                      setConnectSetupTick((t) => t + 1);
                       // Wait for the inspector to render; in detached mode
                       // the section lives in another window and this finds
                       // nothing, which is fine.
