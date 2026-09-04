@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // Component tests for the AgentContextSection panel-level features:
-// - server-restart hint (slice 4)
 // - Delivered (N) block (slice 4)
 // - failure-mode banner (slice 4)
 // - MCP install affordance + dismiss flag (slice 5)
@@ -101,17 +100,6 @@ beforeEach(() => {
 
 afterEach(() => {
   window.localStorage.clear();
-});
-
-describe("AgentContextSection — server-restart hint", () => {
-  it("renders the hint exactly once when the panel is mounted", () => {
-    const { container } = renderPanel();
-    const hints = container.querySelectorAll(".ac__restart-hint");
-    expect(hints.length).toBe(1);
-    expect(hints[0].textContent).toBe(
-      "Queue is in-memory — server restart drops unpulled comments.",
-    );
-  });
 });
 
 describe("AgentContextSection — Delivered (N) block", () => {

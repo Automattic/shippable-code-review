@@ -280,12 +280,6 @@
   background: var(--accent);
   color: var(--bg);
 }
-.ac__restart-hint {
-  color: var(--fg-mute);
-  font-size: 10px;
-  margin: 2px 0 6px 0;
-  font-style: italic;
-}
 .ac__watching {
   display: flex;
   align-items: center;

@@ -129,13 +129,6 @@ export function AgentContextSection({
 
       <McpInstallAffordance mcpStatus={mcpStatus} onSetUp={onMcpSetUp} />
 
-      {/* Server-restart hint — single line, rendered once when a worktree
-        * is loaded. Inspector only mounts this section in that case, so
-        * the hint follows the panel's lifecycle automatically. */}
-      <div className="ac__restart-hint">
-        Queue is in-memory — server restart drops unpulled comments.
-      </div>
-
       {watching && (
         <div className="ac__watching" role="status">
           <span className="ac__watching-dot" aria-hidden>
