@@ -148,7 +148,10 @@ One worktree/branch per step; normal PR to `main`.
    UI feedback today — findings just appear via polling, and a review that
    finds nothing is indistinguishable from a click that did nothing. Queue
    row transitions (pending/claimed/done/failed) belong among the
-   SSE-pushed surfaces so the user can see the review happening.
+   SSE-pushed surfaces so the user can see the review happening. Same
+   session: a plan job that took ~2min hit the overlay's 90s poll cap and
+   showed the fallback while the plan was still coming — the timeout is a
+   polling artifact that `plan.created` removes outright.
 9. **Capabilities, quiz, guards, polish** — `Capability` context; quiz
    tables/UI; React-free-core ESLint + test guard; AGENTS.md deployment-modes
    update per D2.
