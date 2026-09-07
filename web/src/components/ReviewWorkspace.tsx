@@ -31,7 +31,7 @@ import {
 } from "../PlanProvider";
 import { Sidebar } from "./Sidebar";
 import { DiffView } from "./DiffView";
-import { StatusBar } from "./StatusBar";
+import { StatusBar, type ReviewJobChip } from "./StatusBar";
 import { GuidePrompt } from "./GuidePrompt";
 import { HelpOverlay } from "./HelpOverlay";
 import { Inspector } from "./Inspector";
@@ -481,6 +481,17 @@ function ReviewWorkspaceInner({
   const wtPath = activeWorktreeSource?.worktreePath ?? null;
   const wtSha = activeWorktreeSource?.commitSha ?? null;
 
+  // The active changeset's live review job — the StatusBar chip that makes
+  // "queue AI review" visibly do something (the step-8 feedback gap). Set
+  // from queue stream events; a done job clears it.
+  const [reviewJob, setReviewJob] = useState<ReviewJobChip | null>(null);
+  // Adjust-during-render on changeset switch: the chip describes cs.id.
+  const [reviewJobCsId, setReviewJobCsId] = useState(cs.id);
+  if (reviewJobCsId !== cs.id) {
+    setReviewJobCsId(cs.id);
+    setReviewJob(null);
+  }
+
   // The changeset stream (step 8). Only worktree-ingested changesets exist
   // server-side — a pasted diff has no row, so its stream would just 404.
   // Runs alongside the polling below until each surface moves over; the
@@ -491,8 +502,16 @@ function ReviewWorkspaceInner({
     dispatch,
     onPlanCreated: (plan) =>
       applyPlanStreamEvent({ kind: "plan.created", plan }),
-    onQueueUpdated: (item) =>
-      applyPlanStreamEvent({ kind: "agent_queue.updated", item }),
+    onQueueUpdated: (item) => {
+      applyPlanStreamEvent({ kind: "agent_queue.updated", item });
+      if (item.requestType === "review" && item.changesetId === cs.id) {
+        setReviewJob(
+          item.status === "done"
+            ? null
+            : { status: item.status, errorMsg: item.errorMsg },
+        );
+      }
+    },
   });
 
   // Polling runs while the panel is mounted AND the tab is visible — see
@@ -574,6 +593,7 @@ function ReviewWorkspaceInner({
     questions: planQuestions,
     status: planStatus,
     error: planError,
+    working: planWorking,
     generate: generatePlan,
     regenerate: regeneratePlan,
   } = usePlan(cs);
@@ -2250,18 +2270,24 @@ function ReviewWorkspaceInner({
               changeset={cs}
               status={planStatus}
               error={planError}
+              working={planWorking}
               watching={agentWatching}
               canQueueJobs={agentWatching && wtPath !== null}
               onRegenerate={() => setShowRegenConfirm(true)}
               onQueueReview={
                 wtPath
                   ? () => {
+                      // The chip flips to the real queue row when its
+                      // agent_queue.created event arrives; a refused
+                      // queue request (e.g. the agent stopped watching)
+                      // surfaces as a failed chip instead of vanishing.
                       queueAgentJob("review", cs.id, wtPath).catch(
                         (err: unknown) => {
-                          console.warn(
-                            "[shippable] review job queue failed:",
-                            err,
-                          );
+                          setReviewJob({
+                            status: "failed",
+                            errorMsg:
+                              err instanceof Error ? err.message : String(err),
+                          });
                         },
                       );
                     }
@@ -2497,6 +2523,7 @@ function ReviewWorkspaceInner({
       )}
       <StatusBar
         transientHint={mouseTip}
+        reviewJob={reviewJob}
         viewModel={buildStatusBarViewModel({
           totalFiles: cs.files.length,
           fileIdx,

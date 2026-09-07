@@ -23,6 +23,12 @@
 .statusbar__cell--changeset-on {
   color: var(--green);
 }
+.statusbar__cell--job {
+  color: var(--accent);
+}
+.statusbar__cell--job-failed {
+  color: var(--red);
+}
 .statusbar__spacer {
   flex: 1;
 }

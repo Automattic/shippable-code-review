@@ -51,6 +51,23 @@ function countOccurrences(haystack: string, needle: string): number {
   return count;
 }
 
+describe("ReviewPlanView loading status line", () => {
+  it("shows the agent-working line once the plan job is claimed", () => {
+    const html = renderToStaticMarkup(
+      <ReviewPlanView plan={plan()} status="loading" watching working />,
+    );
+    expect(html).toContain("agent working");
+    expect(html).not.toContain("Waiting for the agent");
+  });
+
+  it("shows the waiting line before the claim", () => {
+    const html = renderToStaticMarkup(
+      <ReviewPlanView plan={plan()} status="loading" watching />,
+    );
+    expect(html).toContain("Waiting for the agent");
+  });
+});
+
 describe("ReviewPlanView map split", () => {
   it("renders entry-point files in the priority list and the rest under 'other changes'", () => {
     const files = [

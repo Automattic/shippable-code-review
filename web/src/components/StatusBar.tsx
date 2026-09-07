@@ -1,12 +1,26 @@
 import "./StatusBar.css";
 import type { StatusBarViewModel } from "../view";
 
+/** The active changeset's live review job, from agent_queue stream
+ *  events. Null (or a done job) renders no chip. */
+export interface ReviewJobChip {
+  status: "pending" | "in_progress" | "failed";
+  errorMsg: string | null;
+}
+
 interface Props {
   viewModel: StatusBarViewModel;
   transientHint?: string | null;
+  reviewJob?: ReviewJobChip | null;
 }
 
-export function StatusBar({ viewModel, transientHint }: Props) {
+const REVIEW_CHIP_LABEL: Record<ReviewJobChip["status"], string> = {
+  pending: "◌ review queued",
+  in_progress: "⟳ agent reviewing…",
+  failed: "⚠ review failed",
+};
+
+export function StatusBar({ viewModel, transientHint, reviewJob }: Props) {
   return (
     <footer className="statusbar">
       <span className="statusbar__cell">{viewModel.lineDisplay}</span>
@@ -39,6 +53,21 @@ export function StatusBar({ viewModel, transientHint }: Props) {
           }
         >
           {viewModel.changesetSignOffDisplay}
+        </span>
+      )}
+      {reviewJob && (
+        <span
+          className={
+            "statusbar__cell statusbar__cell--job" +
+            (reviewJob.status === "failed" ? " statusbar__cell--job-failed" : "")
+          }
+          title={
+            reviewJob.status === "failed"
+              ? `review job failed: ${reviewJob.errorMsg ?? "no error reported"}`
+              : "AI review job for this changeset — findings land as comments"
+          }
+        >
+          {REVIEW_CHIP_LABEL[reviewJob.status]}
         </span>
       )}
       {viewModel.unresolvedDisplay !== null && (

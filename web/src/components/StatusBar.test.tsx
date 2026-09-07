@@ -5,6 +5,54 @@ import { StatusBar } from "./StatusBar";
 
 afterEach(cleanup);
 
+const BASE_VIEW_MODEL = {
+  lineDisplay: "line 1/10",
+  hunkDisplay: "hunk 1/2",
+  fileDisplay: "file 1/3",
+  readDisplay: "read 10%",
+  filesDisplay: "reviewed 0/3",
+  changesetSignOffDisplay: null,
+  changesetSignedOff: false,
+  unresolvedDisplay: null,
+  selectionHint: null,
+  defaultHint: "j/k line · ]/[ file · ? help",
+};
+
+describe("StatusBar review-job chip", () => {
+  it("shows queued and reviewing states while a review job is live", () => {
+    const { rerender } = render(
+      <StatusBar
+        viewModel={BASE_VIEW_MODEL}
+        reviewJob={{ status: "pending", errorMsg: null }}
+      />,
+    );
+    expect(screen.getByText("◌ review queued")).toBeTruthy();
+    rerender(
+      <StatusBar
+        viewModel={BASE_VIEW_MODEL}
+        reviewJob={{ status: "in_progress", errorMsg: null }}
+      />,
+    );
+    expect(screen.getByText("⟳ agent reviewing…")).toBeTruthy();
+  });
+
+  it("shows a failed review job with its error in the title", () => {
+    render(
+      <StatusBar
+        viewModel={BASE_VIEW_MODEL}
+        reviewJob={{ status: "failed", errorMsg: "model refused" }}
+      />,
+    );
+    const chip = screen.getByText("⚠ review failed");
+    expect(chip.getAttribute("title")).toContain("model refused");
+  });
+
+  it("renders no chip without a review job", () => {
+    render(<StatusBar viewModel={BASE_VIEW_MODEL} />);
+    expect(screen.queryByText(/review queued|agent reviewing|review failed/)).toBeNull();
+  });
+});
+
 describe("StatusBar", () => {
   it("prefers a transient tip over the default or selection hint", () => {
     render(

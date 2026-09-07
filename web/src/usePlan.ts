@@ -14,6 +14,8 @@ export interface UsePlanResult {
   questions: Question[];
   status: PlanStatus;
   error?: string;
+  /** True while a claimed plan job is running — see PlanState.working. */
+  working?: boolean;
   /** Fires the AI request for `cs` if it has not been fetched in this
    *  session yet. Idempotent: a cached or in-flight entry is a no-op. */
   generate: () => void;

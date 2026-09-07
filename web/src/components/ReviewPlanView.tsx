@@ -30,6 +30,9 @@ interface Props {
   status?: "idle" | "loading" | "ready" | "fallback";
   /** Error message to surface when status === "fallback". */
   error?: string;
+  /** True once the queued plan job is claimed — the loading line flips
+   *  from "waiting" to "agent working". */
+  working?: boolean;
   /** Whether an agent is watching this changeset's worktree channel —
    *  AI plans arrive through the agent queue (step 7). Drives the
    *  AI-forward layout and the watching chip; when false the view shows
@@ -57,6 +60,7 @@ export function ReviewPlanView({
   onNavigate,
   status,
   error,
+  working,
   watching,
   canQueueJobs,
   onRegenerate,
@@ -101,7 +105,9 @@ export function ReviewPlanView({
         </div>
         {status === "loading" && (
           <div className="plan__h-status">
-            Waiting for the agent's plan — it reads the diff from the worktree…
+            {working
+              ? "Plan job claimed — agent working…"
+              : "Waiting for the agent's plan — it reads the diff from the worktree…"}
           </div>
         )}
         {status === "fallback" && (

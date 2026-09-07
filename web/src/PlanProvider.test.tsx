@@ -138,6 +138,39 @@ describe("PlanProvider stream events", () => {
     expect(h.result.current.state.error).toBe("model refused");
   });
 
+  it("a claimed plan job marks the wait as agent-working; plan.created clears it", () => {
+    const h = harness();
+    act(() => h.result.current.setActive(CS, "/wt/a"));
+    act(() => h.result.current.regenerate(CS));
+    expect(h.result.current.state.working).toBeFalsy();
+    act(() =>
+      h.result.current.apply({
+        kind: "agent_queue.updated",
+        item: {
+          id: "q-1",
+          requestType: "plan",
+          channelPath: "/wt/a",
+          changesetId: "cs-1",
+          status: "in_progress",
+          requestedAt: "",
+          requestedBy: null,
+          claimedAt: "2026-09-04T00:00:01.000Z",
+          claimedBy: "agent",
+          completedAt: null,
+          resultId: null,
+          errorMsg: null,
+        },
+      }),
+    );
+    expect(h.result.current.state.status).toBe("loading");
+    expect(h.result.current.state.working).toBe(true);
+    act(() =>
+      h.result.current.apply({ kind: "plan.created", plan: aiPlan() }),
+    );
+    expect(h.result.current.state.status).toBe("ready");
+    expect(h.result.current.state.working).toBeFalsy();
+  });
+
   it("switching the active changeset mid-regenerate restores the previous entry", () => {
     const h = harness();
     act(() => h.result.current.setActive(CS, "/wt/a"));

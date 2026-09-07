@@ -31,6 +31,9 @@ export interface PlanState {
   questions: Question[];
   status: PlanStatus;
   error?: string;
+  /** True while a claimed plan job is running (agent_queue.updated said
+   *  in_progress and nothing has settled the wait yet). */
+  working?: boolean;
 }
 
 interface CacheEntry {
@@ -38,6 +41,7 @@ interface CacheEntry {
   plan?: ReviewPlan;
   questions: Question[];
   error?: string;
+  working?: boolean;
 }
 
 interface PlanContextValue {
@@ -214,14 +218,27 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         });
         return;
       }
-      // agent_queue.updated: only a failed plan job for the active
-      // changeset settles the wait — claims and completions of other job
-      // types belong to the queue-feedback surface.
+      // agent_queue.updated: a claim marks the wait "agent working"; a
+      // failure settles it with the job's error. Other job types belong
+      // to the queue-feedback surface.
       const item = event.item;
-      if (item.requestType !== "plan" || item.status !== "failed") return;
+      if (item.requestType !== "plan") return;
       if (item.changesetId !== activeCsIdRef.current) return;
       const key = activeKeyRef.current;
       if (!key) return;
+      if (item.status === "in_progress") {
+        setEntries((prev) => {
+          const entry = prev.get(key);
+          if (!entry || entry.status !== "loading" || entry.working) {
+            return prev;
+          }
+          const next = new Map(prev);
+          next.set(key, { ...entry, working: true });
+          return next;
+        });
+        return;
+      }
+      if (item.status !== "failed") return;
       const previous = regenerateRef.current?.previous;
       if (regenerateRef.current?.key === key) regenerateRef.current = null;
       writeEntry(key, {
@@ -246,6 +263,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         questions: entry.questions,
         status: entry.status,
         error: entry.error,
+        working: entry.working,
       };
     },
     [entries],
