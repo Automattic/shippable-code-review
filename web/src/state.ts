@@ -56,6 +56,18 @@ import { fromFileRanges, type FileRanges, type Range } from "./readLineRanges";
  *     in the diff, or lines outside any hunk) land in
  *     `state.detachedInteractions`.
  */
+/**
+ * One external change for APPLY_EXTERNAL_UPDATE — the discriminated union
+ * from v1-architecture §14, grown kind by kind as step 8 moves each
+ * polling surface onto the changeset stream. `interaction.upsert` carries
+ * the agent-reply wire item (`postedAt` present) — the shape the
+ * agent-post emit sends and GET /api/agent/replies serves.
+ */
+export type ExternalUpdate = {
+  kind: "interaction.upsert";
+  item: PolledAgentReply;
+};
+
 export type PolledAgentReply =
   | {
       id: string;
@@ -222,12 +234,12 @@ export type Action =
       error: boolean;
     }
   | {
-      // Merge a polled batch of agent responses into state.interactions,
-      // resolving each reply-shaped entry against the user Interaction
-      // whose `id` matches `parentId`. Idempotent: existing ids update in
-      // place, new ids append on the same thread, sorted by createdAt.
-      type: "MERGE_AGENT_REPLIES";
-      polled: PolledAgentReply[];
+      // One external change — a streamed SSE event, or a fetched item the
+      // caller replays one at a time. The single funnel for state written
+      // by other actors (v1-architecture §14); step 8 grows the `kind`
+      // union as each polling surface moves onto the stream.
+      type: "APPLY_EXTERNAL_UPDATE";
+      update: ExternalUpdate;
     }
   | { type: "SET_EXPAND_LEVEL"; hunkId: string; dir: "above" | "below"; level: number }
   | { type: "TOGGLE_EXPAND_FILE"; fileId: string }
@@ -523,8 +535,16 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
         interactions: { ...state.interactions, [action.targetKey]: patched },
       };
     }
-    case "MERGE_AGENT_REPLIES":
-      return mergeAgentInteractions(state, action.polled);
+    case "APPLY_EXTERNAL_UPDATE":
+      switch (action.update.kind) {
+        case "interaction.upsert":
+          // Agent-authored posts. Idempotent by id: an existing entry
+          // updates in place, a new one appends on the resolved thread —
+          // so a streamed event and a polled echo of the same post merge
+          // to the same state.
+          return mergeAgentInteractions(state, [action.update.item]);
+      }
+      return state;
     case "SET_EXPAND_LEVEL": {
       const field = action.dir === "above" ? "expandLevelAbove" : "expandLevelBelow";
       return {

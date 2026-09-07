@@ -103,6 +103,7 @@ import {
   type LoadOpts,
 } from "../worktreeChangeset";
 import { useDeliveredPolling } from "../useDeliveredPolling";
+import { useChangesetStream } from "../useChangesetStream";
 import { KEYMAP, type ActionId } from "../keymap";
 import { clearSession } from "../persist";
 import type { ThemeId } from "../tokens";
@@ -476,6 +477,15 @@ function ReviewWorkspaceInner({
   const wtPath = activeWorktreeSource?.worktreePath ?? null;
   const wtSha = activeWorktreeSource?.commitSha ?? null;
 
+  // The changeset stream (step 8). Only worktree-ingested changesets exist
+  // server-side — a pasted diff has no row, so its stream would just 404.
+  // Runs alongside the polling below until each surface moves over; the
+  // reducer's idempotent upserts make the overlap harmless.
+  useChangesetStream({
+    changesetId: wtPath ? cs.id : null,
+    dispatch,
+  });
+
   // Polling runs while the panel is mounted AND the tab is visible — see
   // docs/sdd/agent-reply-support/spec.md for why per-comment outstanding
   // gates are unsound under multi-reply.
@@ -487,12 +497,18 @@ function ReviewWorkspaceInner({
     error: deliveredErrorState,
   } = useDeliveredPolling({ worktreePath: wtPath });
 
-  // Reconcile polled agent entries into state.interactions. The reducer
-  // handles both reply-shaped (parentId) and top-level (file+lines)
-  // envelopes; it's idempotent so we don't dedupe before dispatching.
+  // Reconcile polled agent entries into state.interactions through the
+  // external-update funnel, one item at a time — the same path streamed
+  // events take. The reducer handles both reply-shaped (parentId) and
+  // top-level (file+lines) envelopes; it's idempotent so a polled echo of
+  // a streamed post merges to the same state.
   useEffect(() => {
-    if (polledAgentReplies.length === 0) return;
-    dispatch({ type: "MERGE_AGENT_REPLIES", polled: polledAgentReplies });
+    for (const item of polledAgentReplies) {
+      dispatch({
+        type: "APPLY_EXTERNAL_UPDATE",
+        update: { kind: "interaction.upsert", item },
+      });
+    }
   }, [polledAgentReplies, dispatch]);
 
 

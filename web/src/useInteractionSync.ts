@@ -2,10 +2,10 @@
 //
 // Mechanism: a `dispatch` wrapper. The wrapper sees the *action*, which
 // is what lets it tell a user-authored mutation apart from interactions
-// that merely *appeared* in state — DB fetches (LOAD_CHANGESET), agent
-// polls (MERGE_AGENT_REPLIES), PR imports (MERGE_PR_INTERACTIONS) must
-// NOT be echoed back to the server. A plain state-diff effect can't make
-// that distinction; the action can.
+// that merely *appeared* in state — DB fetches (LOAD_CHANGESET), external
+// updates (APPLY_EXTERNAL_UPDATE), PR imports (MERGE_PR_INTERACTIONS)
+// must NOT be echoed back to the server. A plain state-diff effect can't
+// make that distinction; the action can.
 //
 //   ADD_INTERACTION / TOGGLE_ACK → upsert the new/changed interaction
 //   DELETE_INTERACTION           → delete by id

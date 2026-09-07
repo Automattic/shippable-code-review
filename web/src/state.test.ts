@@ -1943,9 +1943,25 @@ describe("DELETE_REPLY", () => {
   });
 });
 
-// ── MERGE_AGENT_REPLIES ────────────────────────────────────────────────────
+// ── APPLY_EXTERNAL_UPDATE: interaction.upsert (agent posts) ────────────────
 
-describe("MERGE_AGENT_REPLIES", () => {
+/** Replays a batch one item at a time — the stream delivers single events;
+ *  pollers fold their arrays through the same funnel. */
+function mergeReplies(
+  state: ReviewState,
+  polled: import("./state").PolledAgentReply[],
+): ReviewState {
+  return polled.reduce(
+    (s, item) =>
+      reducer(s, {
+        type: "APPLY_EXTERNAL_UPDATE",
+        update: { kind: "interaction.upsert", item },
+      }),
+    state,
+  );
+}
+
+describe("APPLY_EXTERNAL_UPDATE interaction.upsert — agent replies", () => {
   function withReply(
     state: ReviewState,
     targetKey: string,
@@ -1993,9 +2009,7 @@ describe("MERGE_AGENT_REPLIES", () => {
 
   it("attaches a polled agent entry to the matching reviewer Interaction by id", () => {
     const s1 = withReply(s0, "k");
-    const s2 = reducer(s1, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [
+    const s2 = mergeReplies(s1, [
         polled({
           id: "ar1",
           parentId: "r1",
@@ -2003,7 +2017,31 @@ describe("MERGE_AGENT_REPLIES", () => {
           outcome: "addressed",
           postedAt: "2026-04-30T00:01:00Z",
         }),
-      ],
+      ]);
+    expect(viewReplies(s2)["k"][0].agentReplies).toEqual([
+      {
+        id: "ar1",
+        body: "fixed",
+        outcome: "addressed",
+        postedAt: "2026-04-30T00:01:00Z",
+      },
+    ]);
+  });
+
+  it("APPLY_EXTERNAL_UPDATE interaction.upsert merges one streamed agent reply the same way", () => {
+    const s1 = withReply(s0, "k");
+    const s2 = reducer(s1, {
+      type: "APPLY_EXTERNAL_UPDATE",
+      update: {
+        kind: "interaction.upsert",
+        item: polled({
+          id: "ar1",
+          parentId: "r1",
+          body: "fixed",
+          outcome: "addressed",
+          postedAt: "2026-04-30T00:01:00Z",
+        }),
+      },
     });
     expect(viewReplies(s2)["k"][0].agentReplies).toEqual([
       {
@@ -2017,9 +2055,7 @@ describe("MERGE_AGENT_REPLIES", () => {
 
   it("sorts by postedAt ascending after the merge", () => {
     const s1 = withReply(s0, "k");
-    const s2 = reducer(s1, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [
+    const s2 = mergeReplies(s1, [
         polled({
           id: "b",
           parentId: "r1",
@@ -2034,16 +2070,13 @@ describe("MERGE_AGENT_REPLIES", () => {
           outcome: "noted",
           postedAt: "2026-04-30T00:01:00Z",
         }),
-      ],
-    });
+      ]);
     expect(viewReplies(s2)["k"][0].agentReplies!.map((r) => r.id)).toEqual(["a", "b"]);
   });
 
   it("updates existing entries in place (matched by id) and appends new ones", () => {
     const s1 = withReply(s0, "k");
-    const s2 = reducer(s1, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [
+    const s2 = mergeReplies(s1, [
         polled({
           id: "ar1",
           parentId: "r1",
@@ -2051,11 +2084,8 @@ describe("MERGE_AGENT_REPLIES", () => {
           outcome: "noted",
           postedAt: "2026-04-30T00:01:00Z",
         }),
-      ],
-    });
-    const s3 = reducer(s2, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [
+      ]);
+    const s3 = mergeReplies(s2, [
         // Same id with updated body should overwrite.
         polled({
           id: "ar1",
@@ -2071,8 +2101,7 @@ describe("MERGE_AGENT_REPLIES", () => {
           outcome: "addressed",
           postedAt: "2026-04-30T00:02:00Z",
         }),
-      ],
-    });
+      ]);
     const replies = viewReplies(s3)["k"][0].agentReplies!;
     expect(replies).toHaveLength(2);
     expect(replies[0].body).toBe("first (edited)");
@@ -2082,9 +2111,7 @@ describe("MERGE_AGENT_REPLIES", () => {
 
   it("is a no-op when no Interaction matches the polled parentId", () => {
     const s1 = withReply(s0, "k");
-    const s2 = reducer(s1, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [
+    const s2 = mergeReplies(s1, [
         polled({
           id: "ar1",
           parentId: "r_other",
@@ -2092,8 +2119,7 @@ describe("MERGE_AGENT_REPLIES", () => {
           outcome: "noted",
           postedAt: "2026-04-30T00:01:00Z",
         }),
-      ],
-    });
+      ]);
     expect(s2).toBe(s1);
   });
 
@@ -2108,17 +2134,15 @@ describe("MERGE_AGENT_REPLIES", () => {
         postedAt: "2026-04-30T00:01:00Z",
       }),
     ];
-    const s2 = reducer(s1, { type: "MERGE_AGENT_REPLIES", polled: batch });
-    const s3 = reducer(s2, { type: "MERGE_AGENT_REPLIES", polled: batch });
+    const s2 = mergeReplies(s1, batch);
+    const s3 = mergeReplies(s2, batch);
     expect(s3).toBe(s2);
   });
 
   it("groups polled entries across multiple parentIds onto distinct Replies", () => {
     let s = withReply(s0, "k1", "r1");
     s = withReply(s, "k2", "r2");
-    const merged = reducer(s, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [
+    const merged = mergeReplies(s, [
         polled({
           id: "ar_a",
           parentId: "r1",
@@ -2133,8 +2157,7 @@ describe("MERGE_AGENT_REPLIES", () => {
           outcome: "addressed",
           postedAt: "2026-04-30T00:01:00Z",
         }),
-      ],
-    });
+      ]);
     expect(viewReplies(merged)["k1"][0].agentReplies!.map((r) => r.id)).toEqual([
       "ar_a",
     ]);
@@ -2144,13 +2167,13 @@ describe("MERGE_AGENT_REPLIES", () => {
   });
 });
 
-// ── MERGE_AGENT_REPLIES — top-level (anchor-shaped) entries ───────────────
+// ── APPLY_EXTERNAL_UPDATE: top-level (anchor-shaped) entries ──────────────
 // The same action handles agent-started top-level interactions. The reducer
 // resolves (file, lines) against the active changeset to a hunk + lineIdx,
 // then files the Interaction under the matching user:/block: thread key.
 // Unresolvable entries land in `detachedInteractions`.
 
-describe("MERGE_AGENT_REPLIES — top-level entries", () => {
+describe("APPLY_EXTERNAL_UPDATE interaction.upsert — top-level entries", () => {
   function csForTopLevel(): ChangeSet {
     // f1 path = "src/foo.ts" with one hunk covering lines 5-10 (newNo).
     const lines: DiffLine[] = [
@@ -2219,10 +2242,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
 
   it("resolves a single-line top-level entry to the matching user: thread key", () => {
     const s = initialState([csForTopLevel()]);
-    const merged = reducer(s, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [topLevel({ id: "ag_1", file: "src/foo.ts", lines: "7" })],
-    });
+    const merged = mergeReplies(s, [topLevel({ id: "ag_1", file: "src/foo.ts", lines: "7" })]);
     // The thread key carries a freshly-minted id segment — locate it by
     // parsing rather than reconstructing the literal.
     const keys = Object.keys(merged.interactions);
@@ -2239,10 +2259,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
 
   it("resolves a block-shaped top-level entry to the matching block: thread key", () => {
     const s = initialState([csForTopLevel()]);
-    const merged = reducer(s, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [topLevel({ id: "ag_2", file: "src/foo.ts", lines: "6-8" })],
-    });
+    const merged = mergeReplies(s, [topLevel({ id: "ag_2", file: "src/foo.ts", lines: "6-8" })]);
     const keys = Object.keys(merged.interactions);
     expect(keys).toHaveLength(1);
     const key = keys[0];
@@ -2258,10 +2275,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
 
   it("places top-level entries whose file isn't in the diff into detachedInteractions", () => {
     const s = initialState([csForTopLevel()]);
-    const merged = reducer(s, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [topLevel({ id: "ag_3", file: "src/other.ts", lines: "1" })],
-    });
+    const merged = mergeReplies(s, [topLevel({ id: "ag_3", file: "src/other.ts", lines: "1" })]);
     expect(merged.detachedInteractions).toHaveLength(1);
     expect(merged.detachedInteractions[0].interaction.id).toBe("ag_3");
     expect(merged.detachedInteractions[0].interaction.authorRole).toBe("ai");
@@ -2269,10 +2283,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
 
   it("places top-level entries whose line is outside any hunk into detachedInteractions", () => {
     const s = initialState([csForTopLevel()]);
-    const merged = reducer(s, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [topLevel({ id: "ag_4", file: "src/foo.ts", lines: "99" })],
-    });
+    const merged = mergeReplies(s, [topLevel({ id: "ag_4", file: "src/foo.ts", lines: "99" })]);
     expect(merged.detachedInteractions).toHaveLength(1);
     expect(merged.detachedInteractions[0].interaction.id).toBe("ag_4");
   });
@@ -2294,10 +2305,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
 
   it("anchors an unchanged-line agent comment (outside hunks, in full content) to a userFile thread", () => {
     const s = initialState([csWithFullContent()]);
-    const merged = reducer(s, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [topLevel({ id: "ag_fl", file: "src/foo.ts", lines: "2" })],
-    });
+    const merged = mergeReplies(s, [topLevel({ id: "ag_fl", file: "src/foo.ts", lines: "2" })]);
     expect(merged.detachedInteractions).toHaveLength(0);
     const keys = Object.keys(merged.interactions);
     expect(keys).toHaveLength(1);
@@ -2316,20 +2324,14 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
 
   it("still detaches an agent comment whose line is absent from full content", () => {
     const s = initialState([csWithFullContent()]);
-    const merged = reducer(s, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [topLevel({ id: "ag_gone", file: "src/foo.ts", lines: "999" })],
-    });
+    const merged = mergeReplies(s, [topLevel({ id: "ag_gone", file: "src/foo.ts", lines: "999" })]);
     expect(merged.detachedInteractions).toHaveLength(1);
     expect(Object.keys(merged.interactions)).toHaveLength(0);
   });
 
   it("still resolves an in-hunk agent comment to a user: thread when full content exists", () => {
     const s = initialState([csWithFullContent()]);
-    const merged = reducer(s, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [topLevel({ id: "ag_inhunk", file: "src/foo.ts", lines: "7" })],
-    });
+    const merged = mergeReplies(s, [topLevel({ id: "ag_inhunk", file: "src/foo.ts", lines: "7" })]);
     const keys = Object.keys(merged.interactions);
     expect(keys).toHaveLength(1);
     expect(parseReplyKey(keys[0])).toMatchObject({ kind: "user", hunkId: "cs1/f1#h1" });
@@ -2338,16 +2340,16 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
   it("deduplicates detached entries by id across repeated polls", () => {
     const s = initialState([csForTopLevel()]);
     const dup = topLevel({ id: "ag_5", file: "missing.ts", lines: "1" });
-    const s1 = reducer(s, { type: "MERGE_AGENT_REPLIES", polled: [dup] });
-    const s2 = reducer(s1, { type: "MERGE_AGENT_REPLIES", polled: [dup] });
+    const s1 = mergeReplies(s, [dup]);
+    const s2 = mergeReplies(s1, [dup]);
     expect(s2.detachedInteractions).toHaveLength(1);
   });
 
   it("keeps a resolved top-level entry idempotent across repeated polls", () => {
     const s = initialState([csForTopLevel()]);
     const dup = topLevel({ id: "ag_6", file: "src/foo.ts", lines: "7" });
-    const s1 = reducer(s, { type: "MERGE_AGENT_REPLIES", polled: [dup] });
-    const s2 = reducer(s1, { type: "MERGE_AGENT_REPLIES", polled: [dup] });
+    const s1 = mergeReplies(s, [dup]);
+    const s2 = mergeReplies(s1, [dup]);
     const keys = Object.keys(s2.interactions);
     expect(keys).toHaveLength(1);
     expect(s2.interactions[keys[0]]).toHaveLength(1);
@@ -2355,9 +2357,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
 
   it("carries rationale/suggestedFix/confidence onto the merged Interaction", () => {
     const s = initialState([csForTopLevel()]);
-    const merged = reducer(s, {
-      type: "MERGE_AGENT_REPLIES",
-      polled: [
+    const merged = mergeReplies(s, [
         topLevel({
           id: "ag_7",
           file: "src/foo.ts",
@@ -2366,8 +2366,7 @@ describe("MERGE_AGENT_REPLIES — top-level entries", () => {
           suggestedFix: "close(fd)",
           confidence: "high",
         }),
-      ],
-    });
+      ]);
     // The thread key carries a freshly-minted id segment — locate it by
     // discovery rather than reconstructing the literal.
     const keys = Object.keys(merged.interactions);
