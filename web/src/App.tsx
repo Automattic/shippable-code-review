@@ -251,11 +251,11 @@ export default function App() {
     reportStat("review-started", cs.id);
     if (prData) {
       dispatch({
-        type: "MERGE_PR_INTERACTIONS",
+        type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
         changesetId: cs.id,
         prInteractions: prData.prInteractions,
         prDetached: prData.prDetached,
-      });
+      } });
     }
     setCurrentSource(source);
     setRecents(pushRecent(cs, source));

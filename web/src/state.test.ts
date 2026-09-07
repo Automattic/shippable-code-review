@@ -2851,7 +2851,7 @@ describe("charRange invariants under existing actions", () => {
   });
 });
 
-// ── MERGE_PR_OVERLAY ───────────────────────────────────────────────────────
+// ── APPLY_EXTERNAL_UPDATE: changeset.loaded (PR overlay) ───────────────────────────────────────────────────────
 
 const MOCK_PR_SOURCE: PrSource = {
   host: "github.com",
@@ -2885,7 +2885,41 @@ const MOCK_WORKTREE_SOURCE: WorktreeSource = {
   branch: "feat/branch",
 };
 
-describe("MERGE_PR_OVERLAY", () => {
+describe("APPLY_EXTERNAL_UPDATE changeset.loaded — combined overlay + interactions", () => {
+  it("applies the PR overlay and PR interactions in one dispatch", () => {
+    const cs = { ...defaultChangeset(), worktreeSource: MOCK_WORKTREE_SOURCE };
+    const state = initialState([cs]);
+    const next = reducer(state, {
+      type: "APPLY_EXTERNAL_UPDATE",
+      update: {
+        kind: "changeset.loaded",
+        changesetId: "cs1",
+        prSource: MOCK_PR_SOURCE,
+        prConversation: MOCK_PR_CONVERSATION,
+        prInteractions: {
+          k1: [
+            {
+              id: "pr-1",
+              intent: "comment",
+              author: "alice",
+              authorRole: "human",
+              body: "from the PR",
+              createdAt: "2026-04-30T00:00:00Z",
+              external: { source: "pr", htmlUrl: "https://x" },
+            },
+          ],
+        },
+        prDetached: [],
+      },
+    });
+    const merged = next.changesets.find((c) => c.id === "cs1")!;
+    expect(merged.prSource).toEqual(MOCK_PR_SOURCE);
+    expect(merged.prConversation).toEqual(MOCK_PR_CONVERSATION);
+    expect(next.interactions["k1"]?.map((ix) => ix.id)).toEqual(["pr-1"]);
+  });
+});
+
+describe("APPLY_EXTERNAL_UPDATE changeset.loaded — PR overlay", () => {
   function makeWorktreeChangeset(): ChangeSet {
     const cs = defaultChangeset();
     return { ...cs, worktreeSource: MOCK_WORKTREE_SOURCE };
@@ -2895,11 +2929,11 @@ describe("MERGE_PR_OVERLAY", () => {
     const cs = makeWorktreeChangeset();
     const state = initialState([cs]);
     const next = reducer(state, {
-      type: "MERGE_PR_OVERLAY",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "cs1",
       prSource: MOCK_PR_SOURCE,
       prConversation: MOCK_PR_CONVERSATION,
-    });
+    } });
     const nextCs = next.changesets.find((c) => c.id === "cs1")!;
     expect(nextCs.prSource).toEqual(MOCK_PR_SOURCE);
     expect(nextCs.prConversation).toEqual(MOCK_PR_CONVERSATION);
@@ -2909,11 +2943,11 @@ describe("MERGE_PR_OVERLAY", () => {
     const cs = makeWorktreeChangeset();
     const state = initialState([cs]);
     const next = reducer(state, {
-      type: "MERGE_PR_OVERLAY",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "cs1",
       prSource: MOCK_PR_SOURCE,
       prConversation: MOCK_PR_CONVERSATION,
-    });
+    } });
     const nextCs = next.changesets.find((c) => c.id === "cs1")!;
     expect(nextCs.worktreeSource).toEqual(MOCK_WORKTREE_SOURCE);
   });
@@ -2922,11 +2956,11 @@ describe("MERGE_PR_OVERLAY", () => {
     const cs = makeWorktreeChangeset();
     const state = initialState([cs]);
     const next = reducer(state, {
-      type: "MERGE_PR_OVERLAY",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "cs1",
       prSource: MOCK_PR_SOURCE,
       prConversation: MOCK_PR_CONVERSATION,
-    });
+    } });
     const origCs = state.changesets.find((c) => c.id === "cs1")!;
     const nextCs = next.changesets.find((c) => c.id === "cs1")!;
     expect(nextCs.files.length).toBe(origCs.files.length);
@@ -2943,18 +2977,18 @@ describe("MERGE_PR_OVERLAY", () => {
   it("is a no-op for an unknown changesetId", () => {
     const state = initialState([defaultChangeset()]);
     const next = reducer(state, {
-      type: "MERGE_PR_OVERLAY",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "nonexistent",
       prSource: MOCK_PR_SOURCE,
       prConversation: MOCK_PR_CONVERSATION,
-    });
+    } });
     expect(next).toBe(state);
   });
 });
 
-// ── MERGE_PR_REPLIES ───────────────────────────────────────────────────────
+// ── APPLY_EXTERNAL_UPDATE: changeset.loaded (PR interactions) ───────────────────────────────────────────────────────
 
-describe("MERGE_PR_REPLIES", () => {
+describe("APPLY_EXTERNAL_UPDATE changeset.loaded — PR interactions", () => {
   function makePrReply(id: string, body = "external"): UserInteractionLiteral {
     return {
       id,
@@ -2969,11 +3003,11 @@ describe("MERGE_PR_REPLIES", () => {
     const state = initialState([defaultChangeset()]);
     const key = userCommentKey("cs1/f1#h1", 0, "c1");
     const next = reducer(state, {
-      type: "MERGE_PR_INTERACTIONS",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "cs1",
       prInteractions: mkUserInteractionMap({ [key]: [makePrReply("pr-comment:1")] }),
       prDetached: [],
-    });
+    } });
     expect(viewReplies(next)[key]).toHaveLength(1);
     expect(viewReplies(next)[key][0].id).toBe("pr-comment:1");
   });
@@ -2985,11 +3019,11 @@ describe("MERGE_PR_REPLIES", () => {
     const state = initialState([defaultChangeset()]);
     const key = userCommentKey("cs1/f1#h1", 0, "c1");
     const next = reducer(state, {
-      type: "MERGE_PR_INTERACTIONS",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "cs1",
       prInteractions: mkUserInteractionMap({ [key]: [makePrReply("pr-comment:1")] }),
       prDetached: [],
-    });
+    } });
     const [installed] = next.interactions[key];
     expect(installed.anchor).toEqual({
       type: "block",
@@ -3015,11 +3049,11 @@ describe("MERGE_PR_REPLIES", () => {
       interactions: mkUserInteractionMap({ [key]: [userReply] }),
     };
     const next = reducer(state, {
-      type: "MERGE_PR_INTERACTIONS",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "cs1",
       prInteractions: mkUserInteractionMap({ [key]: [makePrReply("pr-comment:1")] }),
       prDetached: [],
-    });
+    } });
     expect(viewReplies(next)[key]).toHaveLength(2);
     expect(viewReplies(next)[key].map((r) => r.id)).toEqual(["u1", "pr-comment:1"]);
   });
@@ -3033,11 +3067,11 @@ describe("MERGE_PR_REPLIES", () => {
       interactions: mkUserInteractionMap({ [key]: [stale] }),
     };
     const next = reducer(state, {
-      type: "MERGE_PR_INTERACTIONS",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "cs1",
       prInteractions: mkUserInteractionMap({ [key]: [makePrReply("pr-comment:NEW")] }),
       prDetached: [],
-    });
+    } });
     expect(viewReplies(next)[key]).toHaveLength(1);
     expect(viewReplies(next)[key][0].id).toBe("pr-comment:NEW");
   });
@@ -3072,11 +3106,11 @@ describe("MERGE_PR_REPLIES", () => {
       threadKey: "pr-detached:NEW",
     };
     const next = reducer(state, {
-      type: "MERGE_PR_INTERACTIONS",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "cs1",
       prInteractions: {},
       prDetached: mkDetachedInteractions([newPrDetached]),
-    });
+    } });
     // User detached preserved, stale PR-detached removed, new PR-detached installed.
     expect(viewDetached(next)).toHaveLength(2);
     const ids = viewDetached(next).map((d) => d.reply.id);

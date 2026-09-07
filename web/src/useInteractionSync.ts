@@ -3,7 +3,7 @@
 // Mechanism: a `dispatch` wrapper. The wrapper sees the *action*, which
 // is what lets it tell a user-authored mutation apart from interactions
 // that merely *appeared* in state — DB fetches (LOAD_CHANGESET), external
-// updates (APPLY_EXTERNAL_UPDATE), PR imports (MERGE_PR_INTERACTIONS)
+// updates (APPLY_EXTERNAL_UPDATE), PR imports (also APPLY_EXTERNAL_UPDATE)
 // must NOT be echoed back to the server. A plain state-diff effect can't
 // make that distinction; the action can.
 //

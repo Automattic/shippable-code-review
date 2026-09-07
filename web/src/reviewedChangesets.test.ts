@@ -130,7 +130,7 @@ describe("reviewedChangesets — Want (W1–W6)", () => {
     s = reducer(s, { type: "TOGGLE_CHANGESET_REVIEWED", changesetId: "cs1" });
     // PR conversation refreshes; worktreeSource unchanged → worktree token wins.
     s = reducer(s, {
-      type: "MERGE_PR_OVERLAY",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "cs1",
       prSource: pr("B0", "H0"),
       prConversation: [
@@ -142,7 +142,7 @@ describe("reviewedChangesets — Want (W1–W6)", () => {
           htmlUrl: "u",
         },
       ],
-    });
+    } });
     const cs2 = s.changesets.find((c) => c.id === "cs1")!;
     expect(isChangesetSignedOff(cs2, s.reviewedChangesets)).toBe(true);
   });
@@ -348,7 +348,7 @@ describe("reviewedChangesets — Don't want (D1–D6)", () => {
     let s = initialState([cs]);
     s = reducer(s, { type: "TOGGLE_CHANGESET_REVIEWED", changesetId: "cs1" });
     s = reducer(s, {
-      type: "MERGE_PR_OVERLAY",
+      type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
       changesetId: "cs1",
       prSource: pr("B", "H"),
       prConversation: [
@@ -360,7 +360,7 @@ describe("reviewedChangesets — Don't want (D1–D6)", () => {
           htmlUrl: "u",
         },
       ],
-    });
+    } });
     const updated = s.changesets.find((c) => c.id === "cs1")!;
     expect(isChangesetSignedOff(updated, s.reviewedChangesets)).toBe(true);
   });

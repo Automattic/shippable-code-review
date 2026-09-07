@@ -639,11 +639,11 @@ function ReviewWorkspaceInner({
         changeset: result.changeSet,
       });
       dispatch({
-        type: "MERGE_PR_INTERACTIONS",
+        type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
         changesetId: result.changeSet.id,
         prInteractions: result.prInteractions,
         prDetached: result.prDetached,
-      });
+      } });
     } catch (e) {
       if (e instanceof GithubFetchError) {
         if (e.discriminator === "github_auth_failed") {
@@ -1392,17 +1392,17 @@ function ReviewWorkspaceInner({
       const result = await loadGithubPr(pillMatch.htmlUrl);
       setPillBusy(false);
       dispatch({
-        type: "MERGE_PR_OVERLAY",
+        type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
         changesetId: cs.id,
         prSource: result.changeSet.prSource!,
         prConversation: result.changeSet.prConversation ?? [],
-      });
+      } });
       dispatch({
-        type: "MERGE_PR_INTERACTIONS",
+        type: "APPLY_EXTERNAL_UPDATE", update: { kind: "changeset.loaded",
         changesetId: cs.id,
         prInteractions: result.prInteractions,
         prDetached: result.prDetached,
-      });
+      } });
     } catch (err) {
       setPillBusy(false);
       if (err instanceof GithubFetchError) {

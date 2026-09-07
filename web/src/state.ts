@@ -63,10 +63,30 @@ import { fromFileRanges, type FileRanges, type Range } from "./readLineRanges";
  * the agent-reply wire item (`postedAt` present) — the shape the
  * agent-post emit sends and GET /api/agent/replies serves.
  */
-export type ExternalUpdate = {
-  kind: "interaction.upsert";
-  item: PolledAgentReply;
-};
+export type ExternalUpdate =
+  | {
+      kind: "interaction.upsert";
+      item: PolledAgentReply;
+    }
+  | {
+      /**
+       * Externally-fetched changeset-level data landing in one place — the
+       * §14 snapshot funnel. Today the PR overlay paths use it: `prSource`
+       * + `prConversation` overlay PR metadata onto the loaded changeset
+       * (diff structure untouched, worktreeSource preserved), and
+       * `prInteractions`/`prDetached` install PR-sourced interactions —
+       * idempotent across refresh: every entry tagged
+       * `external.source === "pr"` is removed before the new ones merge,
+       * so re-fetching the same PR doesn't accumulate duplicates. Either
+       * half may be present alone.
+       */
+      kind: "changeset.loaded";
+      changesetId: string;
+      prSource?: import("./types").PrSource;
+      prConversation?: import("./types").PrConversationItem[];
+      prInteractions?: Record<string, Interaction[]>;
+      prDetached?: DetachedInteraction[];
+    };
 
 export type PolledAgentReply =
   | {
@@ -302,31 +322,6 @@ export type Action =
       hiLineIdx: number;
     }
   | {
-      /**
-       * Overlay PR metadata onto an existing worktree-loaded ChangeSet. The
-       * diff structure (files/hunks) is untouched; only `prSource` and
-       * `prConversation` are set. `worktreeSource` is preserved. PR review
-       * comments arrive separately via MERGE_PR_INTERACTIONS.
-       */
-      type: "MERGE_PR_OVERLAY";
-      changesetId: string;
-      prSource: import("./types").PrSource;
-      prConversation: import("./types").PrConversationItem[];
-    }
-  | {
-      /**
-       * Install PR-sourced interactions and detached entries. Idempotent
-       * across refresh: every existing entry tagged
-       * `external.source === "pr"` is removed before the new entries are
-       * merged in, so re-fetching the same PR doesn't accumulate
-       * duplicates.
-       */
-      type: "MERGE_PR_INTERACTIONS";
-      changesetId: string;
-      prInteractions: Record<string, Interaction[]>;
-      prDetached: DetachedInteraction[];
-    }
-  | {
       // Overlay server-fetched review progress for one loaded changeset,
       // replacing that changeset's readLines / reviewedFiles /
       // reviewedChangesets slices wholesale (the server is the source of
@@ -543,6 +538,8 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
           // so a streamed event and a polled echo of the same post merge
           // to the same state.
           return mergeAgentInteractions(state, [action.update.item]);
+        case "changeset.loaded":
+          return applyChangesetLoaded(state, action.update);
       }
       return state;
     case "SET_EXPAND_LEVEL": {
@@ -695,51 +692,6 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       if (set.size === 0) delete next[action.hunkId];
       else next[action.hunkId] = set;
       return { ...state, readLines: next };
-    }
-    case "MERGE_PR_OVERLAY": {
-      const csIdx = state.changesets.findIndex((c) => c.id === action.changesetId);
-      if (csIdx < 0) return state;
-      const cs = state.changesets[csIdx];
-      const nextCs: ChangeSet = {
-        ...cs,
-        prSource: action.prSource,
-        prConversation: action.prConversation,
-      };
-      const nextChangesets = state.changesets.map((c, i) =>
-        i === csIdx ? nextCs : c,
-      );
-      return { ...state, changesets: nextChangesets };
-    }
-    case "MERGE_PR_INTERACTIONS": {
-      // Strip prior PR-sourced entries first so refresh doesn't duplicate.
-      // Other interactions (user, AI, agent) are preserved
-      // untouched.
-      const cleaned: Record<string, Interaction[]> = {};
-      for (const [key, list] of Object.entries(state.interactions)) {
-        const filtered = list.filter((ix) => ix.external?.source !== "pr");
-        if (filtered.length > 0) cleaned[key] = filtered;
-      }
-      const cleanedDetached = state.detachedInteractions.filter(
-        (d) => d.interaction.external?.source !== "pr",
-      );
-
-      // Merge in the new PR-sourced entries. pr-load.ts builds them with no
-      // anchor or kind — stamp both here, like every other creation path.
-      const prCs =
-        state.changesets.find((c) => c.id === action.changesetId) ?? null;
-      const next: Record<string, Interaction[]> = { ...cleaned };
-      for (const [key, list] of Object.entries(action.prInteractions)) {
-        if (list.length === 0) continue;
-        const stamped = list.map((ix) => stampPosition(ix, key, prCs));
-        next[key] = next[key] ? [...next[key], ...stamped] : stamped;
-      }
-      const nextDetached = [...cleanedDetached, ...action.prDetached];
-
-      return {
-        ...state,
-        interactions: next,
-        detachedInteractions: nextDetached,
-      };
     }
     case "STORE_QUESTIONS": {
       return {
@@ -1389,6 +1341,63 @@ function applyCursor(
     selection,
     readLines: addLine(state.readLines, cursor.hunkId, cursor.lineIdx),
   };
+}
+
+/**
+ * The changeset.loaded half of APPLY_EXTERNAL_UPDATE: externally-fetched
+ * changeset-level data. Overlay first (PR metadata onto the loaded
+ * changeset, diff structure untouched), then interactions (strip prior
+ * `external.source === "pr"` entries so refresh doesn't duplicate; stamp
+ * anchor/kind on the new ones like every other creation path).
+ */
+function applyChangesetLoaded(
+  state: ReviewState,
+  update: Extract<ExternalUpdate, { kind: "changeset.loaded" }>,
+): ReviewState {
+  let next = state;
+
+  if (update.prSource && update.prConversation) {
+    const csIdx = next.changesets.findIndex((c) => c.id === update.changesetId);
+    if (csIdx >= 0) {
+      const cs = next.changesets[csIdx];
+      const nextCs: ChangeSet = {
+        ...cs,
+        prSource: update.prSource,
+        prConversation: update.prConversation,
+      };
+      next = {
+        ...next,
+        changesets: next.changesets.map((c, i) => (i === csIdx ? nextCs : c)),
+      };
+    }
+  }
+
+  if (update.prInteractions) {
+    const cleaned: Record<string, Interaction[]> = {};
+    for (const [key, list] of Object.entries(next.interactions)) {
+      const filtered = list.filter((ix) => ix.external?.source !== "pr");
+      if (filtered.length > 0) cleaned[key] = filtered;
+    }
+    const cleanedDetached = next.detachedInteractions.filter(
+      (d) => d.interaction.external?.source !== "pr",
+    );
+
+    const prCs =
+      next.changesets.find((c) => c.id === update.changesetId) ?? null;
+    const merged: Record<string, Interaction[]> = { ...cleaned };
+    for (const [key, list] of Object.entries(update.prInteractions)) {
+      if (list.length === 0) continue;
+      const stamped = list.map((ix) => stampPosition(ix, key, prCs));
+      merged[key] = merged[key] ? [...merged[key], ...stamped] : stamped;
+    }
+    next = {
+      ...next,
+      interactions: merged,
+      detachedInteractions: [...cleanedDetached, ...(update.prDetached ?? [])],
+    };
+  }
+
+  return next;
 }
 
 /**
