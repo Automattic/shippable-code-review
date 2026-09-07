@@ -24,7 +24,11 @@ import {
 } from "../definitionNav";
 import { maybeSuggest } from "../guide";
 import { usePlan } from "../usePlan";
-import { PlanProvider, useSetActivePlanCs } from "../PlanProvider";
+import {
+  PlanProvider,
+  useApplyPlanStreamEvent,
+  useSetActivePlanCs,
+} from "../PlanProvider";
 import { Sidebar } from "./Sidebar";
 import { DiffView } from "./DiffView";
 import { StatusBar } from "./StatusBar";
@@ -481,9 +485,14 @@ function ReviewWorkspaceInner({
   // server-side — a pasted diff has no row, so its stream would just 404.
   // Runs alongside the polling below until each surface moves over; the
   // reducer's idempotent upserts make the overlap harmless.
+  const applyPlanStreamEvent = useApplyPlanStreamEvent();
   useChangesetStream({
     changesetId: wtPath ? cs.id : null,
     dispatch,
+    onPlanCreated: (plan) =>
+      applyPlanStreamEvent({ kind: "plan.created", plan }),
+    onQueueUpdated: (item) =>
+      applyPlanStreamEvent({ kind: "agent_queue.updated", item }),
   });
 
   // Polling runs while the panel is mounted AND the tab is visible — see

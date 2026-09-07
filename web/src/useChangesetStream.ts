@@ -9,6 +9,7 @@
 import { useEffect, useRef } from "react";
 import { apiUrl } from "./apiUrl";
 import type { Action, PolledAgentReply } from "./state";
+import type { AgentQueueItemWire, ServerPlan } from "./planClient";
 
 /** What the hook needs from EventSource — narrow so tests can fake it. */
 export interface EventSourceLike {
@@ -22,6 +23,11 @@ export interface UseChangesetStreamArgs {
   dispatch: (action: Action) => void;
   /** The server couldn't bridge the reconnect gap — refetch the snapshot. */
   onResync?: () => void;
+  /** A plan generation landed (rule or ai) — PlanProvider consumes this. */
+  onPlanCreated?: (plan: ServerPlan) => void;
+  /** A queue row appeared or transitioned — one callback for created and
+   *  updated; consumers discriminate on `status`. */
+  onQueueUpdated?: (item: AgentQueueItemWire) => void;
   /** Test seam; defaults to the platform EventSource. */
   factory?: (url: string) => EventSourceLike;
 }
@@ -30,18 +36,24 @@ export function useChangesetStream({
   changesetId,
   dispatch,
   onResync,
+  onPlanCreated,
+  onQueueUpdated,
   factory,
 }: UseChangesetStreamArgs): void {
   // Latest callbacks in refs so a new closure identity doesn't tear the
   // stream down and back up on every render.
   const dispatchRef = useRef(dispatch);
   const onResyncRef = useRef(onResync);
+  const onPlanCreatedRef = useRef(onPlanCreated);
+  const onQueueUpdatedRef = useRef(onQueueUpdated);
   const factoryRef = useRef(factory);
   useEffect(() => {
     dispatchRef.current = dispatch;
     onResyncRef.current = onResync;
+    onPlanCreatedRef.current = onPlanCreated;
+    onQueueUpdatedRef.current = onQueueUpdated;
     factoryRef.current = factory;
-  }, [dispatch, onResync, factory]);
+  }, [dispatch, onResync, onPlanCreated, onQueueUpdated, factory]);
 
   useEffect(() => {
     if (!changesetId) return;
@@ -74,6 +86,18 @@ export function useChangesetStream({
           },
         });
       });
+
+      source.addEventListener("plan.created", (e) => {
+        onPlanCreatedRef.current?.(JSON.parse(e.data as string) as ServerPlan);
+      });
+
+      const queueListener = (e: MessageEvent) => {
+        onQueueUpdatedRef.current?.(
+          JSON.parse(e.data as string) as AgentQueueItemWire,
+        );
+      };
+      source.addEventListener("agent_queue.created", queueListener);
+      source.addEventListener("agent_queue.updated", queueListener);
 
       source.addEventListener("resync", () => {
         onResyncRef.current?.();

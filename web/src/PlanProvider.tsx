@@ -13,8 +13,16 @@ import {
   fetchLatestPlan,
   queueAgentJob,
   serverPlanToReviewPlan,
+  type AgentQueueItemWire,
+  type ServerPlan,
 } from "./planClient";
 import type { ChangeSet, Question, ReviewPlan } from "./types";
+
+/** The stream events the plan surface consumes, handed in by the
+ *  workspace's useChangesetStream via useApplyPlanStreamEvent. */
+export type PlanStreamEvent =
+  | { kind: "plan.created"; plan: ServerPlan }
+  | { kind: "agent_queue.updated"; item: AgentQueueItemWire };
 
 export type PlanStatus = "idle" | "loading" | "ready" | "fallback";
 
@@ -37,6 +45,7 @@ interface PlanContextValue {
   trigger(cs: ChangeSet): void;
   regenerate(cs: ChangeSet): void;
   setActive(cs: ChangeSet | null, worktreePath?: string | null): void;
+  applyStreamEvent(event: PlanStreamEvent): void;
 }
 
 const PlanContext = createContext<PlanContextValue | null>(null);
@@ -51,23 +60,18 @@ function cacheKey(cs: ChangeSet): string {
   return `${cs.id}|${files}|${commits}`;
 }
 
-/** How the queued-job poll paces itself: every POLL_MS, at most MAX_POLLS
- *  (~90s). MCP is request/response — the agent buffers and posts atomically
- *  (§7, "no streaming") — so arrival is a single flip the poll watches for.
- *  SSE (step 8) replaces the poll with an event. */
-const POLL_MS = 2500;
-const MAX_POLLS = 36;
-
-/** Plan cache + job coordinator (step 7: AI via MCP). Reads come from the
- *  server's plans table — the rule floor is written at ingest, AI
- *  generations arrive through the agent queue — and regenerate queues a
- *  `plan` job instead of calling a model from the server. One provider
- *  wraps the workspace; the overlay and the file sidebar both consume from
- *  here so plans survive overlay open/close.
+/** Plan cache + job coordinator (step 7: AI via MCP; step 8: SSE). Reads
+ *  come from the server's plans table — the rule floor is written at
+ *  ingest, AI generations arrive through the agent queue — and regenerate
+ *  queues a `plan` job instead of calling a model from the server. One
+ *  provider wraps the workspace; the overlay and the file sidebar both
+ *  consume from here so plans survive overlay open/close.
  *
  *  Cache is in-session (a plain Map in state, dropped on reload). An auto
- *  fetch is one GET and lands into the cache; a regenerate polls for the
- *  posted plan and is cancelled if the user switches changesets. */
+ *  fetch is one GET and lands into the cache; a regenerate queues the job
+ *  and then waits on stream events — `plan.created` flips it ready, a
+ *  failed plan job surfaces its error, and there is deliberately no
+ *  timeout: the old 90s poll cap called a slow agent "no plan arrived". */
 export function PlanProvider({ children }: { children: ReactNode }) {
   const [entries, setEntries] = useState<Map<string, CacheEntry>>(
     () => new Map(),
@@ -82,10 +86,14 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   // queue, and the UI disables the button.
   const channelRef = useRef<string | null>(null);
   const activeKeyRef = useRef<string | null>(null);
-  // In-flight regenerate poll; `cancelled` is flipped by a CS switch.
-  const regenerateRef = useRef<{ key: string; cancelled: boolean } | null>(
-    null,
-  );
+  const activeCsIdRef = useRef<string | null>(null);
+  // In-flight regenerate wait. Holds the pre-regenerate entry so a
+  // changeset switch mid-wait can restore it instead of leaving a
+  // perpetual "loading" behind.
+  const regenerateRef = useRef<{
+    key: string;
+    previous: CacheEntry | undefined;
+  } | null>(null);
 
   const writeEntry = useCallback((key: string, entry: CacheEntry) => {
     setEntries((prev) => {
@@ -135,9 +143,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       const key = cacheKey(cs);
       const channel = channelRef.current;
       const previous = entries.get(key);
-      if (regenerateRef.current?.key === key) {
-        regenerateRef.current.cancelled = true;
-      }
       if (!channel) {
         writeEntry(key, {
           status: "fallback",
@@ -148,51 +153,19 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         });
         return;
       }
-      const token = { key, cancelled: false };
-      regenerateRef.current = token;
+      regenerateRef.current = { key, previous };
       writeEntry(key, {
         status: "loading",
         plan: previous?.plan,
         questions: previous?.questions ?? [],
       });
-
-      const sleep = (ms: number) =>
-        new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-      (async () => {
-        const baseline = (await fetchLatestPlan(cs.id).catch(() => null))
-          ?.createdAt;
-        await queueAgentJob("plan", cs.id, channel);
-        for (let i = 0; i < MAX_POLLS; i++) {
-          await sleep(POLL_MS);
-          if (token.cancelled) return;
-          const latest = await fetchLatestPlan(cs.id).catch(() => null);
-          if (
-            latest &&
-            latest.source === "ai" &&
-            (!baseline || latest.createdAt > baseline)
-          ) {
-            writeEntry(key, {
-              status: "ready",
-              plan: serverPlanToReviewPlan(latest),
-              questions: [],
-            });
-            return;
-          }
-        }
-        if (token.cancelled) return;
-        writeEntry(key, {
-          status: "fallback",
-          plan: previous?.plan,
-          questions: previous?.questions ?? [],
-          error:
-            "No AI plan arrived — is an agent still watching this worktree?",
-        });
-      })().catch((err: unknown) => {
-        if (token.cancelled) {
-          restoreOrClear(key, previous);
-          return;
-        }
+      // Queue and stop — arrival rides the stream: `plan.created` flips
+      // this entry ready, a failed job surfaces its error, and a claim
+      // event is the "agent working" signal. Only the queueing itself can
+      // fail from here.
+      queueAgentJob("plan", cs.id, channel).catch((err: unknown) => {
+        if (regenerateRef.current?.key !== key) return;
+        regenerateRef.current = null;
         const message = err instanceof Error ? err.message : String(err);
         writeEntry(key, {
           status: "fallback",
@@ -202,20 +175,63 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         });
       });
     },
-    [entries, writeEntry, restoreOrClear],
+    [entries, writeEntry],
   );
 
   const setActive = useCallback(
     (cs: ChangeSet | null, worktreePath?: string | null) => {
       const key = cs ? cacheKey(cs) : null;
       activeKeyRef.current = key;
+      activeCsIdRef.current = cs?.id ?? null;
       channelRef.current = worktreePath ?? null;
       if (regenerateRef.current && regenerateRef.current.key !== key) {
-        regenerateRef.current.cancelled = true;
+        // The stream follows the active changeset, so the event that
+        // would settle this wait can no longer arrive — put the entry
+        // back the way regenerate found it.
+        restoreOrClear(regenerateRef.current.key, regenerateRef.current.previous);
         regenerateRef.current = null;
       }
     },
-    [],
+    [restoreOrClear],
+  );
+
+  const applyStreamEvent = useCallback(
+    (event: PlanStreamEvent) => {
+      if (event.kind === "plan.created") {
+        // The rule floor re-lands on every ingest; only ai generations
+        // replace the rendered plan. The stream is scoped to the active
+        // changeset, but the id check keeps a late event from a previous
+        // subscription from landing on the wrong cache entry.
+        if (event.plan.source !== "ai") return;
+        if (event.plan.changesetId !== activeCsIdRef.current) return;
+        const key = activeKeyRef.current;
+        if (!key) return;
+        if (regenerateRef.current?.key === key) regenerateRef.current = null;
+        writeEntry(key, {
+          status: "ready",
+          plan: serverPlanToReviewPlan(event.plan),
+          questions: [],
+        });
+        return;
+      }
+      // agent_queue.updated: only a failed plan job for the active
+      // changeset settles the wait — claims and completions of other job
+      // types belong to the queue-feedback surface.
+      const item = event.item;
+      if (item.requestType !== "plan" || item.status !== "failed") return;
+      if (item.changesetId !== activeCsIdRef.current) return;
+      const key = activeKeyRef.current;
+      if (!key) return;
+      const previous = regenerateRef.current?.previous;
+      if (regenerateRef.current?.key === key) regenerateRef.current = null;
+      writeEntry(key, {
+        status: "fallback",
+        plan: previous?.plan,
+        questions: previous?.questions ?? [],
+        error: item.errorMsg ?? "The plan job failed.",
+      });
+    },
+    [writeEntry],
   );
 
   const get = useCallback(
@@ -238,8 +254,8 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   // Context value rebuilds on every entries change. That's the point — every
   // consumer of get(cs) needs to re-render when the cache flips.
   const value: PlanContextValue = useMemo(
-    () => ({ get, trigger, regenerate, setActive }),
-    [get, trigger, regenerate, setActive],
+    () => ({ get, trigger, regenerate, setActive, applyStreamEvent }),
+    [get, trigger, regenerate, setActive, applyStreamEvent],
   );
 
   return (
@@ -275,4 +291,12 @@ export function useSetActivePlanCs(): (
   const ctx = useContext(PlanContext);
   if (!ctx) throw new Error("useSetActivePlanCs: missing PlanProvider");
   return ctx.setActive;
+}
+
+/** The workspace's stream handler: feeds plan.created and queue
+ *  transitions from useChangesetStream into the plan cache. */
+export function useApplyPlanStreamEvent(): (event: PlanStreamEvent) => void {
+  const ctx = useContext(PlanContext);
+  if (!ctx) throw new Error("useApplyPlanStreamEvent: missing PlanProvider");
+  return ctx.applyStreamEvent;
 }

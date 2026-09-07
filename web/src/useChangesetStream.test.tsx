@@ -54,17 +54,21 @@ function harness(changesetId: string | null = "cs-1") {
   FakeEventSource.instances = [];
   const dispatched: Action[] = [];
   const onResync = vi.fn();
+  const onPlanCreated = vi.fn();
+  const onQueueUpdated = vi.fn();
   const hook = renderHook(
     ({ id }: { id: string | null }) =>
       useChangesetStream({
         changesetId: id,
         dispatch: (a) => dispatched.push(a),
         onResync,
+        onPlanCreated,
+        onQueueUpdated,
         factory: (url) => new FakeEventSource(url),
       }),
     { initialProps: { id: changesetId } },
   );
-  return { hook, dispatched, onResync };
+  return { hook, dispatched, onResync, onPlanCreated, onQueueUpdated };
 }
 
 async function flush(): Promise<void> {
@@ -114,6 +118,45 @@ describe("useChangesetStream", () => {
       });
     });
     expect(dispatched).toEqual([]);
+  });
+
+  it("hands plan.created to onPlanCreated with the parsed plan", async () => {
+    const { onPlanCreated } = harness();
+    await flush();
+    const plan = {
+      id: "p-1",
+      changesetId: "cs-1",
+      source: "ai",
+      headline: "Six slots appear",
+      structure: { files: [], symbols: [] },
+      claims: [],
+      entryPoints: [],
+      generatedBy: null,
+      createdAt: "2026-09-04T00:00:00.000Z",
+    };
+    act(() => {
+      FakeEventSource.instances[0].push("plan.created", plan);
+    });
+    expect(onPlanCreated).toHaveBeenCalledWith(plan);
+  });
+
+  it("hands queue transitions to onQueueUpdated — created and updated alike", async () => {
+    const { onQueueUpdated } = harness();
+    await flush();
+    const pending = { id: "q-1", requestType: "plan", status: "pending" };
+    const claimed = { id: "q-1", requestType: "plan", status: "in_progress" };
+    act(() => {
+      FakeEventSource.instances[0].push("agent_queue.created", pending);
+      FakeEventSource.instances[0].push("agent_queue.updated", claimed);
+    });
+    expect(onQueueUpdated).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining(pending),
+    );
+    expect(onQueueUpdated).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining(claimed),
+    );
   });
 
   it("invokes onResync when the server signals the gap can't be bridged", async () => {

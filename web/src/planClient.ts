@@ -38,6 +38,23 @@ export function serverPlanToReviewPlan(p: ServerPlan): ReviewPlan {
   };
 }
 
+/** Mirror of the server's AgentQueueItem — the wire shape queue rows ride
+ *  in `agent_queue.created` / `agent_queue.updated` stream events. */
+export interface AgentQueueItemWire {
+  id: string;
+  requestType: "plan" | "review" | "interaction" | "prompt";
+  channelPath: string;
+  changesetId: string | null;
+  status: "pending" | "in_progress" | "done" | "failed";
+  requestedAt: string;
+  requestedBy: string | null;
+  claimedAt: string | null;
+  claimedBy: string | null;
+  completedAt: string | null;
+  resultId: string | null;
+  errorMsg: string | null;
+}
+
 /** Queues a user-initiated plan/review job. Throws with the server's
  *  message when it refuses (e.g. no agent watching the channel). */
 export async function queueAgentJob(
