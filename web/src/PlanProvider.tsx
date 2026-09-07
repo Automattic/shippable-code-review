@@ -50,6 +50,7 @@ interface PlanContextValue {
   regenerate(cs: ChangeSet): void;
   setActive(cs: ChangeSet | null, worktreePath?: string | null): void;
   applyStreamEvent(event: PlanStreamEvent): void;
+  refetch(cs: ChangeSet): void;
 }
 
 const PlanContext = createContext<PlanContextValue | null>(null);
@@ -182,6 +183,28 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     [entries, writeEntry],
   );
 
+  // Resync recovery: the stream couldn't bridge a gap (typically a server
+  // restart), so any plan.created we missed is only in the DB. Same read
+  // as trigger, minus the once-per-session gate.
+  const refetch = useCallback(
+    (cs: ChangeSet) => {
+      const key = cacheKey(cs);
+      fetchLatestPlan(cs.id)
+        .then((server) => {
+          if (!server || server.source !== "ai") return;
+          writeEntry(key, {
+            status: "ready",
+            plan: serverPlanToReviewPlan(server),
+            questions: [],
+          });
+        })
+        .catch(() => {
+          // The stream will resync again, or the user regenerates.
+        });
+    },
+    [writeEntry],
+  );
+
   const setActive = useCallback(
     (cs: ChangeSet | null, worktreePath?: string | null) => {
       const key = cs ? cacheKey(cs) : null;
@@ -272,8 +295,8 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   // Context value rebuilds on every entries change. That's the point — every
   // consumer of get(cs) needs to re-render when the cache flips.
   const value: PlanContextValue = useMemo(
-    () => ({ get, trigger, regenerate, setActive, applyStreamEvent }),
-    [get, trigger, regenerate, setActive, applyStreamEvent],
+    () => ({ get, trigger, regenerate, setActive, applyStreamEvent, refetch }),
+    [get, trigger, regenerate, setActive, applyStreamEvent, refetch],
   );
 
   return (
@@ -317,4 +340,12 @@ export function useApplyPlanStreamEvent(): (event: PlanStreamEvent) => void {
   const ctx = useContext(PlanContext);
   if (!ctx) throw new Error("useApplyPlanStreamEvent: missing PlanProvider");
   return ctx.applyStreamEvent;
+}
+
+/** Resync recovery: force a server read for `cs`, bypassing trigger's
+ *  once-per-session gate. */
+export function useRefetchPlan(): (cs: ChangeSet) => void {
+  const ctx = useContext(PlanContext);
+  if (!ctx) throw new Error("useRefetchPlan: missing PlanProvider");
+  return ctx.refetch;
 }

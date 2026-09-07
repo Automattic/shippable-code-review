@@ -23,10 +23,11 @@ import {
   PlanProvider,
   useApplyPlanStreamEvent,
   usePlanState,
+  useRefetchPlan,
   useRegeneratePlan,
   useSetActivePlanCs,
 } from "./PlanProvider";
-import { queueAgentJob, type ServerPlan } from "./planClient";
+import { fetchLatestPlan, queueAgentJob, type ServerPlan } from "./planClient";
 import type { ChangeSet } from "./types";
 
 const CS = { id: "cs-1", files: [], commits: [] } as unknown as ChangeSet;
@@ -57,6 +58,7 @@ function harness() {
       apply: useApplyPlanStreamEvent(),
       regenerate: useRegeneratePlan(),
       setActive: useSetActivePlanCs(),
+      refetch: useRefetchPlan(),
     }),
     { wrapper },
   );
@@ -169,6 +171,21 @@ describe("PlanProvider stream events", () => {
     );
     expect(h.result.current.state.status).toBe("ready");
     expect(h.result.current.state.working).toBeFalsy();
+  });
+
+  it("refetch bypasses the once-per-session gate and lands the server's latest ai plan", async () => {
+    const h = harness();
+    act(() => h.result.current.setActive(CS, "/wt/a"));
+    vi.mocked(fetchLatestPlan).mockResolvedValue(
+      aiPlan({ headline: "Landed while the stream was down" }),
+    );
+    await act(async () => {
+      h.result.current.refetch(CS);
+    });
+    expect(h.result.current.state.status).toBe("ready");
+    expect(h.result.current.state.plan.headline).toBe(
+      "Landed while the stream was down",
+    );
   });
 
   it("switching the active changeset mid-regenerate restores the previous entry", () => {

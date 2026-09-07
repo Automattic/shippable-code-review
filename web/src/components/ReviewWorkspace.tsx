@@ -27,6 +27,7 @@ import { usePlan } from "../usePlan";
 import {
   PlanProvider,
   useApplyPlanStreamEvent,
+  useRefetchPlan,
   useSetActivePlanCs,
 } from "../PlanProvider";
 import { Sidebar } from "./Sidebar";
@@ -511,9 +512,19 @@ function ReviewWorkspaceInner({
   // and reconnect gaps, and the reducer's idempotent upserts make the
   // overlap harmless.
   const applyPlanStreamEvent = useApplyPlanStreamEvent();
+  const refetchPlan = useRefetchPlan();
   useChangesetStream({
     changesetId: wtPath ? cs.id : null,
     dispatch,
+    onResync: () => {
+      // The server couldn't bridge the gap (usually a restart): refetch
+      // the snapshots the stream would have kept current. The review-job
+      // chip clears — an in-flight job's next transition restores what
+      // still matters.
+      refreshDelivered();
+      refetchPlan(cs);
+      setReviewJob(null);
+    },
     onPlanCreated: (plan) =>
       applyPlanStreamEvent({ kind: "plan.created", plan }),
     onQueueUpdated: (item) => {
