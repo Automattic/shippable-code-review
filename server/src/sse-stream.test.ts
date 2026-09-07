@@ -3,6 +3,7 @@ import { startTestServer, type TestServer } from "./test-helpers.ts";
 import { insertChangeset } from "./db/changeset-store.ts";
 import {
   emit,
+  emitToChannelPath,
   resetForTests as resetBus,
   subscriberCountForTests,
 } from "./sse.ts";
@@ -145,6 +146,16 @@ describe("GET /api/changesets/:id/stream", () => {
     const s = openStream(streamUrl, "1");
     await until(() => s.frames.length === 1, "the resync frame");
     expect(s.frames[0]).toEqual({ id: "300", event: "resync", data: {} });
+    s.close();
+  });
+
+  it("binds the changeset to its worktree at subscribe, so channel-scoped emits arrive", async () => {
+    const s = openStream(streamUrl);
+    await until(() => s.comments.length > 0, "stream open");
+    emitToChannelPath("/tmp/wt", "presence.changed", { watching: true });
+    await until(() => s.frames.length === 1, "the presence frame");
+    expect(s.frames[0].event).toBe("presence.changed");
+    expect(s.frames[0].data).toEqual({ watching: true });
     s.close();
   });
 

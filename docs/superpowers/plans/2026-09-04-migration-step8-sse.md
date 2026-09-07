@@ -76,6 +76,16 @@ consumer uses); `presence.changed` is added (§4.3 has no presence event,
 but the watching flag currently rides the delivered poll — without it a
 poll survives); `capability.changed` deferred to step 9.
 
+Recorded at commit 2: `interaction.upsert` carries whichever wire shape
+the client already consumes for that row's fetch path — the stored
+interaction (GET /api/interactions rows) for reviewer-side writes, the
+agent-reply wire item (GET /api/agent/replies rows, `postedAt` present)
+for agent posts. The reducer discriminates the same way its two merge
+paths do today; unifying the shapes is a candidate cleanup, not step-8
+scope. Channel-path-routed events (agent posts, presence) reach only
+changesets whose stream has bound the worktree path this server run —
+anything earlier is covered by the snapshot fetch on changeset load.
+
 ## Inputs / outputs + edge cases
 
 - **Subscribe:** `GET /api/changesets/:id/stream` → `text/event-stream`.

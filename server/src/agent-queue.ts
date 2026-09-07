@@ -9,6 +9,7 @@ import {
 import { listCompletedInteractions } from "./db/queue-store.ts";
 import { latestPlanForChangeset } from "./db/plan-store.ts";
 import { resetForTests as resetDb } from "./db/index.ts";
+import { emitToChannelPath } from "./sse.ts";
 
 /**
  * Mint a fresh agent-authored interaction id. `a-` prefix mirrors the
@@ -335,18 +336,32 @@ export function postReply(
   },
 ): string {
   const id = newAgentInteractionId();
+  const createdAt = nextCreatedAt();
+  const author = payload.agentLabel ?? "agent";
   postAgentInteraction({
     id,
     worktreePath,
     threadKey: null,
     target: "reply",
     intent: payload.intent,
-    author: payload.agentLabel ?? "agent",
+    author,
     body: payload.body,
-    createdAt: nextCreatedAt(),
+    createdAt,
     payload: { parentId: payload.parentId },
     authorId: payload.authorId,
   });
+  // Same wire shape listReplies serves, so the client's one merge path
+  // handles polled and streamed arrivals alike.
+  emitToChannelPath(worktreePath, "interaction.upsert", {
+    id,
+    parentId: payload.parentId,
+    body: payload.body,
+    intent: payload.intent,
+    author,
+    authorRole: "ai",
+    target: "reply",
+    postedAt: createdAt,
+  } satisfies AgentReplyWireItem);
   return id;
 }
 
@@ -378,18 +393,35 @@ export function postTopLevel(
   if (payload.rationale !== undefined) bag.rationale = payload.rationale;
   if (payload.suggestedFix !== undefined) bag.suggestedFix = payload.suggestedFix;
   if (payload.confidence !== undefined) bag.confidence = payload.confidence;
+  const createdAt = nextCreatedAt();
+  const author = payload.agentLabel ?? "agent";
   postAgentInteraction({
     id,
     worktreePath,
     threadKey: null,
     target: payload.target,
     intent: payload.intent,
-    author: payload.agentLabel ?? "agent",
+    author,
     body: payload.body,
-    createdAt: nextCreatedAt(),
+    createdAt,
     payload: bag,
     authorId: payload.authorId,
   });
+  const wire: Extract<AgentReplyWireItem, { target: "line" | "block" }> = {
+    id,
+    file: payload.file,
+    lines: payload.lines,
+    body: payload.body,
+    intent: payload.intent,
+    author,
+    authorRole: "ai",
+    target: payload.target,
+    postedAt: createdAt,
+  };
+  if (payload.rationale !== undefined) wire.rationale = payload.rationale;
+  if (payload.suggestedFix !== undefined) wire.suggestedFix = payload.suggestedFix;
+  if (payload.confidence !== undefined) wire.confidence = payload.confidence;
+  emitToChannelPath(worktreePath, "interaction.upsert", wire);
   return id;
 }
 
@@ -480,6 +512,8 @@ export function resetForTests(): void {
   resetDb();
   lastPostedMs = 0;
   watchPolls.clear();
+  for (const timer of watchExpiryTimers.values()) clearTimeout(timer);
+  watchExpiryTimers.clear();
 }
 
 // ─── Watch marker ────────────────────────────────────────────────────────────
@@ -498,9 +532,28 @@ export const WATCH_TTL_MS = 90_000;
 // restart legitimately means nothing is watching anymore.
 const watchPolls = new Map<string, number>();
 
+// One expiry timer per worktree (step 8): when the TTL lapses without a
+// refresh, the watching:false flip is pushed instead of waiting to be
+// polled. Unref'd so a pending timer never holds the process open.
+const watchExpiryTimers = new Map<string, NodeJS.Timeout>();
+
 /** Stamp a watch poll for `worktreePath` — called when a pull carries `watch: true`. */
 export function markWatchPoll(worktreePath: string): void {
+  const wasWatching = isWatching(worktreePath);
   watchPolls.set(worktreePath, Date.now());
+  if (!wasWatching) {
+    emitToChannelPath(worktreePath, "presence.changed", { watching: true });
+  }
+  const pending = watchExpiryTimers.get(worktreePath);
+  if (pending) clearTimeout(pending);
+  const timer = setTimeout(() => {
+    watchExpiryTimers.delete(worktreePath);
+    if (!isWatching(worktreePath)) {
+      emitToChannelPath(worktreePath, "presence.changed", { watching: false });
+    }
+  }, WATCH_TTL_MS);
+  timer.unref?.();
+  watchExpiryTimers.set(worktreePath, timer);
 }
 
 /** True when `worktreePath` was watch-polled within the last `WATCH_TTL_MS`. */

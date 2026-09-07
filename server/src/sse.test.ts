@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { emit, subscribe, resetForTests, type BusEvent } from "./sse.ts";
+import {
+  bindChannelPath,
+  emit,
+  emitToChannelPath,
+  subscribe,
+  resetForTests,
+  type BusEvent,
+} from "./sse.ts";
 
 // The per-changeset event bus behind GET /api/changesets/:id/stream. Pure
 // in-memory: subscriber registry + bounded replay ring. The HTTP endpoint
@@ -128,5 +135,45 @@ describe("Last-Event-Id replay", () => {
     emit("cs-1", "x", {});
     emit("cs-1", "x", {});
     expect(subscribe("cs-1", collector().listener, 99).latestId).toBe(2);
+  });
+});
+
+describe("channel-path routing", () => {
+  // Agent-channel writes (posts, presence) know a worktree path, not a
+  // changeset id. The stream endpoint binds each subscribed changeset to its
+  // worktree at subscribe time; emitToChannelPath fans out over the bound
+  // changesets.
+
+  it("routes a channel-path emit to every changeset bound to that path", () => {
+    const a = collector();
+    const b = collector();
+    subscribe("cs-1", a.listener);
+    subscribe("cs-2", b.listener);
+    bindChannelPath("cs-1", "/wt/one");
+    bindChannelPath("cs-2", "/wt/one");
+    emitToChannelPath("/wt/one", "presence.changed", { watching: true });
+    expect(a.events.map((e) => e.event)).toEqual(["presence.changed"]);
+    expect(b.events.map((e) => e.event)).toEqual(["presence.changed"]);
+  });
+
+  it("does not route to changesets bound to a different path, or to unbound ones", () => {
+    const other = collector();
+    const unbound = collector();
+    subscribe("cs-other", other.listener);
+    subscribe("cs-unbound", unbound.listener);
+    bindChannelPath("cs-other", "/wt/two");
+    emitToChannelPath("/wt/one", "presence.changed", { watching: true });
+    expect(other.events).toEqual([]);
+    expect(unbound.events).toEqual([]);
+  });
+
+  it("appends channel-path events to each bound changeset's ring for replay", () => {
+    bindChannelPath("cs-1", "/wt/one");
+    emit("cs-1", "x", {});
+    emitToChannelPath("/wt/one", "interaction.upsert", { id: "a-1" });
+    const sub = subscribe("cs-1", collector().listener, 1);
+    expect(sub.replay).toEqual([
+      { id: 2, event: "interaction.upsert", data: { id: "a-1" } },
+    ]);
   });
 });

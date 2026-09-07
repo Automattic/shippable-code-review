@@ -28,6 +28,10 @@ interface Channel {
   nextId: number;
   ring: BusEvent[];
   listeners: Set<(e: BusEvent) => void>;
+  /** The changeset's worktree path, resolved by the stream endpoint at
+   *  subscribe time. Routes channel-scoped emits (agent posts, presence)
+   *  that know a worktree path but not a changeset id. */
+  channelPath?: string;
 }
 
 const channels = new Map<string, Channel>();
@@ -54,6 +58,24 @@ export function emit(changesetId: string, event: string, data: unknown): void {
       // socket can't take emits down for everyone else.
       ch.listeners.delete(listener);
     }
+  }
+}
+
+/** Bind a changeset to its worktree path so channel-scoped emits reach it.
+ *  Events written to a path before any binding exists are not delivered —
+ *  the client's snapshot fetch on changeset load covers that window. */
+export function bindChannelPath(changesetId: string, channelPath: string): void {
+  channelFor(changesetId).channelPath = channelPath;
+}
+
+/** Emit into every changeset currently bound to `channelPath`. */
+export function emitToChannelPath(
+  channelPath: string,
+  event: string,
+  data: unknown,
+): void {
+  for (const [changesetId, ch] of channels) {
+    if (ch.channelPath === channelPath) emit(changesetId, event, data);
   }
 }
 

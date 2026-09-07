@@ -15,6 +15,7 @@ import {
   type Range,
 } from "./db/progress-store.ts";
 import { getPrefs, setPref } from "./db/prefs-store.ts";
+import { emit } from "./sse.ts";
 
 const MAX_ID_LENGTH = 200;
 const MAX_PATH_LENGTH = 1024;
@@ -277,7 +278,13 @@ export async function handleProgressFileSignOff(
     return;
   }
 
-  setFileSignOff(userId, changesetId.value, path.value, signedOff.value);
+  const now = new Date().toISOString();
+  setFileSignOff(userId, changesetId.value, path.value, signedOff.value, now);
+  emit(changesetId.value, "sign_off.changed", {
+    userId,
+    file: path.value,
+    signedAt: signedOff.value ? now : null,
+  });
   writeJson(res, origin, 200, { ok: true });
 }
 
@@ -313,7 +320,18 @@ export async function handleProgressChangesetSignOff(
     return;
   }
 
-  setChangesetSignOff(userId, changesetId.value, reviewToken.value, signedOff.value);
+  const now = new Date().toISOString();
+  setChangesetSignOff(
+    userId,
+    changesetId.value,
+    reviewToken.value,
+    signedOff.value,
+    now,
+  );
+  emit(changesetId.value, "changeset_sign_off.changed", {
+    userId,
+    signedAt: signedOff.value ? now : null,
+  });
   writeJson(res, origin, 200, { ok: true });
 }
 

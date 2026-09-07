@@ -73,7 +73,11 @@ import { assertGitDir } from "./worktree-validation.ts";
 import type { ChangeSet } from "../../web/src/types.ts";
 import { deriveChangesetId, persistIngestedChangeset } from "./changeset-ingest.ts";
 import { getChangeset } from "./db/changeset-store.ts";
-import { subscribe as sseSubscribe, type BusEvent } from "./sse.ts";
+import {
+  bindChannelPath,
+  subscribe as sseSubscribe,
+  type BusEvent,
+} from "./sse.ts";
 import type { DefinitionRequest } from "../../web/src/definitionTypes.ts";
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -1258,11 +1262,19 @@ function handleChangesetStream(
   origin: string | null,
   changesetId: string,
 ) {
-  if (!getChangeset(changesetId)) {
+  const cs = getChangeset(changesetId);
+  if (!cs) {
     writeCorsHeaders(res, origin);
     res.writeHead(404, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: "unknown changeset" }));
     return;
+  }
+  // Channel-scoped emits (agent posts, presence) know a worktree path, not
+  // a changeset id; the binding made here is what routes them onto this
+  // stream (§ presence scope in the step-8 plan).
+  const workdir = cs.source.workdir;
+  if (typeof workdir === "string" && workdir.length > 0) {
+    bindChannelPath(changesetId, workdir);
   }
   writeCorsHeaders(res, origin);
   res.writeHead(200, {

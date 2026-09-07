@@ -1,4 +1,5 @@
 import { getDb } from "./index.ts";
+import { emit } from "../sse.ts";
 
 // Data-access layer for the `plans` table (v13) — plan-as-a-document,
 // v1-architecture §7. Append-only: each generation inserts a new row and
@@ -52,6 +53,17 @@ export function insertPlan(opts: {
   createdAt?: string;
 }): string {
   const id = newPlanId();
+  const plan: StoredPlan = {
+    id,
+    changesetId: opts.changesetId,
+    source: opts.source,
+    headline: opts.headline,
+    structure: opts.structure,
+    claims: opts.claims,
+    entryPoints: opts.entryPoints.slice(0, 3),
+    generatedBy: opts.generatedBy ?? null,
+    createdAt: opts.createdAt ?? new Date().toISOString(),
+  };
   getDb()
     .prepare(
       `INSERT INTO plans
@@ -61,15 +73,16 @@ export function insertPlan(opts: {
     )
     .run(
       id,
-      opts.changesetId,
-      opts.source,
-      opts.headline,
-      JSON.stringify(opts.structure),
-      JSON.stringify(opts.claims),
-      JSON.stringify(opts.entryPoints.slice(0, 3)),
-      opts.generatedBy ?? null,
-      opts.createdAt ?? new Date().toISOString(),
+      plan.changesetId,
+      plan.source,
+      plan.headline,
+      JSON.stringify(plan.structure),
+      JSON.stringify(plan.claims),
+      JSON.stringify(plan.entryPoints),
+      plan.generatedBy,
+      plan.createdAt,
     );
+  emit(plan.changesetId, "plan.created", plan);
   return id;
 }
 

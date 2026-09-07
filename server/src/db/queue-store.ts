@@ -1,4 +1,5 @@
 import { getDb } from "./index.ts";
+import { emit, emitToChannelPath } from "../sse.ts";
 
 // Data-access layer for the `agent_queue` table (v12) — the durable
 // reviewer↔agent inbox that replaces `interactions.agent_queue_status`.
@@ -85,6 +86,16 @@ function newQueueId(): string {
   return `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** Every row transition emits here (step 8): onto the changeset's stream
+ *  when the soft reference is set, else routed by the channel path. */
+function emitQueueEvent(
+  event: "agent_queue.created" | "agent_queue.updated",
+  item: AgentQueueItem,
+): void {
+  if (item.changesetId) emit(item.changesetId, event, item);
+  else emitToChannelPath(item.channelPath, event, item);
+}
+
 /**
  * Inserts a pending `interaction` row. Idempotent per interaction: while a
  * pending row for the same interaction exists, re-enqueueing returns that
@@ -108,6 +119,21 @@ export function enqueueInteraction(opts: {
       .get(opts.interactionId) as { id: string } | undefined;
     if (existing) return existing.id;
     const id = newQueueId();
+    const item: AgentQueueItem = {
+      id,
+      requestType: "interaction",
+      channelPath: opts.channelPath,
+      changesetId: opts.changesetId ?? null,
+      status: "pending",
+      requestedAt: opts.requestedAt ?? new Date().toISOString(),
+      requestedBy: opts.requestedBy ?? null,
+      claimedAt: null,
+      claimedBy: null,
+      completedAt: null,
+      payload: { interactionId: opts.interactionId },
+      resultId: null,
+      errorMsg: null,
+    };
     db.prepare(
       `INSERT INTO agent_queue
          (id, request_type, channel_path, changeset_id, status, requested_at,
@@ -115,12 +141,13 @@ export function enqueueInteraction(opts: {
        VALUES (?, 'interaction', ?, ?, 'pending', ?, ?, ?)`,
     ).run(
       id,
-      opts.channelPath,
-      opts.changesetId ?? null,
-      opts.requestedAt ?? new Date().toISOString(),
-      opts.requestedBy ?? null,
-      JSON.stringify({ interactionId: opts.interactionId }),
+      item.channelPath,
+      item.changesetId,
+      item.requestedAt,
+      item.requestedBy,
+      JSON.stringify(item.payload),
     );
+    emitQueueEvent("agent_queue.created", item);
     return id;
   });
 }
@@ -150,6 +177,21 @@ export function enqueueJob(opts: {
       | undefined;
     if (existing) return existing.id;
     const id = newQueueId();
+    const item: AgentQueueItem = {
+      id,
+      requestType: opts.requestType,
+      channelPath: opts.channelPath,
+      changesetId: opts.changesetId,
+      status: "pending",
+      requestedAt: opts.requestedAt ?? new Date().toISOString(),
+      requestedBy: opts.requestedBy ?? null,
+      claimedAt: null,
+      claimedBy: null,
+      completedAt: null,
+      payload: {},
+      resultId: null,
+      errorMsg: null,
+    };
     db.prepare(
       `INSERT INTO agent_queue
          (id, request_type, channel_path, changeset_id, status, requested_at,
@@ -157,12 +199,13 @@ export function enqueueJob(opts: {
        VALUES (?, ?, ?, ?, 'pending', ?, ?)`,
     ).run(
       id,
-      opts.requestType,
-      opts.channelPath,
-      opts.changesetId,
-      opts.requestedAt ?? new Date().toISOString(),
-      opts.requestedBy ?? null,
+      item.requestType,
+      item.channelPath,
+      item.changesetId,
+      item.requestedAt,
+      item.requestedBy,
     );
+    emitQueueEvent("agent_queue.created", item);
     return id;
   });
 }
@@ -178,14 +221,31 @@ export function completePlanJobForChangeset(
   resultId: string,
   now: string = new Date().toISOString(),
 ): number {
-  return getDb()
-    .prepare(
-      `UPDATE agent_queue
-          SET status = 'done', completed_at = ?, result_id = ?
-        WHERE request_type = 'plan' AND status = 'in_progress'
-          AND changeset_id = ?`,
-    )
-    .run(now, resultId, changesetId).changes;
+  const db = getDb();
+  return db.transaction((): number => {
+    const ids = db
+      .prepare(
+        `SELECT id FROM agent_queue
+          WHERE request_type = 'plan' AND status = 'in_progress'
+            AND changeset_id = ?`,
+      )
+      .all(changesetId) as Array<{ id: string }>;
+    const changes = db
+      .prepare(
+        `UPDATE agent_queue
+            SET status = 'done', completed_at = ?, result_id = ?
+          WHERE request_type = 'plan' AND status = 'in_progress'
+            AND changeset_id = ?`,
+      )
+      .run(now, resultId, changesetId).changes;
+    for (const { id } of ids) {
+      const row = db
+        .prepare("SELECT * FROM agent_queue WHERE id = ?")
+        .get(id) as QueueRow;
+      emitQueueEvent("agent_queue.updated", rowToItem(row));
+    }
+    return changes;
+  });
 }
 
 export type CompleteJobResult = "done" | "failed" | "not_found" | "not_claimed";
@@ -219,6 +279,10 @@ export function completeJob(opts: {
       opts.ok ? null : (opts.errorMsg ?? "agent reported failure"),
       opts.id,
     );
+    const updated = db
+      .prepare("SELECT * FROM agent_queue WHERE id = ?")
+      .get(opts.id) as QueueRow;
+    emitQueueEvent("agent_queue.updated", rowToItem(updated));
     return status;
   });
 }
@@ -336,13 +400,15 @@ export function claimNext(opts: {
       isAck ? now : null,
       row.id,
     );
-    return rowToItem({
+    const item = rowToItem({
       ...row,
       status: isAck ? "done" : "in_progress",
       claimed_at: now,
       claimed_by: opts.claimedBy,
       completed_at: isAck ? now : null,
     });
+    emitQueueEvent("agent_queue.updated", item);
+    return item;
   });
 }
 
@@ -353,13 +419,26 @@ export function claimNext(opts: {
  * Returns the number of rows swept.
  */
 export function sweepInFlight(now: string = new Date().toISOString()): number {
-  return getDb()
-    .prepare(
-      `UPDATE agent_queue
-          SET status = 'failed',
-              error_msg = 'server restarted while in flight',
-              completed_at = ?
-        WHERE status = 'in_progress'`,
-    )
-    .run(now).changes;
+  const db = getDb();
+  return db.transaction((): number => {
+    const ids = db
+      .prepare("SELECT id FROM agent_queue WHERE status = 'in_progress'")
+      .all() as Array<{ id: string }>;
+    const changes = db
+      .prepare(
+        `UPDATE agent_queue
+            SET status = 'failed',
+                error_msg = 'server restarted while in flight',
+                completed_at = ?
+          WHERE status = 'in_progress'`,
+      )
+      .run(now).changes;
+    for (const { id } of ids) {
+      const row = db
+        .prepare("SELECT * FROM agent_queue WHERE id = ?")
+        .get(id) as QueueRow;
+      emitQueueEvent("agent_queue.updated", rowToItem(row));
+    }
+    return changes;
+  });
 }

@@ -27,6 +27,7 @@ import {
   deletePendingByInteractionId,
   enqueueInteraction,
 } from "./queue-store.ts";
+import { emit } from "../sse.ts";
 
 // Known optional payload fields. Unknown keys are dropped — no pass-through of
 // arbitrary caller data into storage.
@@ -180,6 +181,7 @@ export async function handleInteractionsUpsert(
   };
 
   upsertInteraction(ix);
+  emit(b.changesetId, "interaction.upsert", ix);
   // Dedup on the interaction id so an upsert counts a distinct comment once,
   // not on every re-save or edit.
   if (isAskIntent(b.intent) && b.authorRole === "human") {
@@ -270,6 +272,11 @@ export async function handleInteractionsDelete(
     writeJson(res, origin, 400, { error: "missing required query param: id" });
     return;
   }
+  // The changeset routing has to resolve before the row is gone.
+  const changesetId = getChangesetIdById(id);
   const deleted = deleteInteraction(id);
+  if (deleted && changesetId) {
+    emit(changesetId, "interaction.deleted", { id });
+  }
   writeJson(res, origin, 200, { deleted });
 }
