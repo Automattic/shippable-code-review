@@ -55,7 +55,7 @@ export interface AgentContextProps {
    * before any successful poll — banner shows "—" in that case. Used by the
    * panel-level failure banner to render "last checked X min ago."
    */
-  lastSuccessfulPollAt: string | null;
+  lastSyncAt: string | null;
   /**
    * True when the most recent `fetchDelivered` call errored. Drives the
    * panel-level "Agent status unavailable" banner; pips freeze in place.
@@ -300,7 +300,7 @@ export function Inspector({
           mcpStatus={agentContext.mcpStatus}
           onMcpSetUp={agentContext.onMcpSetUp}
           delivered={agentContext.delivered}
-          lastSuccessfulPollAt={agentContext.lastSuccessfulPollAt}
+          lastSyncAt={agentContext.lastSyncAt}
           deliveredError={agentContext.deliveredError}
           watching={agentContext.watching}
           agentStartedThreads={agentContext.agentStartedThreads}

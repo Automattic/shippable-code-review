@@ -56,6 +56,7 @@ function harness(changesetId: string | null = "cs-1") {
   const onResync = vi.fn();
   const onPlanCreated = vi.fn();
   const onQueueUpdated = vi.fn();
+  const onPresenceChanged = vi.fn();
   const hook = renderHook(
     ({ id }: { id: string | null }) =>
       useChangesetStream({
@@ -64,11 +65,19 @@ function harness(changesetId: string | null = "cs-1") {
         onResync,
         onPlanCreated,
         onQueueUpdated,
+        onPresenceChanged,
         factory: (url) => new FakeEventSource(url),
       }),
     { initialProps: { id: changesetId } },
   );
-  return { hook, dispatched, onResync, onPlanCreated, onQueueUpdated };
+  return {
+    hook,
+    dispatched,
+    onResync,
+    onPlanCreated,
+    onQueueUpdated,
+    onPresenceChanged,
+  };
 }
 
 async function flush(): Promise<void> {
@@ -157,6 +166,17 @@ describe("useChangesetStream", () => {
       2,
       expect.objectContaining(claimed),
     );
+  });
+
+  it("hands presence flips to onPresenceChanged", async () => {
+    const { onPresenceChanged } = harness();
+    await flush();
+    act(() => {
+      FakeEventSource.instances[0].push("presence.changed", { watching: true });
+      FakeEventSource.instances[0].push("presence.changed", { watching: false });
+    });
+    expect(onPresenceChanged).toHaveBeenNthCalledWith(1, true);
+    expect(onPresenceChanged).toHaveBeenNthCalledWith(2, false);
   });
 
   it("invokes onResync when the server signals the gap can't be bridged", async () => {

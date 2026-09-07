@@ -57,7 +57,7 @@ export interface AgentContextData {
   error: string | null;
   mcpStatus: { installed: boolean; installCommand: string } | null;
   delivered: DeliveredInteraction[];
-  lastSuccessfulPollAt: string | null;
+  lastSyncAt: string | null;
   deliveredError: boolean;
   watching: boolean;
   agentStartedThreads: Array<{ threadKey: string; head: Interaction }>;

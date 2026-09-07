@@ -53,7 +53,7 @@ export async function fetchAgentContext(args: {
 // ── Agent comment queue ──────────────────────────────────────────────────
 // Enqueue / unenqueue now live in `interactionClient` — the DB row IS the
 // queue entry. These two are the read side: `/api/agent/delivered` and
-// `/api/agent/replies`, polled by `useDeliveredPolling`. The pull endpoint
+// `/api/agent/replies`, fetched by `useDelivered` (snapshot + stream-driven refresh). The pull endpoint
 // is consumed by the MCP server, not the web client.
 
 export async function fetchDelivered(

@@ -28,6 +28,8 @@ export interface UseChangesetStreamArgs {
   /** A queue row appeared or transitioned — one callback for created and
    *  updated; consumers discriminate on `status`. */
   onQueueUpdated?: (item: AgentQueueItemWire) => void;
+  /** The channel's watcher presence flipped. */
+  onPresenceChanged?: (watching: boolean) => void;
   /** Test seam; defaults to the platform EventSource. */
   factory?: (url: string) => EventSourceLike;
 }
@@ -38,6 +40,7 @@ export function useChangesetStream({
   onResync,
   onPlanCreated,
   onQueueUpdated,
+  onPresenceChanged,
   factory,
 }: UseChangesetStreamArgs): void {
   // Latest callbacks in refs so a new closure identity doesn't tear the
@@ -46,14 +49,16 @@ export function useChangesetStream({
   const onResyncRef = useRef(onResync);
   const onPlanCreatedRef = useRef(onPlanCreated);
   const onQueueUpdatedRef = useRef(onQueueUpdated);
+  const onPresenceChangedRef = useRef(onPresenceChanged);
   const factoryRef = useRef(factory);
   useEffect(() => {
     dispatchRef.current = dispatch;
     onResyncRef.current = onResync;
     onPlanCreatedRef.current = onPlanCreated;
     onQueueUpdatedRef.current = onQueueUpdated;
+    onPresenceChangedRef.current = onPresenceChanged;
     factoryRef.current = factory;
-  }, [dispatch, onResync, onPlanCreated, onQueueUpdated, factory]);
+  }, [dispatch, onResync, onPlanCreated, onQueueUpdated, onPresenceChanged, factory]);
 
   useEffect(() => {
     if (!changesetId) return;
@@ -68,9 +73,15 @@ export function useChangesetStream({
         `/api/changesets/${encodeURIComponent(changesetId)}/stream`,
       );
       if (cancelled) return;
-      source = factoryRef.current
-        ? factoryRef.current(url)
-        : new EventSource(url);
+      if (factoryRef.current) {
+        source = factoryRef.current(url);
+      } else if (typeof EventSource === "undefined") {
+        // jsdom (component tests) has no EventSource; the surfaces fed by
+        // the stream fall back to their snapshot fetches.
+        return;
+      } else {
+        source = new EventSource(url);
+      }
 
       source.addEventListener("interaction.upsert", (e) => {
         const item = JSON.parse(e.data as string) as Record<string, unknown>;
@@ -98,6 +109,11 @@ export function useChangesetStream({
       };
       source.addEventListener("agent_queue.created", queueListener);
       source.addEventListener("agent_queue.updated", queueListener);
+
+      source.addEventListener("presence.changed", (e) => {
+        const data = JSON.parse(e.data as string) as { watching: boolean };
+        onPresenceChangedRef.current?.(data.watching === true);
+      });
 
       source.addEventListener("resync", () => {
         onResyncRef.current?.();

@@ -65,7 +65,7 @@ interface Props {
    * `null` before any successful poll. Drives the failure-mode banner's
    * "last checked X min ago" copy.
    */
-  lastSuccessfulPollAt: string | null;
+  lastSyncAt: string | null;
   /**
    * `true` when the most recent `fetchDelivered` errored. Pips freeze
    * in last-known state; the panel-level banner surfaces the failure.
@@ -102,7 +102,7 @@ export function AgentContextSection({
   onMcpSetUp,
   onJump,
   delivered,
-  lastSuccessfulPollAt,
+  lastSyncAt,
   deliveredError,
   watching,
   agentStartedThreads,
@@ -152,7 +152,7 @@ export function AgentContextSection({
       {deliveredError && (
         <div className="ac__poll-banner" role="status">
           Agent status unavailable — last checked{" "}
-          {lastSuccessfulPollAt ? humanAgo(lastSuccessfulPollAt) : "—"}.
+          {lastSyncAt ? humanAgo(lastSyncAt) : "—"}.
         </div>
       )}
 

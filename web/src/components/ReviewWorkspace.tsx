@@ -106,7 +106,7 @@ import {
   fetchWorktreeCommits,
   type LoadOpts,
 } from "../worktreeChangeset";
-import { useDeliveredPolling } from "../useDeliveredPolling";
+import { useDelivered } from "../useDelivered";
 import { useChangesetStream } from "../useChangesetStream";
 import { KEYMAP, type ActionId } from "../keymap";
 import { clearSession } from "../persist";
@@ -492,10 +492,24 @@ function ReviewWorkspaceInner({
     setReviewJob(null);
   }
 
+  // One snapshot per worktree; queue stream events call refresh() and
+  // presence.changed drives the watching flag (step 8 — the 2s poll is
+  // gone).
+  const {
+    delivered: deliveredComments,
+    agentReplies: polledAgentReplies,
+    watching: agentWatching,
+    lastSyncAt: deliveredLastSuccessAt,
+    error: deliveredErrorState,
+    refresh: refreshDelivered,
+    applyPresence,
+  } = useDelivered({ worktreePath: wtPath });
+
   // The changeset stream (step 8). Only worktree-ingested changesets exist
   // server-side — a pasted diff has no row, so its stream would just 404.
-  // Runs alongside the polling below until each surface moves over; the
-  // reducer's idempotent upserts make the overlap harmless.
+  // Live arrivals ride the stream; the snapshot fetch above covers history
+  // and reconnect gaps, and the reducer's idempotent upserts make the
+  // overlap harmless.
   const applyPlanStreamEvent = useApplyPlanStreamEvent();
   useChangesetStream({
     changesetId: wtPath ? cs.id : null,
@@ -511,19 +525,14 @@ function ReviewWorkspaceInner({
             : { status: item.status, errorMsg: item.errorMsg },
         );
       }
+      // An interaction row completing means the agent pulled a comment —
+      // the delivered pips and panel refetch their snapshot.
+      if (item.requestType === "interaction" && item.status === "done") {
+        refreshDelivered();
+      }
     },
+    onPresenceChanged: applyPresence,
   });
-
-  // Polling runs while the panel is mounted AND the tab is visible — see
-  // docs/sdd/agent-reply-support/spec.md for why per-comment outstanding
-  // gates are unsound under multi-reply.
-  const {
-    delivered: deliveredComments,
-    agentReplies: polledAgentReplies,
-    watching: agentWatching,
-    lastSuccessfulPollAt: deliveredLastSuccessAt,
-    error: deliveredErrorState,
-  } = useDeliveredPolling({ worktreePath: wtPath });
 
   // Reconcile polled agent entries into state.interactions through the
   // external-update funnel, one item at a time — the same path streamed
@@ -1434,7 +1443,7 @@ function ReviewWorkspaceInner({
         error: agentError,
         mcpStatus,
         delivered: deliveredComments,
-        lastSuccessfulPollAt: deliveredLastSuccessAt,
+        lastSyncAt: deliveredLastSuccessAt,
         deliveredError: deliveredErrorState,
         watching: agentWatching,
         agentStartedThreads: agentStartedThreads(state.interactions),

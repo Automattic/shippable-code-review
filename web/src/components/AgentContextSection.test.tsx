@@ -36,7 +36,7 @@ interface RenderOpts {
   delivered?: DeliveredInteraction[];
   deliveredError?: boolean;
   watching?: boolean;
-  lastSuccessfulPollAt?: string | null;
+  lastSyncAt?: string | null;
   mcpStatus?: { installed: boolean; installCommand: string } | null;
   onMcpSetUp?: () => void;
   setupExpandTick?: number;
@@ -62,7 +62,7 @@ function panelEl(opts: RenderOpts = {}) {
       onMcpSetUp={opts.onMcpSetUp}
       onJump={noop}
       delivered={opts.delivered ?? []}
-      lastSuccessfulPollAt={opts.lastSuccessfulPollAt ?? null}
+      lastSyncAt={opts.lastSyncAt ?? null}
       deliveredError={opts.deliveredError ?? false}
       watching={opts.watching ?? false}
       agentStartedThreads={[]}
@@ -156,7 +156,7 @@ describe("AgentContextSection — failure-mode banner", () => {
     const threeMinAgo = new Date(Date.now() - 3 * 60 * 1000).toISOString();
     const { container } = renderPanel({
       deliveredError: true,
-      lastSuccessfulPollAt: threeMinAgo,
+      lastSyncAt: threeMinAgo,
     });
     const banner = container.querySelector(".ac__poll-banner");
     expect(banner).not.toBeNull();
@@ -170,7 +170,7 @@ describe("AgentContextSection — failure-mode banner", () => {
   it("renders the banner with '—' when there has been no successful poll yet", () => {
     const { container } = renderPanel({
       deliveredError: true,
-      lastSuccessfulPollAt: null,
+      lastSyncAt: null,
     });
     const banner = container.querySelector(".ac__poll-banner");
     expect(banner?.textContent).toBe(
