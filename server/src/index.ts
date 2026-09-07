@@ -72,6 +72,8 @@ import { lookupPrForBranch } from "./github/branch-lookup.ts";
 import { assertGitDir } from "./worktree-validation.ts";
 import type { ChangeSet } from "../../web/src/types.ts";
 import { deriveChangesetId, persistIngestedChangeset } from "./changeset-ingest.ts";
+import { getChangeset } from "./db/changeset-store.ts";
+import { subscribe as sseSubscribe, type BusEvent } from "./sse.ts";
 import type { DefinitionRequest } from "../../web/src/definitionTypes.ts";
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -269,6 +271,18 @@ export function createApp(): Server {
       (req.url === "/api/plans" || req.url?.startsWith("/api/plans?"))
     ) {
       return handlePlansGet(req, res, origin);
+    }
+    const streamMatch =
+      req.method === "GET"
+        ? reqPath?.match(/^\/api\/changesets\/([^/]+)\/stream$/)
+        : null;
+    if (streamMatch) {
+      return handleChangesetStream(
+        req,
+        res,
+        origin,
+        decodeURIComponent(streamMatch[1]),
+      );
     }
     if (
       req.method === "GET" &&
@@ -1228,6 +1242,72 @@ function handlePlansGet(
   writeCorsHeaders(res, origin);
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ plan: latestPlanForChangeset(changesetId) }));
+}
+
+// GET /api/changesets/:id/stream — the SSE feed the web client's
+// APPLY_EXTERNAL_UPDATE rides (step 8, §4.3). Frames come off the
+// per-changeset bus in sse.ts with `id:` stamps; Last-Event-Id replays
+// from the ring, and a `resync` frame (carrying the current latest id)
+// tells the client to refetch the snapshot when the gap can't be bridged
+// — including after a server restart, when the ring is gone.
+const SSE_HEARTBEAT_MS = 30_000;
+
+function handleChangesetStream(
+  req: IncomingMessage,
+  res: ServerResponse,
+  origin: string | null,
+  changesetId: string,
+) {
+  if (!getChangeset(changesetId)) {
+    writeCorsHeaders(res, origin);
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "unknown changeset" }));
+    return;
+  }
+  writeCorsHeaders(res, origin);
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+  });
+
+  const writeFrame = (e: BusEvent) => {
+    res.write(
+      `id: ${e.id}\nevent: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`,
+    );
+  };
+
+  const lastRaw = req.headers["last-event-id"];
+  const lastEventId =
+    typeof lastRaw === "string" && /^\d+$/.test(lastRaw)
+      ? Number(lastRaw)
+      : undefined;
+
+  const sub = sseSubscribe(changesetId, writeFrame, lastEventId);
+  // The heartbeat keeps proxies from idling the stream out and doubles as
+  // the dead-connection probe; `close` covers clean disconnects.
+  const cleanup = () => {
+    clearInterval(heartbeat);
+    sub.unsubscribe();
+  };
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(`: hb\n\n`);
+    } catch {
+      cleanup();
+      res.destroy();
+    }
+  }, SSE_HEARTBEAT_MS);
+  res.on("close", cleanup);
+
+  // An immediate comment flushes the headers so EventSource `open` fires
+  // without waiting for the first real event.
+  res.write(`: connected\n\n`);
+  if (sub.resync) {
+    writeFrame({ id: sub.latestId, event: "resync", data: {} });
+  } else {
+    for (const e of sub.replay) writeFrame(e);
+  }
 }
 
 // POST /api/agent-queue/jobs — the UI's producer for user-initiated plan
