@@ -152,6 +152,26 @@ One worktree/branch per step; normal PR to `main`.
    session: a plan job that took ~2min hit the overlay's 90s poll cap and
    showed the fallback while the plan was still coming — the timeout is a
    polling artifact that `plan.created` removes outright.
+   **Done 2026-09-07** (`feat/migration-step8-sse`; decisions and commit
+   shape in `docs/superpowers/plans/2026-09-04-migration-step8-sse.md`;
+   subsystem note in `docs/concepts/changeset-stream.md`).
+   `GET /api/changesets/:id/stream` serves an in-memory per-changeset bus
+   (256-event replay ring, Last-Event-Id, `resync` + snapshot refetch
+   when a gap can't be bridged — SQLite stays the source of truth, the
+   stream is delivery). Every write path emits: interactions, plans,
+   queue transitions, sign-offs, and watcher presence (pushed
+   `watching:false` on TTL expiry included). Client-side, one
+   `APPLY_EXTERNAL_UPDATE` action absorbed all three `MERGE_*` types;
+   the plan wait rides `plan.created` (90s cap deleted), queue
+   transitions surface as the overlay's "agent working" line and a
+   StatusBar review-job chip (both noted symptoms closed), and the
+   delivered/replies/watching surface is one snapshot fetch per worktree
+   refreshed by stream events — `useDeliveredPolling`'s 2s interval and
+   `PlanProvider`'s bounded poll are gone. Amendments recorded at
+   sign-off and during the build live in the step-8 plan doc (one
+   `interaction.upsert` event; `presence.changed` added to §4.3; wire
+   shapes per fetch path; channel-path binding at subscribe). §4.4
+   optimistic insert/clientNonce stayed out of scope.
 9. **Capabilities, quiz, guards, polish** — `Capability` context; quiz
    tables/UI; React-free-core ESLint + test guard; AGENTS.md deployment-modes
    update per D2.

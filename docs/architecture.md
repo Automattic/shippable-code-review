@@ -22,6 +22,7 @@ A snapshot of how the code is laid out, alongside `docs/overview.md`.
 - `POST /api/interactions/enqueue` — set `worktree_path` + `agent_queue_status = 'pending'` on an existing interaction row.
 - `POST /api/interactions/unenqueue` — clear `agent_queue_status` on an interaction row.
 - `DELETE /api/interactions?id=<id>` — delete an interaction.
+- `GET  /api/changesets/:id/stream` — per-changeset SSE feed (step 8). Every server-side write to a changeset's data — interactions, plans, agent-queue transitions, sign-offs, watcher presence — is pushed as an event; the web client funnels them into one `APPLY_EXTERNAL_UPDATE` reducer action instead of polling. In-memory replay ring + `resync` on unbridgeable gaps; see `docs/concepts/changeset-stream.md`.
 - `GET  /api/health` — returns `{ ok: true, db: { status: "ok" | "error", error?: string } }`. `db.status: "error"` triggers a hard-fail boot gate in `ServerHealthGate`.
 - Origin allowlist with explicit handling of opaque origins (`Origin: null`) and `Sec-Fetch-Site`. The "null"-origin case has bitten us before; see comment in source.
 

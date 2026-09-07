@@ -1,8 +1,10 @@
 # Migration step 8 — SSE + one external-update path
 
-Status: **signed off 2026-09-04; in progress.** Branch
-`feat/migration-step8-sse`, cut from `feat/migration-step7-ai-via-mcp`
-at `e0368f5`.
+Status: **landed 2026-09-07** on `feat/migration-step8-sse` (cut from
+`feat/migration-step7-ai-via-mcp` at `e0368f5`). Subsystem note:
+`docs/concepts/changeset-stream.md`. One addition beyond the commit
+shape below: a resync-recovery commit (refetch plan + delivered
+snapshots, clear the review-job chip) between commits 7 and 8.
 
 Authority: `docs/plans/v1-incremental-migration.md` step 8 (including the
 two symptoms noted 2026-09-04); design source
