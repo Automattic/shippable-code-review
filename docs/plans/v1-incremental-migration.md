@@ -175,6 +175,29 @@ One worktree/branch per step; normal PR to `main`.
 9. **Capabilities, quiz, guards, polish** — `Capability` context; quiz
    tables/UI; React-free-core ESLint + test guard; AGENTS.md deployment-modes
    update per D2.
+10. **Agent-connection ergonomics** — noted 2026-09-28, the first real use
+    from a second repo. The channel is the worktree path and
+    `shippable_wait_for_work` binds to the agent's cwd, which makes two
+    silent failure modes easy to hit:
+    - **Wrong directory.** The reviewed changeset came from a nested
+      `.claude/worktrees/<x>` worktree, but the agent session runs in the
+      parent repo. Comments queue on the worktree channel, the agent polls
+      the parent path, nothing ever matches — jobs sit `pending` forever
+      and neither side shows an error. The server can detect exactly this
+      (it sees both the queue rows' `channel_path` and the paths being
+      watch-polled) and should push a mismatch nudge over the step-8
+      stream: "agent watching `/a`, but this changeset's comments queue on
+      `/b` — run the agent there, or ask it to watch that path."
+      `wait_for_work` could warn symmetrically when its resolved channel
+      matches no known changeset channel but a parent/prefix of one does.
+    - **Project-scoped install.** The panel's install affordance emits a
+      bare `claude mcp add shippable -- …` (`resolveInstallCommand`,
+      `server/src/mcp-status.ts`), which is project-scoped when run inside
+      a repo — the registration doesn't follow the user into worktrees or
+      other repos. The generated command should carry `--scope user`.
+    Both are nudges, not new machinery: the connect instructions in the
+    Agent context panel and plan overlay already exist and should name the
+    exact worktree path the active changeset's channel expects.
 
 Steps 1–4 are order-flexible; dependencies as noted.
 
