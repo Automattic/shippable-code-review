@@ -34,6 +34,7 @@ import {
   useSetCapabilityScope,
 } from "../CapabilityProvider";
 import { describeUnavailable, lspKeyForLanguage } from "../capabilities";
+import { CapabilitySetupModal } from "./CapabilitySetupModal";
 import type { Capability, CapabilityKey } from "../primitives/capability";
 import { Sidebar } from "./Sidebar";
 import { DiffView } from "./DiffView";
@@ -2666,15 +2667,54 @@ function DefinitionStatusChip({
     );
   }
 
-  // The capability's reason plus its setup hints — the one place the app
-  // tells you how to install a language server (§1.4 "feature off because X").
+  return <UnavailableDefinitionChip label={label} capability={capability} />;
+}
+
+/** The "feature off because X" surface (§1.4), and the one place the app
+ *  tells you how to install a language server. Hovering explains; clicking
+ *  opens the setup options, because a tooltip can show a command but not
+ *  hand it over. Its own component so the dialog's open state dies with it
+ *  when the capability flips available. */
+function UnavailableDefinitionChip({
+  label,
+  capability,
+}: {
+  label: string;
+  capability: Extract<Capability, { available: false }>;
+}) {
+  const [showSetup, setShowSetup] = useState(false);
+  const setup = capability.setup ?? [];
+  const text = `def: ${label} unavailable`;
+
+  if (setup.length === 0) {
+    return (
+      <span
+        className="topbar__meta-chip topbar__meta-chip--bad"
+        title={describeUnavailable(capability)}
+      >
+        {text}
+      </span>
+    );
+  }
   return (
-    <span
-      className="topbar__meta-chip topbar__meta-chip--bad"
-      title={describeUnavailable(capability)}
-    >
-      {`def: ${label} unavailable`}
-    </span>
+    <>
+      <button
+        type="button"
+        className="topbar__meta-chip topbar__meta-chip--bad topbar__meta-chip--action"
+        title={`${describeUnavailable(capability)}\n\nClick for copyable commands.`}
+        onClick={() => setShowSetup(true)}
+      >
+        {text}
+      </button>
+      {showSetup && (
+        <CapabilitySetupModal
+          title={`Set up ${label} definitions`}
+          reason={capability.reason}
+          setup={setup}
+          onClose={() => setShowSetup(false)}
+        />
+      )}
+    </>
   );
 }
 

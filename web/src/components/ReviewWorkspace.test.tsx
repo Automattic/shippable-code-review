@@ -262,11 +262,32 @@ describe("ReviewWorkspace def chip", () => {
     expect(await screen.findByText("def: TS LSP")).toBeTruthy();
   });
 
+  it("the unavailable chip opens a dialog where the install command can be copied", async () => {
+    renderChip(NO_TS);
+    const chip = await screen.findByRole("button", { name: "def: TS unavailable" });
+    expect(screen.queryByRole("dialog", { name: "Set up TS definitions" })).toBeNull();
+    fireEvent.click(chip);
+    const dialog = await screen.findByRole("dialog", { name: "Set up TS definitions" });
+    expect(dialog.textContent).toContain("No TS language server discovered.");
+    expect(dialog.textContent).toContain("npm i -g typescript-language-server");
+  });
+
+  it("an unavailable capability with nothing to set up stays a plain chip — no empty dialog to open", async () => {
+    renderChip({
+      ...ALL_CAPABLE,
+      "lsp.typescript": { available: false, reason: "language server crashed" },
+    });
+    const chip = await screen.findByText("def: TS unavailable");
+    expect(chip.tagName).toBe("SPAN");
+    expect(screen.queryByRole("button", { name: "def: TS unavailable" })).toBeNull();
+  });
+
   it("explains an unavailable language server with its reason and setup command in the tooltip", async () => {
     renderChip(NO_TS);
     const chip = await screen.findByText("def: TS unavailable");
     expect(chip.getAttribute("title")).toBe(
-      "No TS language server discovered.\nnpm (global): npm i -g typescript-language-server",
+      "No TS language server discovered.\nnpm (global): npm i -g typescript-language-server" +
+        "\n\nClick for copyable commands.",
     );
   });
 });

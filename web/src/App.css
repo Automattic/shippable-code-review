@@ -105,6 +105,18 @@ html[data-ligatures="off"] {
      past ~11 chars, instead of squishing to a single letter or wrapping. */
   min-width: 11ch;
 }
+/* A chip that does something when clicked: a button wearing the chip's
+   clothes. */
+.topbar__meta-chip--action {
+  background: none;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+.topbar__meta-chip--action:hover,
+.topbar__meta-chip--action:focus-visible {
+  border-color: currentColor;
+}
 .topbar__meta-chip--ok {
   color: var(--green);
   border-color: var(--green);

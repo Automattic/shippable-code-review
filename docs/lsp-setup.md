@@ -19,7 +19,7 @@ Open the worktree picker and pick a checkout — the frontend passes its path to
 
 ## Verify it's working
 
-Hit `GET http://127.0.0.1:3001/api/capabilities` — `lsp.typescript` and `lsp.php` each report `available`, and when not, a `reason` plus the `setup` commands to fix it. The diff toolbar shows a per-language chip: `def: TS LSP` / `def: PHP LSP` when ready, `def: TS unavailable` (hover for the reason and install command) when the language server is missing, `def: TS, PHP only` for a programming language we don't yet support, or no chip at all on non-programming files (markdown, json, yaml).
+Hit `GET http://127.0.0.1:3001/api/capabilities` — `lsp.typescript` and `lsp.php` each report `available`, and when not, a `reason` plus the `setup` commands to fix it. The diff toolbar shows a per-language chip: `def: TS LSP` / `def: PHP LSP` when ready, `def: TS unavailable` (hover for the reason, click for copyable install commands) when the language server is missing, `def: TS, PHP only` for a programming language we don't yet support, or no chip at all on non-programming files (markdown, json, yaml).
 
 ## Current limits
 

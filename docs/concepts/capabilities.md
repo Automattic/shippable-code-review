@@ -59,7 +59,7 @@ persisted snapshot.
 | key | gates |
 |---|---|
 | `picker.directory` | the `choose folder…` button (Welcome, LoadModal) |
-| `lsp.typescript`, `lsp.php` | click-through to definition; the `def:` chip, which is also the "off because X" surface — reason and install command in its tooltip |
+| `lsp.typescript`, `lsp.php` | click-through to definition; the `def:` chip, which is also the "off because X" surface — hover for the reason, click for a dialog with each install command and a copy button (`CapabilitySetupModal`) |
 | `ai.mcp` | regenerate plan / queue AI review, the agent-watching indicators, and the regenerate confirm, which closes when the agent leaves |
 
 ## Adding one

@@ -596,11 +596,24 @@ file failed at its first insert (the reset moved to `afterEach`); and
 socket (13 of 13), which is also the first real execution of the
 subscribe-time `ai.mcp` frame test and the re-indexed stream tests.
 
+**Found in the in-app pass (2026-09-29).**
+
+- *Install commands listed twice.* The `lsp.*` reason reused
+  `unavailableReason`, which folds the setup commands into its message,
+  and `setup` carried them again. The reason is now one sentence and
+  `describeUnavailable` renders reason + setup once.
+- *Install commands could be read but not copied.* A tooltip is not
+  selectable, and with the old endpoint gone the chip is the only place
+  the app shows them. The unavailable chip is now a button that opens
+  `CapabilitySetupModal`: one row per option, command, copy button, notes.
+  An unavailable capability with no setup stays a plain chip.
+- Confirmed in the app: `GET /api/capabilities`, the Welcome layout, and
+  the chip turning green after `typescript-language-server` was installed.
+
 **Not done.**
 
-- **The in-app browser pass.** The sandbox cannot bind localhost, so the
-  server never ran. Nothing in this step has been seen working in a
-  browser. To check: paste vs worktree affordances; `choose folder…`
+- **The rest of the in-app browser pass.** The build sandbox cannot bind
+  localhost, so it is being run by hand. Still to check: paste vs worktree affordances; `choose folder…`
   absent off macOS; the def chip's three states; an agent connecting and
   disconnecting (the regenerate confirm should close); a quiz posted by
   an agent, answered, reloaded.

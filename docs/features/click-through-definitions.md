@@ -6,7 +6,7 @@ Click a symbol in a diff hunk — function, method, class, interface, trait, con
 ## What it does
 - Supports JavaScript / TypeScript (`.js`, `.jsx`, `.ts`, `.tsx`) and PHP (`.php`, `.phtml`).
 - Uses the language server you already have installed. Discovery probes `SHIPPABLE_<lang>_LSP` first, then `PATH`, then project-local `node_modules/.bin` / `vendor/bin`.
-- The `def: …` chip in the diff toolbar shows whether the current file's language is reachable. Hover it to see why a language reads as unavailable and the command that installs its language server. The chip reads the `lsp.*` capabilities (`docs/concepts/capabilities.md`).
+- The `def: …` chip in the diff toolbar shows whether the current file's language is reachable. Hover it to see why a language reads as unavailable; click it for the install commands, each with a copy button. The chip reads the `lsp.*` capabilities (`docs/concepts/capabilities.md`).
 - Markdown and other non-programming files get no chip — quietly out of scope.
 - Variable lookups, find-references, rename, call-hierarchy, and framework-specific magic (Laravel facades, Symfony DI) are out of scope; the LSP returns what it can natively.
 
