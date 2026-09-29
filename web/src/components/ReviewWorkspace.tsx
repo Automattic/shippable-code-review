@@ -33,7 +33,7 @@ import {
   useCapability,
   useSetCapabilityScope,
 } from "../CapabilityProvider";
-import { lspKeyForLanguage } from "../capabilities";
+import { describeUnavailable, lspKeyForLanguage } from "../capabilities";
 import type { Capability, CapabilityKey } from "../primitives/capability";
 import { Sidebar } from "./Sidebar";
 import { DiffView } from "./DiffView";
@@ -1627,7 +1627,7 @@ function ReviewWorkspaceInner({
       setDefinitionPeek({
         kind: "unsupported",
         symbol: target.symbol,
-        message: definitionCapability.reason,
+        message: describeUnavailable(definitionCapability),
         scopeKey: definitionScopeKey,
       });
       return;
@@ -2668,11 +2668,10 @@ function DefinitionStatusChip({
 
   // The capability's reason plus its setup hints — the one place the app
   // tells you how to install a language server (§1.4 "feature off because X").
-  const setup = (capability.setup ?? []).map((s) => `${s.label}: ${s.command}`);
   return (
     <span
       className="topbar__meta-chip topbar__meta-chip--bad"
-      title={[capability.reason, ...setup].join("\n")}
+      title={describeUnavailable(capability)}
     >
       {`def: ${label} unavailable`}
     </span>

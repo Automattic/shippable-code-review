@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CHECKING,
+  describeUnavailable,
   effectiveCapabilities,
   lspKeyForLanguage,
   type CapabilityScope,
@@ -61,5 +62,30 @@ describe("lspKeyForLanguage", () => {
   it("returns null for a language no module claims", () => {
     expect(lspKeyForLanguage("markdown")).toBeNull();
     expect(lspKeyForLanguage("python")).toBeNull();
+  });
+});
+
+describe("describeUnavailable", () => {
+  it("is the reason alone when there is nothing to set up", () => {
+    expect(describeUnavailable({ available: false, reason: "no agent is watching this worktree" })).toBe(
+      "no agent is watching this worktree",
+    );
+  });
+
+  it("lists each setup command once, under the reason", () => {
+    expect(
+      describeUnavailable({
+        available: false,
+        reason: "No TS language server discovered.",
+        setup: [
+          { label: "npm (global)", command: "npm install -g typescript typescript-language-server" },
+          { label: "explicit binary", command: "export SHIPPABLE_TYPESCRIPT_LSP=/abs/path" },
+        ],
+      }),
+    ).toBe(
+      "No TS language server discovered.\n" +
+        "npm (global): npm install -g typescript typescript-language-server\n" +
+        "explicit binary: export SHIPPABLE_TYPESCRIPT_LSP=/abs/path",
+    );
   });
 });

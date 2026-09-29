@@ -69,6 +69,15 @@ export function lspKeyForLanguage(language: string): CapabilityKey | null {
   return LSP_KEY_BY_FILE_LANGUAGE[language.trim().toLowerCase()] ?? null;
 }
 
+/** What to tell the user about an unavailable capability: the reason,
+ *  then each way to fix it on its own line. */
+export function describeUnavailable(
+  cap: Extract<Capability, { available: false }>,
+): string {
+  const setup = (cap.setup ?? []).map((s) => `${s.label}: ${s.command}`);
+  return [cap.reason, ...setup].join("\n");
+}
+
 export function fetchCapabilities(): Promise<Capabilities> {
   return getJson<Capabilities>("/api/capabilities");
 }

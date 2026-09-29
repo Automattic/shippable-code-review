@@ -46,9 +46,12 @@ describe("getCapabilities", () => {
     const php = caps["lsp.php"];
     expect(php.available).toBe(false);
     if (php.available) return;
-    expect(php.reason).toContain("PHP");
+    expect(php.reason).toBe("No PHP language server discovered.");
     expect(php.setup?.length).toBeGreaterThan(0);
     expect(php.setup?.every((s) => s.label && s.command)).toBe(true);
+    // The commands live in `setup` only — a reason that repeats them shows
+    // every install line twice wherever both are rendered.
+    for (const s of php.setup ?? []) expect(php.reason).not.toContain(s.command);
   });
 
   it("a discovered language server is available with no reason", () => {

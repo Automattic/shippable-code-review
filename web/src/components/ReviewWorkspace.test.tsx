@@ -265,8 +265,9 @@ describe("ReviewWorkspace def chip", () => {
   it("explains an unavailable language server with its reason and setup command in the tooltip", async () => {
     renderChip(NO_TS);
     const chip = await screen.findByText("def: TS unavailable");
-    expect(chip.getAttribute("title")).toContain("No TS language server discovered.");
-    expect(chip.getAttribute("title")).toContain("npm i -g typescript-language-server");
+    expect(chip.getAttribute("title")).toBe(
+      "No TS language server discovered.\nnpm (global): npm i -g typescript-language-server",
+    );
   });
 });
 

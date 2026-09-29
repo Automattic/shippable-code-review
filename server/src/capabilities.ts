@@ -1,5 +1,4 @@
 import { LANGUAGES } from "./languages/index.ts";
-import { unavailableReason } from "./lspClient.ts";
 import type {
   Capabilities,
   Capability,
@@ -33,7 +32,10 @@ export function getCapabilities(
       ? { available: true }
       : {
           available: false,
-          reason: unavailableReason(module),
+          // The install commands ride `setup` alone; lspClient's
+          // unavailableReason folds them into its message, which would
+          // show each one twice wherever reason and setup are rendered.
+          reason: `No ${module.id.toUpperCase()} language server discovered.`,
           setup: module.recommendedSetup.map((r) => ({ ...r })),
         };
   }
