@@ -1,25 +1,12 @@
 import { apiUrl } from "./apiUrl";
-import { getJson } from "./apiClient";
 export {
-  findCapabilityForLanguage,
   isProgrammingLanguage,
-  type DefinitionCapabilities,
   type DefinitionClickTarget,
-  type DefinitionLanguageCapability,
   type DefinitionLocation,
-  type DefinitionRecommendedSetup,
   type DefinitionRequest,
   type DefinitionResponse,
 } from "./definitionTypes";
-import type {
-  DefinitionCapabilities,
-  DefinitionRequest,
-  DefinitionResponse,
-} from "./definitionTypes";
-
-export async function fetchDefinitionCapabilities(): Promise<DefinitionCapabilities> {
-  return getJson<DefinitionCapabilities>("/api/definition/capabilities");
-}
+import type { DefinitionRequest, DefinitionResponse } from "./definitionTypes";
 
 export async function fetchDefinition(
   req: DefinitionRequest,

@@ -15,8 +15,6 @@ import {
   type LspLocationLink,
 } from "./lspClient.ts";
 import type {
-  DefinitionCapabilities,
-  DefinitionLanguageCapability,
   DefinitionLocation,
   DefinitionRequest,
   DefinitionResponse,
@@ -29,38 +27,6 @@ interface ResolvedDefinitionRequest {
   col: number;
   workspaceRoot: string;
   filePath: string;
-}
-
-export function getDefinitionCapabilities(): DefinitionCapabilities {
-  const languages = LANGUAGES.map(toLanguageCapability);
-  return {
-    languages,
-    requiresWorktree: true,
-    anyAvailable: languages.some((l) => l.available),
-  };
-}
-
-function toLanguageCapability(module: LanguageModule): DefinitionLanguageCapability {
-  const discovered = module.discover();
-  if (!discovered) {
-    return {
-      id: module.id,
-      languageIds: [...module.languageIds],
-      available: false,
-      resolver: null,
-      source: null,
-      reason: unavailableReason(module),
-      recommendedSetup: module.recommendedSetup.map((r) => ({ ...r })),
-    };
-  }
-  return {
-    id: module.id,
-    languageIds: [...module.languageIds],
-    available: true,
-    resolver: path.basename(discovered.command),
-    source: discovered.source,
-    recommendedSetup: module.recommendedSetup.map((r) => ({ ...r })),
-  };
 }
 
 export async function resolveDefinition(

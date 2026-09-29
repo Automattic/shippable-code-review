@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { Welcome } from "./Welcome";
 import { CredentialsProvider } from "../auth/useCredentials";
+import { CapabilityProvider } from "../CapabilityProvider";
+import type { Capabilities } from "../primitives/capability";
 
 beforeEach(() => {
   cleanup();
@@ -57,7 +59,6 @@ vi.mock("../keychain", () => ({
 
 vi.mock("../useWorktreeLoader", () => ({
   useWorktreeLoader: () => ({
-    serverAvailable: false,
     wtDir: "",
     setWtDir: () => {},
     showManualPath: false,
@@ -73,14 +74,46 @@ vi.mock("../useWorktreeLoader", () => ({
   }),
 }));
 
+
+const CAPS = {
+  "lsp.typescript": { available: true },
+  "lsp.php": { available: true },
+  "ai.mcp": { available: false, reason: "no worktree loaded" },
+  "picker.directory": { available: true },
+} satisfies Capabilities;
+const NO_PICKER: Capabilities = {
+  ...CAPS,
+  "picker.directory": { available: false, reason: "directory chooser is only wired up on macOS right now" },
+};
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function renderWelcome(onLoad: any = vi.fn()) {
+function renderWelcome(onLoad: any = vi.fn(), capabilities: Capabilities = CAPS) {
   return render(
     <CredentialsProvider>
-      <Welcome recents={[]} onLoad={onLoad} onRecentsChange={() => {}} />
+      <CapabilityProvider base={capabilities}>
+        <Welcome recents={[]} onLoad={onLoad} onRecentsChange={() => {}} />
+      </CapabilityProvider>
     </CredentialsProvider>,
   );
 }
+
+describe("Welcome — worktree hero and the folder chooser", () => {
+  it("always leads with the worktree hero and keeps the file drop below it — server presence is assumed", () => {
+    renderWelcome();
+    expect(screen.getByText(/open a local worktree/i)).toBeTruthy();
+    expect(screen.queryByText(/drop in a diff to start/i)).toBeNull();
+    expect(screen.getByText(/from a file/i)).toBeTruthy();
+  });
+
+  it("shows 'choose folder…' only while picker.directory is available — hidden, never disabled", () => {
+    const { unmount } = renderWelcome();
+    expect(screen.getByRole("button", { name: /choose folder/i })).toBeTruthy();
+    unmount();
+    renderWelcome(vi.fn(), NO_PICKER);
+    expect(screen.queryByRole("button", { name: /choose folder/i })).toBeNull();
+    expect(screen.queryByText(/choose folder/i)).toBeNull();
+  });
+});
 
 describe("Welcome — unified URL field (PR + diff URL)", () => {
   it("renders the 'From a URL' section with a single URL field", () => {

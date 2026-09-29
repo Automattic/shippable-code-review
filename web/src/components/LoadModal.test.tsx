@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { LoadModal } from "./LoadModal";
 import { CredentialsProvider } from "../auth/useCredentials";
+import { CapabilityProvider } from "../CapabilityProvider";
+import type { Capabilities } from "../primitives/capability";
 
 afterEach(() => {
   cleanup();
@@ -59,10 +61,8 @@ vi.mock("../keychain", () => ({
   keychainRemove: vi.fn().mockResolvedValue(undefined),
 }));
 
-// Worktree loader — disable server-backed section for cleaner tests.
 vi.mock("../useWorktreeLoader", () => ({
   useWorktreeLoader: () => ({
-    serverAvailable: false,
     wtDir: "",
     setWtDir: vi.fn(),
     wtBusy: false,
@@ -78,13 +78,39 @@ vi.mock("../useWorktreeLoader", () => ({
   }),
 }));
 
-function renderModal(onLoad = vi.fn(), onClose = vi.fn()) {
+
+const CAPS = {
+  "lsp.typescript": { available: true },
+  "lsp.php": { available: true },
+  "ai.mcp": { available: false, reason: "no worktree loaded" },
+  "picker.directory": { available: true },
+} satisfies Capabilities;
+const NO_PICKER: Capabilities = {
+  ...CAPS,
+  "picker.directory": { available: false, reason: "directory chooser is only wired up on macOS right now" },
+};
+
+function renderModal(onLoad = vi.fn(), onClose = vi.fn(), capabilities: Capabilities = CAPS) {
   return render(
     <CredentialsProvider>
-      <LoadModal onLoad={onLoad} onClose={onClose} />
+      <CapabilityProvider base={capabilities}>
+        <LoadModal onLoad={onLoad} onClose={onClose} />
+      </CapabilityProvider>
     </CredentialsProvider>,
   );
 }
+
+describe("LoadModal — the folder chooser", () => {
+  it("shows 'choose folder…' only while picker.directory is available — hidden, never disabled", () => {
+    const { unmount } = renderModal();
+    expect(screen.getByText(/from a local repo or worktrees folder/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /choose folder/i })).toBeTruthy();
+    unmount();
+    renderModal(vi.fn(), vi.fn(), NO_PICKER);
+    expect(screen.getByText(/from a local repo or worktrees folder/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /choose folder/i })).toBeNull();
+  });
+});
 
 describe("LoadModal — unified URL field (PR + diff URL)", () => {
   it("renders a single 'From URL' section with a unified URL field", () => {

@@ -15,10 +15,8 @@ import type { Capabilities } from "../primitives/capability";
 import type { DraftComment } from "../persist";
 
 const {
-  fetchDefinitionCapabilitiesMock,
   fetchDefinitionMock,
 } = vi.hoisted(() => ({
-  fetchDefinitionCapabilitiesMock: vi.fn(),
   fetchDefinitionMock: vi.fn(),
 }));
 
@@ -36,10 +34,16 @@ const ALL_CAPABLE: Capabilities = {
   "picker.directory": { available: true },
 };
 
-function Providers({ children }: { children: React.ReactNode }) {
+function Providers({
+  children,
+  capabilities = ALL_CAPABLE,
+}: {
+  children: React.ReactNode;
+  capabilities?: Capabilities;
+}) {
   return (
     <CredentialsProvider>
-      <CapabilityProvider base={ALL_CAPABLE}>{children}</CapabilityProvider>
+      <CapabilityProvider base={capabilities}>{children}</CapabilityProvider>
     </CredentialsProvider>
   );
 }
@@ -112,18 +116,12 @@ vi.mock("../usePlan", () => ({
 }));
 
 vi.mock("../definitionNav", () => ({
-  fetchDefinitionCapabilities: fetchDefinitionCapabilitiesMock,
   fetchDefinition: fetchDefinitionMock,
   isProgrammingLanguage: (language: string) =>
     [
       "js", "jsx", "ts", "tsx", "javascript", "typescript",
       "php", "phtml",
     ].includes(language),
-  findCapabilityForLanguage: (
-    caps: { languages?: Array<{ languageIds: string[] }> } | null,
-    language: string,
-  ) =>
-    caps?.languages?.find((c) => c.languageIds.includes(language)) ?? null,
 }));
 
 vi.mock("./Sidebar", () => ({
@@ -218,7 +216,6 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 afterEach(cleanup);
 afterEach(() => {
-  fetchDefinitionCapabilitiesMock.mockReset();
   fetchDefinitionMock.mockReset();
   isTauriMock.mockReturnValue(false);
   keychainGetMock.mockResolvedValue(null);
@@ -228,22 +225,52 @@ afterEach(() => {
 
 window.HTMLElement.prototype.scrollIntoView = vi.fn();
 
+describe("ReviewWorkspace def chip", () => {
+  const NO_TS: Capabilities = {
+    ...ALL_CAPABLE,
+    "lsp.typescript": {
+      available: false,
+      reason: "No TS language server discovered.",
+      setup: [{ label: "npm (global)", command: "npm i -g typescript-language-server" }],
+    },
+  };
+
+  function renderChip(capabilities: Capabilities) {
+    const changeset = fixtureServerDefinitionChangeset();
+    const state = initialState([changeset]);
+    const dispatch = vi.fn();
+    return render(
+      <Providers capabilities={capabilities}>
+        <ReviewWorkspace
+          state={state}
+          dispatch={dispatch}
+          rawDispatch={dispatch}
+          drafts={{}}
+          setDrafts={() => ({})}
+          themeId="light"
+          setThemeId={() => undefined}
+          onLoadChangeset={() => undefined}
+          currentSource={{ kind: "worktree", path: "/repo", branch: "feat/nav" }}
+        />
+      </Providers>,
+    );
+  }
+
+  it("reads 'TS LSP' from the capability context when lsp.typescript is available", async () => {
+    renderChip(ALL_CAPABLE);
+    expect(await screen.findByText("def: TS LSP")).toBeTruthy();
+  });
+
+  it("explains an unavailable language server with its reason and setup command in the tooltip", async () => {
+    renderChip(NO_TS);
+    const chip = await screen.findByText("def: TS unavailable");
+    expect(chip.getAttribute("title")).toContain("No TS language server discovered.");
+    expect(chip.getAttribute("title")).toContain("npm i -g typescript-language-server");
+  });
+});
+
 describe("ReviewWorkspace symbol navigation", () => {
   it("falls through to the server definition endpoint for worktree-backed TS diffs", async () => {
-    fetchDefinitionCapabilitiesMock.mockResolvedValue({
-      languages: [
-        {
-          id: "ts",
-          languageIds: ["ts", "tsx", "js", "jsx"],
-          available: true,
-          resolver: "typescript-language-server",
-          source: "path",
-          recommendedSetup: [],
-        },
-      ],
-      requiresWorktree: true,
-      anyAvailable: true,
-    });
     fetchDefinitionMock.mockResolvedValue({
       status: "ok",
       definitions: [
@@ -280,9 +307,6 @@ describe("ReviewWorkspace symbol navigation", () => {
       </Providers>,
     );
 
-    await waitFor(() =>
-      expect(fetchDefinitionCapabilitiesMock).toHaveBeenCalledTimes(1),
-    );
     fireEvent.click(await screen.findByRole("button", { name: "loadPrefs" }));
 
     await waitFor(() =>
@@ -382,7 +406,6 @@ function renderPrWorkspace(over: Partial<{ dispatch: Dispatch<Action> }> = {}) {
 
 describe("ReviewWorkspace — PR topbar", () => {
   beforeEach(() => {
-    fetchDefinitionCapabilitiesMock.mockResolvedValue({ languages: [] });
   });
 
   it("renders the PR title in the topbar", () => {
@@ -431,7 +454,6 @@ describe("ReviewWorkspace — PR topbar", () => {
 
 describe("ReviewWorkspace — PR auth-rejected banner", () => {
   beforeEach(() => {
-    fetchDefinitionCapabilitiesMock.mockResolvedValue({ languages: [] });
   });
 
   it("shows the auth-rejected banner after a refresh fails with github_auth_failed", async () => {
@@ -577,7 +599,6 @@ describe("ReviewWorkspace — PR auth-rejected banner", () => {
 
 describe("ReviewWorkspace — settings affordance", () => {
   beforeEach(() => {
-    fetchDefinitionCapabilitiesMock.mockResolvedValue({ languages: [] });
   });
 
   it("exposes a settings TopbarAction that opens the SettingsModal", async () => {
@@ -592,7 +613,6 @@ describe("ReviewWorkspace — settings affordance", () => {
 
 describe("ReviewWorkspace — AI off chip", () => {
   beforeEach(() => {
-    fetchDefinitionCapabilitiesMock.mockResolvedValue({ languages: [] });
   });
 
   it("renders the AI off chip when anthropic is missing AND the skip flag is set", async () => {
@@ -626,7 +646,6 @@ describe("ReviewWorkspace — AI off chip", () => {
 
 describe("ReviewWorkspace — inspector visibility", () => {
   beforeEach(() => {
-    fetchDefinitionCapabilitiesMock.mockResolvedValue({ languages: [] });
   });
 
   it("renders the Inspector panel when showInspector is stored true", () => {
@@ -666,7 +685,6 @@ describe("ReviewWorkspace — inspector visibility", () => {
 
 describe("ReviewWorkspace — inline comments", () => {
   beforeEach(() => {
-    fetchDefinitionCapabilitiesMock.mockResolvedValue({ languages: [] });
   });
 
   it("renders inline threads in the diff when inlineComments is stored true", () => {
@@ -700,7 +718,6 @@ describe("ReviewWorkspace — inline comments", () => {
 
 describe("ReviewWorkspace — inspector receives interactionsShownInline", () => {
   beforeEach(() => {
-    fetchDefinitionCapabilitiesMock.mockResolvedValue({ languages: [] });
     // Inspector is open by default; ensure it renders
     setPref("show-inspector", true);
   });
@@ -758,7 +775,6 @@ function userThreadKeys(state: ReviewState): string[] {
 
 describe("ReviewWorkspace — + comment mints a thread per click", () => {
   beforeEach(() => {
-    fetchDefinitionCapabilitiesMock.mockResolvedValue({ languages: [] });
     setPref("inline-comments", true);
   });
 

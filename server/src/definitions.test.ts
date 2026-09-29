@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getDefinitionCapabilities, resolveDefinition } from "./definitions.ts";
+import { resolveDefinition } from "./definitions.ts";
 
 let tmpRoot: string;
 const ORIGINAL_PATH = process.env.PATH;
@@ -36,54 +36,6 @@ afterEach(() => {
   }
   delete process.env.SHIPPABLE_TYPESCRIPT_LSP;
   delete process.env.SHIPPABLE_PHP_LSP;
-});
-
-describe("getDefinitionCapabilities", () => {
-  it("reports per-language availability with recommendedSetup attached", () => {
-    process.env.PATH = "/dev/null";
-
-    const caps = getDefinitionCapabilities();
-
-    expect(caps.requiresWorktree).toBe(true);
-    expect(caps.anyAvailable).toBe(false);
-    const ts = caps.languages.find((l) => l.id === "ts");
-    const php = caps.languages.find((l) => l.id === "php");
-    expect(ts).toBeDefined();
-    expect(php).toBeDefined();
-    expect(ts!.languageIds).toEqual(expect.arrayContaining(["ts", "tsx", "js", "jsx"]));
-    expect(php!.languageIds).toEqual(["php"]);
-    expect(ts!.available).toBe(false);
-    expect(php!.available).toBe(false);
-    expect(ts!.recommendedSetup.length).toBeGreaterThan(0);
-    expect(php!.recommendedSetup.length).toBeGreaterThan(0);
-  });
-
-  it("reports a configured TS LSP with source=configured", () => {
-    const binary = makeFakeBinary(tmpRoot, "typescript-language-server");
-    process.env.SHIPPABLE_TYPESCRIPT_LSP = binary;
-    process.env.PATH = "/dev/null";
-
-    const caps = getDefinitionCapabilities();
-
-    const ts = caps.languages.find((l) => l.id === "ts")!;
-    expect(ts.available).toBe(true);
-    expect(ts.source).toBe("configured");
-    expect(ts.resolver).toBe("typescript-language-server");
-    expect(caps.anyAvailable).toBe(true);
-  });
-
-  it("reports a PATH-discovered intelephense as the PHP resolver", () => {
-    const binDir = path.join(tmpRoot, "bin");
-    makeFakeBinary(binDir, "intelephense");
-    process.env.PATH = binDir;
-
-    const caps = getDefinitionCapabilities();
-
-    const php = caps.languages.find((l) => l.id === "php")!;
-    expect(php.available).toBe(true);
-    expect(php.resolver).toBe("intelephense");
-    expect(php.source).toBe("path");
-  });
 });
 
 describe("resolveDefinition (validation)", () => {

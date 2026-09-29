@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
-import { getDefinitionCapabilities, resolveDefinition } from "./definitions.ts";
+import { resolveDefinition } from "./definitions.ts";
 import { getCapabilities } from "./capabilities.ts";
 import { resolveCodeGraph, type CodeGraphRequest } from "./codeGraph.ts";
 import { generatePlan } from "./plan.ts";
@@ -165,9 +165,6 @@ export function createApp(): Server {
     if (req.method === "POST" && req.url === "/api/review") {
       markDeprecatedAnthropicEndpoint(res, "/api/review");
       return await handleReview(req, res, origin);
-    }
-    if (req.method === "GET" && req.url === "/api/definition/capabilities") {
-      return await handleDefinitionCapabilities(req, res, origin);
     }
     if (req.method === "GET" && req.url === "/api/capabilities") {
       return handleCapabilities(res, origin);
@@ -475,16 +472,6 @@ async function handleReview(
   const body = await readBody(req);
   writeCorsHeaders(res, origin);
   await streamReview(body, req, res);
-}
-
-async function handleDefinitionCapabilities(
-  _req: IncomingMessage,
-  res: ServerResponse,
-  origin: string | null,
-) {
-  writeCorsHeaders(res, origin);
-  res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(getDefinitionCapabilities()));
 }
 
 // GET /api/capabilities — the base capability set (§1.4, step 9).

@@ -8,6 +8,7 @@ import type {
 import { parseDiff } from "../parseDiff";
 import type { RecentSource } from "../recents";
 import { useWorktreeLoader } from "../useWorktreeLoader";
+import { WhenCapable } from "../CapabilityProvider";
 import type { Worktree } from "../useWorktreeLoader";
 import type { LoadOpts } from "../worktreeChangeset";
 import { CopyButton } from "./CopyButton";
@@ -208,7 +209,7 @@ export function LoadModal({ onLoad, onClose }: Props) {
           />
         )}
 
-        {worktrees.serverAvailable && (
+        {(
           <section className="modal__sec">
             <div className="modal__sec-h">From a local repo or worktrees folder</div>
             <p className="modal__hint">
@@ -216,13 +217,15 @@ export function LoadModal({ onLoad, onClose }: Props) {
               loads the latest committed diff from the worktree you pick.
             </p>
             <div className="modal__picker-actions">
-              <button
-                className="modal__btn modal__btn--primary"
-                onClick={worktrees.pickDirectory}
-                disabled={worktrees.wtPickerBusy}
-              >
-                {worktrees.wtPickerBusy ? "opening…" : "choose folder…"}
-              </button>
+              <WhenCapable capability="picker.directory">
+                <button
+                  className="modal__btn modal__btn--primary"
+                  onClick={worktrees.pickDirectory}
+                  disabled={worktrees.wtPickerBusy}
+                >
+                  {worktrees.wtPickerBusy ? "opening…" : "choose folder…"}
+                </button>
+              </WhenCapable>
               {worktrees.wtDir.trim() && (
                 <button
                   className="modal__btn"

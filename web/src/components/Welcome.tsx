@@ -9,6 +9,7 @@ import { parseDiff } from "../parseDiff";
 import type { RecentEntry, RecentSource } from "../recents";
 import { removeRecent } from "../recents";
 import { useWorktreeLoader } from "../useWorktreeLoader";
+import { WhenCapable } from "../CapabilityProvider";
 import type { LoadOpts } from "../worktreeChangeset";
 import { useGithubPrLoad, isGithubPrUrl } from "../useGithubPrLoad";
 import { GitHubTokenModal } from "./GitHubTokenModal";
@@ -103,7 +104,6 @@ export function Welcome({ recents, onLoad, onRecentsChange }: Props) {
   // smaller secondary one always lives below in the "From a file" section
   // so the CORS error message ("load it from the file input or paste box
   // below") always points at something the eye can find.
-  const [heroDropActive, setHeroDropActive] = useState(false);
   const [fileDropActive, setFileDropActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -321,10 +321,10 @@ export function Welcome({ recents, onLoad, onRecentsChange }: Props) {
           </section>
         )}
 
-        {/* Hero swaps based on capability: worktree picker when the local
-            server is up; drop-zone otherwise. The other inputs render below
-            either way. */}
-        {worktrees.serverAvailable === true ? (
+        {/* The worktree hero leads: the server is a hard dependency the
+            boot gate already enforced, so there is no "server down" layout.
+            The file drop and the other loaders render below. */}
+        {(
           <section className="welcome__hero welcome__wt">
             <h1 className="welcome__hero-h">Open a local worktree</h1>
             <p className="welcome__hero-sub">
@@ -332,13 +332,15 @@ export function Welcome({ recents, onLoad, onRecentsChange }: Props) {
               loads the latest committed diff from the worktree you pick.
             </p>
             <div className="welcome__wt-actions">
-              <button
-                className="welcome__btn welcome__btn--primary"
-                onClick={worktrees.pickDirectory}
-                disabled={worktrees.wtPickerBusy}
-              >
-                {worktrees.wtPickerBusy ? "opening…" : "choose folder…"}
-              </button>
+              <WhenCapable capability="picker.directory">
+                <button
+                  className="welcome__btn welcome__btn--primary"
+                  onClick={worktrees.pickDirectory}
+                  disabled={worktrees.wtPickerBusy}
+                >
+                  {worktrees.wtPickerBusy ? "opening…" : "choose folder…"}
+                </button>
+              </WhenCapable>
               {worktrees.wtDir.trim() && (
                 <button
                   className="welcome__btn"
@@ -452,41 +454,6 @@ export function Welcome({ recents, onLoad, onRecentsChange }: Props) {
               </ul>
             )}
           </section>
-        ) : (
-          <section className="welcome__hero">
-            <h1 className="welcome__hero-h">Drop in a diff to start</h1>
-            <p className="welcome__hero-sub">
-              Drop a <code>.diff</code> or <code>.patch</code> file here, or use
-              one of the loaders below.
-            </p>
-            <label
-              className={`welcome__drop ${heroDropActive ? "welcome__drop--active" : ""}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setHeroDropActive(true);
-              }}
-              onDragLeave={() => setHeroDropActive(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setHeroDropActive(false);
-                const f = e.dataTransfer.files?.[0];
-                if (f) loadFromFile(f);
-              }}
-            >
-              <span className="welcome__drop-strong">drop a diff here</span>
-              <span> or </span>
-              <span className="welcome__drop-strong">click to choose a file</span>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".diff,.patch,text/plain"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) loadFromFile(f);
-                }}
-              />
-            </label>
-          </section>
         )}
 
         {pr.tokenModal && (
@@ -527,7 +494,7 @@ export function Welcome({ recents, onLoad, onRecentsChange }: Props) {
           {pr.error && <div className="welcome__err">{pr.error}</div>}
         </section>
 
-        {worktrees.serverAvailable === true && (
+        {(
           <section className="welcome__sec">
             <h2 className="welcome__sec-h">From a file</h2>
             <label

@@ -40,46 +40,6 @@ export type DefinitionResponse =
       error: string;
     };
 
-export type DefinitionDiscoverySource =
-  | "configured"
-  | "path"
-  | "node_modules"
-  | "vendor"
-  | "bundled";
-
-export interface DefinitionRecommendedSetup {
-  label: string;
-  command: string;
-  notes?: string;
-}
-
-export interface DefinitionLanguageCapability {
-  id: string;
-  // Language ids accepted in DefinitionRequest.language (matches file.language).
-  languageIds: string[];
-  available: boolean;
-  resolver: string | null;
-  source: DefinitionDiscoverySource | null;
-  reason?: string;
-  recommendedSetup: DefinitionRecommendedSetup[];
-}
-
-export interface DefinitionCapabilities {
-  languages: DefinitionLanguageCapability[];
-  requiresWorktree: true;
-  // Convenience: true if any language module is currently available.
-  anyAvailable: boolean;
-}
-
-export function findCapabilityForLanguage(
-  caps: DefinitionCapabilities | null,
-  languageId: string,
-): DefinitionLanguageCapability | null {
-  if (!caps) return null;
-  const normalized = languageId.trim().toLowerCase();
-  return caps.languages.find((c) => c.languageIds.includes(normalized)) ?? null;
-}
-
 // Languages where definition navigation could conceivably apply. Files
 // whose `file.language` falls outside this list (markdown, json, yaml, plain
 // text, …) should not render the def-availability chip at all — a "JS/TS

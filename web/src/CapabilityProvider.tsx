@@ -97,6 +97,12 @@ export function useCapability(key: CapabilityKey): Capability {
   return useCtx("useCapability").effective[key];
 }
 
+/** The whole effective set — for callers whose key is computed (the def
+ *  chip maps a file language to an lsp.* key, or to none). */
+export function useCapabilities(): Capabilities {
+  return useCtx("useCapabilities").effective;
+}
+
 /** The workspace tells the provider which worktree the active changeset
  *  came from (null narrows the worktree-only keys off). */
 export function useSetCapabilityScope(): (scope: CapabilityScope) => void {

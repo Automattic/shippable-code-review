@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { apiUrl } from "./apiUrl";
+import { useState } from "react";
 import { postJson } from "./apiClient";
 import {
   EmptyDiffError,
@@ -31,7 +30,6 @@ interface Props {
 }
 
 export function useWorktreeLoader({ onLoad }: Props) {
-  const [serverAvailable, setServerAvailable] = useState<boolean | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [wtDir, setWtDir] = useState(
     () => localStorage.getItem(WORKTREES_DIR_KEY) ?? "",
@@ -45,21 +43,6 @@ export function useWorktreeLoader({ onLoad }: Props) {
     path: string;
     message: string;
   } | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(await apiUrl("/api/health"));
-        if (!cancelled) setServerAvailable(res.ok);
-      } catch {
-        if (!cancelled) setServerAvailable(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   async function scanWorktrees(dirOverride?: string) {
     const dir = (dirOverride ?? wtDir).trim();
@@ -149,7 +132,6 @@ export function useWorktreeLoader({ onLoad }: Props) {
     loadFromWorktree,
     pickDirectory,
     scanWorktrees,
-    serverAvailable,
     setShowManualPath,
     setWtDir,
     showManualPath,

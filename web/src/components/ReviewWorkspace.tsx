@@ -15,10 +15,7 @@ import type { Action } from "../state";
 import { reportStat } from "../reportStat";
 import {
   fetchDefinition,
-  fetchDefinitionCapabilities,
-  findCapabilityForLanguage,
   isProgrammingLanguage,
-  type DefinitionCapabilities,
   type DefinitionClickTarget,
   type DefinitionLocation,
 } from "../definitionNav";
@@ -32,9 +29,12 @@ import {
 } from "../PlanProvider";
 import {
   useApplyCapabilityEvent,
+  useCapabilities,
   useCapability,
   useSetCapabilityScope,
 } from "../CapabilityProvider";
+import { lspKeyForLanguage } from "../capabilities";
+import type { Capability, CapabilityKey } from "../primitives/capability";
 import { Sidebar } from "./Sidebar";
 import { DiffView } from "./DiffView";
 import { StatusBar, type ReviewJobChip } from "./StatusBar";
@@ -351,10 +351,6 @@ function ReviewWorkspaceInner({
     setInspectorWidth(next);
     persistInspectorWidth(next);
   };
-  const [definitionCapabilities, setDefinitionCapabilities] =
-    useState<DefinitionCapabilities | null>(null);
-  const [definitionCapabilitiesError, setDefinitionCapabilitiesError] =
-    useState<string | null>(null);
   const [definitionPeek, setDefinitionPeek] = useState<DefinitionPeekState>({
     kind: "idle",
   });
@@ -486,6 +482,12 @@ function ReviewWorkspaceInner({
   const activeWorktreeSource: WorktreeSource | null = cs.worktreeSource ?? null;
   const wtPath = activeWorktreeSource?.worktreePath ?? null;
   const wtSha = activeWorktreeSource?.commitSha ?? null;
+  // Where server-side language features run: the worktree this changeset
+  // was loaded from, or the one a PR overlay sits on. Null for a paste.
+  const currentWorkspaceRoot =
+    currentSource?.kind === "worktree"
+      ? currentSource.path
+      : (cs.worktreeSource?.worktreePath ?? null);
 
   // The active changeset's live review job — the StatusBar chip that makes
   // "queue AI review" visibly do something (the step-8 feedback gap). Set
@@ -513,8 +515,8 @@ function ReviewWorkspaceInner({
   // changeset's worktree, the same channel the stream binds.
   const setCapabilityScope = useSetCapabilityScope();
   useEffect(() => {
-    setCapabilityScope({ worktreePath: wtPath });
-  }, [setCapabilityScope, wtPath]);
+    setCapabilityScope({ worktreePath: currentWorkspaceRoot });
+  }, [setCapabilityScope, currentWorkspaceRoot]);
   const applyCapabilityEvent = useApplyCapabilityEvent();
   const agentWatching = useCapability("ai.mcp").available;
 
@@ -646,6 +648,13 @@ function ReviewWorkspaceInner({
     return () => setActivePlanCs(null);
   }, [cs, wtPath, setActivePlanCs]);
   const [showRegenConfirm, setShowRegenConfirm] = useState(false);
+  // Adjust-during-render: ai.mcp flipping off closes the dialog that would
+  // queue a job for an agent that is no longer there.
+  const [regenWatching, setRegenWatching] = useState(agentWatching);
+  if (regenWatching !== agentWatching) {
+    setRegenWatching(agentWatching);
+    if (!agentWatching) setShowRegenConfirm(false);
+  }
   useEffect(() => {
     if (planQuestions.length === 0) return;
     dispatch({ type: "STORE_QUESTIONS", changesetId: cs.id, questions: planQuestions });
@@ -997,38 +1006,15 @@ function ReviewWorkspaceInner({
       mouseTipTimeoutRef.current = null;
     }, 2600);
   }
-  const currentWorkspaceRoot =
-    currentSource?.kind === "worktree"
-      ? currentSource.path
-      : (cs.worktreeSource?.worktreePath ?? null);
   const definitionScopeKey = `${cs.id}:${file.id}:${currentWorkspaceRoot ?? ""}`;
-  const definitionCapability = findCapabilityForLanguage(definitionCapabilities, file.language);
-  const canUseServerDefinitions =
-    currentWorkspaceRoot !== null &&
-    definitionCapability?.available === true;
+  // The lsp.* capability for this file's language — already narrowed off
+  // by the provider when there is no worktree; null when no language
+  // module claims the language at all.
+  const capabilities = useCapabilities();
+  const lspKey = lspKeyForLanguage(file.language);
+  const definitionCapability: Capability | null = lspKey ? capabilities[lspKey] : null;
+  const canUseServerDefinitions = definitionCapability?.available === true;
   const allowAnyIdentifier = canUseServerDefinitions;
-
-  useEffect(() => {
-    let cancelled = false;
-    void fetchDefinitionCapabilities()
-      .then((capabilities) => {
-        if (cancelled) return;
-        setDefinitionCapabilities(capabilities);
-        setDefinitionCapabilitiesError(null);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setDefinitionCapabilities({
-          languages: [],
-          requiresWorktree: true,
-          anyAvailable: false,
-        });
-        setDefinitionCapabilitiesError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     if (!state.quiz.active) return;
@@ -1626,13 +1612,10 @@ function ReviewWorkspaceInner({
       return;
     }
     if (!definitionCapability) {
-      const supported = definitionCapabilities?.languages
-        .map((l) => l.id.toUpperCase())
-        .join(", ") ?? "none";
       setDefinitionPeek({
         kind: "unsupported",
         symbol: target.symbol,
-        message: `No language module handles ${file.language} yet. Supported: ${supported}.`,
+        message: `No language module handles ${file.language} yet. Supported: TS, PHP.`,
         scopeKey: definitionScopeKey,
       });
       return;
@@ -1641,16 +1624,7 @@ function ReviewWorkspaceInner({
       setDefinitionPeek({
         kind: "unsupported",
         symbol: target.symbol,
-        message: definitionCapability.reason ?? "Definition lookup is unavailable.",
-        scopeKey: definitionScopeKey,
-      });
-      return;
-    }
-    if (!canUseServerDefinitions) {
-      setDefinitionPeek({
-        kind: "unsupported",
-        symbol: target.symbol,
-        message: "Definition lookup is still initializing.",
+        message: definitionCapability.reason,
         scopeKey: definitionScopeKey,
       });
       return;
@@ -1799,10 +1773,10 @@ function ReviewWorkspaceInner({
             </>
           )}
           <DefinitionStatusChip
-            currentSource={currentSource}
             fileLanguage={file.language}
-            capabilities={definitionCapabilities}
-            fetchError={definitionCapabilitiesError}
+            hasWorkspaceRoot={currentWorkspaceRoot !== null}
+            lspKey={lspKey}
+            capability={definitionCapability}
           />
           <span className="topbar__author">@{cs.author}</span>
         </div>
@@ -2625,33 +2599,22 @@ function agentStartedThreads(
 }
 
 function DefinitionStatusChip({
-  currentSource,
   fileLanguage,
-  capabilities,
-  fetchError,
+  hasWorkspaceRoot,
+  lspKey,
+  capability,
 }: {
-  currentSource: RecentSource | null;
   fileLanguage: string;
-  capabilities: DefinitionCapabilities | null;
-  fetchError: string | null;
+  hasWorkspaceRoot: boolean;
+  lspKey: CapabilityKey | null;
+  capability: Capability | null;
 }) {
   // Hide entirely for non-programming files (markdown, json, yaml, …).
   // Plan-symbols.md L11: a "JS/TS only" chip on a markdown file is worse
   // than nothing.
   if (!isProgrammingLanguage(fileLanguage)) return null;
 
-  if (capabilities === null && !fetchError) {
-    return (
-      <span
-        className="topbar__meta-chip topbar__meta-chip--muted"
-        title="Checking definition-navigation support."
-      >
-        def: checking
-      </span>
-    );
-  }
-
-  if (currentSource?.kind !== "worktree") {
+  if (!hasWorkspaceRoot) {
     return (
       <span
         className="topbar__meta-chip topbar__meta-chip--muted"
@@ -2662,62 +2625,40 @@ function DefinitionStatusChip({
     );
   }
 
-  if (fetchError) {
-    return (
-      <span
-        className="topbar__meta-chip topbar__meta-chip--bad"
-        title={`Couldn't reach the server for capabilities: ${fetchError}`}
-      >
-        def: unreachable
-      </span>
-    );
-  }
-
-  const cap = findCapabilityForLanguage(capabilities, fileLanguage);
-
   // Programming language we *could* handle in principle, but no module
-  // claims it. Show the supported set so the user can see what's missing.
-  if (!cap) {
-    const supported = capabilities!.languages
-      .filter((l) => l.available)
-      .map((l) => l.id.toUpperCase());
-    if (supported.length === 0) {
-      return (
-        <span
-          className="topbar__meta-chip topbar__meta-chip--bad"
-          title="No language servers are currently configured. See the README for setup."
-        >
-          def: unavailable
-        </span>
-      );
-    }
+  // claims it. Name the supported set so the user can see what's missing.
+  if (!lspKey || !capability) {
     return (
       <span
         className="topbar__meta-chip topbar__meta-chip--muted"
-        title={`Supported here: ${supported.join(", ")}. ${fileLanguage} isn't wired up yet.`}
+        title={`Supported here: TS, PHP. ${fileLanguage} isn't wired up yet.`}
       >
-        {`def: ${supported.join(", ")} only`}
+        def: TS, PHP only
       </span>
     );
   }
 
-  if (cap.available) {
+  const label = lspKey === "lsp.typescript" ? "TS" : "PHP";
+  if (capability.available) {
     return (
       <span
         className="topbar__meta-chip topbar__meta-chip--ok"
-        title={`Go-to-definition uses ${cap.resolver ?? cap.id} against the loaded worktree root.`}
+        title={`Go-to-definition uses the ${label} language server against the loaded worktree root.`}
       >
-        {`def: ${cap.id.toUpperCase()} LSP`}
+        {`def: ${label} LSP`}
       </span>
     );
   }
 
+  // The capability's reason plus its setup hints — the one place the app
+  // tells you how to install a language server (§1.4 "feature off because X").
+  const setup = (capability.setup ?? []).map((s) => `${s.label}: ${s.command}`);
   return (
     <span
       className="topbar__meta-chip topbar__meta-chip--bad"
-      title={cap.reason ?? `Definition lookup unavailable for ${cap.id}.`}
+      title={[capability.reason, ...setup].join("\n")}
     >
-      {`def: ${cap.id.toUpperCase()} unavailable`}
+      {`def: ${label} unavailable`}
     </span>
   );
 }
