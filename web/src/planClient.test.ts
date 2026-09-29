@@ -16,6 +16,7 @@ const SERVER_PLAN: ServerPlan = {
   structure: { files: [], symbols: [] },
   claims: [{ text: "x", evidence: [{ kind: "description" }] }],
   entryPoints: [],
+  questions: null,
   generatedBy: "agent-1",
   createdAt: "2026-09-02T00:00:00.000Z",
 };
@@ -40,18 +41,25 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 describe("fetchLatestPlan", () => {
-  it("returns the server plan for a changeset", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ plan: SERVER_PLAN }));
-    const plan = await fetchLatestPlan("wt-abc");
+  it("returns the server plan and the visible quiz for a changeset", async () => {
+    const quiz = {
+      planId: "p-0",
+      questions: [
+        { id: "q-cs", type: "q1", target: { type: "changeset" }, prompt: "?", expectedAnswer: "!" },
+      ],
+    };
+    fetchMock.mockResolvedValue(jsonResponse({ plan: SERVER_PLAN, quiz }));
+    const { plan, quiz: got } = await fetchLatestPlan("wt-abc");
     expect(plan).toEqual(SERVER_PLAN);
+    expect(got).toEqual(quiz);
     expect(String(fetchMock.mock.calls[0][0])).toBe(
       "/api/plans?changesetId=wt-abc",
     );
   });
 
-  it("returns null when the server has none", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ plan: null }));
-    expect(await fetchLatestPlan("wt-none")).toBeNull();
+  it("returns nulls when the server has neither", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ plan: null, quiz: null }));
+    expect(await fetchLatestPlan("wt-none")).toEqual({ plan: null, quiz: null });
   });
 });
 

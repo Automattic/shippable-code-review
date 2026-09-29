@@ -16,7 +16,8 @@ import {
   type AgentQueueItemWire,
   type ServerPlan,
 } from "./planClient";
-import type { ChangeSet, Question, ReviewPlan } from "./types";
+import { questionFromWire } from "./quiz";
+import type { ChangeSet, Question, QuestionWire, ReviewPlan } from "./types";
 
 /** The stream events the plan surface consumes, handed in by the
  *  workspace's useChangesetStream via useApplyPlanStreamEvent. */
@@ -28,7 +29,11 @@ export type PlanStatus = "idle" | "loading" | "ready" | "fallback";
 
 export interface PlanState {
   plan: ReviewPlan;
+  /** The changeset's visible quiz (§12), targets resolved against the
+   *  loaded diff. Empty when there is none. */
   questions: Question[];
+  /** The plan that quiz belongs to — what answers are keyed by. */
+  quizPlanId: string | null;
   status: PlanStatus;
   error?: string;
   /** True while a claimed plan job is running (agent_queue.updated said
@@ -39,9 +44,16 @@ export interface PlanState {
 interface CacheEntry {
   status: Exclude<PlanStatus, "idle">;
   plan?: ReviewPlan;
-  questions: Question[];
   error?: string;
   working?: boolean;
+}
+
+/** The quiz is tracked apart from the plan entry: it outlives plans that
+ *  carry no questions (every rule floor, and an AI plan that omitted the
+ *  field), and it lands even when no AI plan replaces the rendered one. */
+interface QuizEntry {
+  planId: string;
+  questions: Question[];
 }
 
 interface PlanContextValue {
@@ -81,6 +93,9 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   const [entries, setEntries] = useState<Map<string, CacheEntry>>(
     () => new Map(),
   );
+  const [quizzes, setQuizzes] = useState<Map<string, QuizEntry>>(
+    () => new Map(),
+  );
 
   // Auto-fetch idempotence: one server read per cache key per session,
   // regardless of whether it found an AI plan (no entry is written when it
@@ -92,6 +107,9 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   const channelRef = useRef<string | null>(null);
   const activeKeyRef = useRef<string | null>(null);
   const activeCsIdRef = useRef<string | null>(null);
+  // The active changeset itself — a streamed quiz resolves its block
+  // targets against the loaded diff.
+  const activeCsRef = useRef<ChangeSet | null>(null);
   // In-flight regenerate wait. Holds the pre-regenerate entry so a
   // changeset switch mid-wait can restore it instead of leaving a
   // perpetual "loading" behind.
@@ -107,6 +125,20 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       return next;
     });
   }, []);
+
+  const landQuiz = useCallback(
+    (key: string, cs: ChangeSet, planId: string, wire: QuestionWire[]) => {
+      setQuizzes((prev) => {
+        const next = new Map(prev);
+        next.set(key, {
+          planId,
+          questions: wire.map((w) => questionFromWire(w, cs)),
+        });
+        return next;
+      });
+    },
+    [],
+  );
 
   const restoreOrClear = useCallback(
     (key: string, previous: CacheEntry | undefined) => {
@@ -126,12 +158,12 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       if (attemptedRef.current.has(key)) return;
       attemptedRef.current.add(key);
       fetchLatestPlan(cs.id)
-        .then((server) => {
-          if (!server || server.source !== "ai") return;
+        .then(({ plan, quiz }) => {
+          if (quiz) landQuiz(key, cs, quiz.planId, quiz.questions);
+          if (!plan || plan.source !== "ai") return;
           writeEntry(key, {
             status: "ready",
-            plan: serverPlanToReviewPlan(server),
-            questions: [],
+            plan: serverPlanToReviewPlan(plan),
           });
         })
         .catch(() => {
@@ -140,7 +172,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
           attemptedRef.current.delete(key);
         });
     },
-    [writeEntry],
+    [writeEntry, landQuiz],
   );
 
   const regenerate = useCallback(
@@ -152,7 +184,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         writeEntry(key, {
           status: "fallback",
           plan: previous?.plan,
-          questions: previous?.questions ?? [],
           error:
             "AI plans need a worktree changeset with a connected agent.",
         });
@@ -162,7 +193,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       writeEntry(key, {
         status: "loading",
         plan: previous?.plan,
-        questions: previous?.questions ?? [],
       });
       // Queue and stop — arrival rides the stream: `plan.created` flips
       // this entry ready, a failed job surfaces its error, and a claim
@@ -175,7 +205,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         writeEntry(key, {
           status: "fallback",
           plan: previous?.plan,
-          questions: previous?.questions ?? [],
           error: message,
         });
       });
@@ -190,19 +219,19 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     (cs: ChangeSet) => {
       const key = cacheKey(cs);
       fetchLatestPlan(cs.id)
-        .then((server) => {
-          if (!server || server.source !== "ai") return;
+        .then(({ plan, quiz }) => {
+          if (quiz) landQuiz(key, cs, quiz.planId, quiz.questions);
+          if (!plan || plan.source !== "ai") return;
           writeEntry(key, {
             status: "ready",
-            plan: serverPlanToReviewPlan(server),
-            questions: [],
+            plan: serverPlanToReviewPlan(plan),
           });
         })
         .catch(() => {
           // The stream will resync again, or the user regenerates.
         });
     },
-    [writeEntry],
+    [writeEntry, landQuiz],
   );
 
   const setActive = useCallback(
@@ -210,6 +239,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       const key = cs ? cacheKey(cs) : null;
       activeKeyRef.current = key;
       activeCsIdRef.current = cs?.id ?? null;
+      activeCsRef.current = cs;
       channelRef.current = worktreePath ?? null;
       if (regenerateRef.current && regenerateRef.current.key !== key) {
         // The stream follows the active changeset, so the event that
@@ -234,10 +264,13 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         const key = activeKeyRef.current;
         if (!key) return;
         if (regenerateRef.current?.key === key) regenerateRef.current = null;
+        // Omitted questions keep the current quiz; [] replaces it with none.
+        if (event.plan.questions !== null && activeCsRef.current) {
+          landQuiz(key, activeCsRef.current, event.plan.id, event.plan.questions);
+        }
         writeEntry(key, {
           status: "ready",
           plan: serverPlanToReviewPlan(event.plan),
-          questions: [],
         });
         return;
       }
@@ -267,29 +300,33 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       writeEntry(key, {
         status: "fallback",
         plan: previous?.plan,
-        questions: previous?.questions ?? [],
         error: item.errorMsg ?? "The plan job failed.",
       });
     },
-    [writeEntry],
+    [writeEntry, landQuiz],
   );
 
   const get = useCallback(
     (cs: ChangeSet): PlanState => {
       const rulePlan = planReview(cs);
-      const entry = entries.get(cacheKey(cs));
+      const key = cacheKey(cs);
+      const entry = entries.get(key);
+      const quiz = quizzes.get(key);
+      const questions = quiz?.questions ?? [];
+      const quizPlanId = quiz?.planId ?? null;
       if (!entry) {
-        return { plan: rulePlan, questions: [], status: "idle" };
+        return { plan: rulePlan, questions, quizPlanId, status: "idle" };
       }
       return {
         plan: entry.plan ?? rulePlan,
-        questions: entry.questions,
+        questions,
+        quizPlanId,
         status: entry.status,
         error: entry.error,
         working: entry.working,
       };
     },
-    [entries],
+    [entries, quizzes],
   );
 
   // Context value rebuilds on every entries change. That's the point — every

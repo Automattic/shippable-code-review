@@ -1,5 +1,19 @@
-import type { ChangeSet, Question } from "./types";
+import { blockAnchorForFileLines } from "./interactionAnchor";
+import type { ChangeSet, Question, QuestionWire } from "./types";
 
+/** A stored question becomes a Question against the loaded diff: block
+ *  targets gain the origin only the diff holder can derive; the other
+ *  targets are anchors already. */
+export function questionFromWire(wire: QuestionWire, cs: ChangeSet): Question {
+  const t = wire.target;
+  return {
+    ...wire,
+    target: t.type === "block" ? blockAnchorForFileLines(cs, t.file, t.lo, t.hi) : t,
+  };
+}
+
+/** Every code anchor carries its file, so a file mark surfaces the
+ *  questions anchored in that file — whole-file, block, or symbol alike. */
 export function eligibleQuestionsForFile(
   all: Question[],
   cs: ChangeSet,
@@ -9,24 +23,15 @@ export function eligibleQuestionsForFile(
   const askedSet = new Set(asked);
   const file = cs.files.find((f) => f.id === fileId);
   if (!file) return [];
-  const hunkIds = new Set(file.hunks.map((h) => h.id));
-  return all.filter((q) => {
-    if (askedSet.has(q.id)) return false;
-    const t = q.target;
-    switch (t.kind) {
-      case "changeset":
-        return false;
-      case "file":
-        return t.path === file.path;
-      case "hunk":
-        return hunkIds.has(t.hunkId);
-      case "symbol":
-        return t.definedIn === file.path;
-    }
-  });
+  return all.filter(
+    (q) =>
+      !askedSet.has(q.id) &&
+      q.target.type !== "changeset" &&
+      q.target.file === file.path,
+  );
 }
 
-/** Head of the eligible queue for a file mark. Order follows the server's
+/** Head of the eligible queue for a file mark. Order follows the agent's
  *  emission order — we don't re-sort. */
 export function pickNextForFile(
   all: Question[],
@@ -48,7 +53,7 @@ export function pickNextForChangeset(
   const askedSet = new Set(asked);
   const unanswered = all.filter((q) => !askedSet.has(q.id));
   return (
-    unanswered.find((q) => q.target.kind === "changeset") ??
+    unanswered.find((q) => q.target.type === "changeset") ??
     unanswered[0] ??
     null
   );

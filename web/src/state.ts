@@ -334,13 +334,24 @@ export type Action =
       readLines: { path: string; newRanges: Range[]; oldRanges: Range[] }[];
       fileSignOffs: string[];
       reviewedTokens: string[];
+      /** This user's answers to the changeset's visible quiz (§12). */
+      quizResponses: {
+        planId: string;
+        questionId: string;
+        answer: string;
+        selfEval: QuizSelfEval | null;
+        submittedAt: string;
+      }[];
     }
   | { type: "STORE_QUESTIONS"; changesetId: string; questions: Question[] }
   | { type: "TRIGGER_QUIZ_FOR_FILE"; changesetId: string; fileId: string }
   | { type: "TRIGGER_QUIZ_FOR_CHANGESET"; changesetId: string }
   | { type: "DISMISS_QUIZ" }
-  | { type: "SUBMIT_QUIZ_ANSWER"; questionId: string; answer: string; now: number }
-  | { type: "SET_QUIZ_SELF_EVAL"; questionId: string; selfEval: QuizSelfEval }
+  // `planId` is the plan whose quiz the question belongs to — what the
+  // server keys the answer by. The reducer doesn't read it; the progress
+  // sync wrapper does.
+  | { type: "SUBMIT_QUIZ_ANSWER"; planId: string; questionId: string; answer: string; now: number }
+  | { type: "SET_QUIZ_SELF_EVAL"; planId: string; questionId: string; selfEval: QuizSelfEval }
   | { type: "CLEAR_QUIZ_ACTIVE" };
 
 export function reducer(state: ReviewState, action: Action): ReviewState {
@@ -622,7 +633,25 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       if (action.reviewedTokens.length === 0) delete reviewedChangesets[cs.id];
       else reviewedChangesets[cs.id] = [...action.reviewedTokens];
 
-      return { ...state, readLines, reviewedFiles, reviewedChangesets };
+      // Quiz answers live on the server (step 9). Overlay them and mark
+      // them asked so an answered question isn't surfaced again after a
+      // reload; answers typed this session for other questions stay.
+      let quiz = state.quiz;
+      if (action.quizResponses.length > 0) {
+        const answers = { ...quiz.answers };
+        const asked = [...quiz.asked];
+        for (const r of action.quizResponses) {
+          answers[r.questionId] = {
+            answer: r.answer,
+            submittedAt: Date.parse(r.submittedAt),
+            selfEval: r.selfEval,
+          };
+          if (!asked.includes(r.questionId)) asked.push(r.questionId);
+        }
+        quiz = { ...quiz, answers, asked };
+      }
+
+      return { ...state, readLines, reviewedFiles, reviewedChangesets, quiz };
     }
     case "HYDRATE_FILE": {
       const csIdx = state.changesets.findIndex((c) => c.id === action.changesetId);

@@ -147,6 +147,41 @@ export function blockAnchorForHunkLines(
   };
 }
 
+/**
+ * The anchor for a span of a file's head-side line numbers — the coordinates
+ * an agent reading the worktree can name. Inside a hunk it is the same
+ * anchor a draft on those lines would get; outside every hunk (unchanged
+ * context, or a file this changeset doesn't contain) it keeps the
+ * coordinates and reads against head, like the file-anchored comment keys.
+ */
+export function blockAnchorForFileLines(
+  cs: ChangeSet,
+  path: string,
+  lo: number,
+  hi: number,
+): Extract<Anchor, { type: "block" }> {
+  const file = cs.files.find((f) => f.path === path);
+  for (const h of file?.hunks ?? []) {
+    const hiIdx = h.lines.findIndex((l) => l.newNo === hi);
+    if (hiIdx === -1) continue;
+    const loIdx = h.lines.findIndex((l) => l.newNo === lo);
+    const inHunk = blockAnchorForHunkLines(cs, h.id, loIdx === -1 ? hiIdx : loIdx, hiIdx);
+    if (inHunk?.type === "block") return inHunk;
+  }
+  return {
+    type: "block",
+    file: path,
+    lo,
+    hi,
+    origin: originFor(
+      { originSha: undefined, originType: undefined } as Interaction,
+      cs,
+      "head",
+      null,
+    ),
+  };
+}
+
 export function anchorFromInteraction(
   ix: Interaction,
   threadKey: string,

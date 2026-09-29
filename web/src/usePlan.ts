@@ -12,6 +12,9 @@ export type { PlanStatus };
 export interface UsePlanResult {
   plan: ReviewPlan;
   questions: Question[];
+  /** The plan the questions belong to — answers are keyed by it. Null
+   *  when the changeset has no quiz. */
+  quizPlanId: string | null;
   status: PlanStatus;
   error?: string;
   /** True while a claimed plan job is running — see PlanState.working. */

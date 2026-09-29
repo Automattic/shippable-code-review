@@ -65,13 +65,24 @@ export interface DraftComment {
   anchor: Anchor | null;
 }
 
-/** What we actually serialize — Sets become arrays, ephemeral fields drop. */
+/** The quiz slices that are the client's own: which question is up and
+ *  which have been surfaced. Questions come from the server plan, answers
+ *  from the server's progress snapshot (step 9). */
+interface PersistedQuiz {
+  active: QuizState["active"];
+  asked: string[];
+}
+
+/** What we actually serialize — Sets become arrays, ephemeral fields drop.
+ *  v10 → v11: the quiz contracts to `PersistedQuiz`. v9/v10 snapshots still
+ *  load — their quiz blob carries `active`/`asked` too; the stored
+ *  questions and answers are dropped (prototype data, starts empty). */
 interface PersistedSnapshot {
-  v: 10;
+  v: 11;
   cursor: Cursor;
   dismissedGuides: string[];
   drafts: Record<string, DraftComment>;
-  quiz: QuizState;
+  quiz: PersistedQuiz;
 }
 
 /** The read-only v8 shape at the legacy key. */
@@ -90,7 +101,7 @@ interface LegacySnapshot {
   reviewedChangesets: Record<string, string[]>;
   dismissedGuides: string[];
   drafts: Record<string, string>;
-  quiz: QuizState;
+  quiz: PersistedQuiz;
 }
 
 /** What hydration returns after validation. Both fields default to "no
@@ -120,11 +131,11 @@ export function buildSnapshot(
   drafts: Record<string, DraftComment>,
 ): PersistedSnapshot {
   return {
-    v: 10,
+    v: 11,
     cursor: state.cursor,
     dismissedGuides: Array.from(state.dismissedGuides).sort(),
     drafts,
-    quiz: state.quiz,
+    quiz: { active: state.quiz.active, asked: state.quiz.asked },
   };
 }
 
@@ -224,7 +235,7 @@ export function loadSession(changesets: ChangeSet[]): HydratedSession {
       state: {
         cursor,
         dismissedGuides: new Set(parsed.dismissedGuides),
-        quiz: parsed.quiz,
+        quiz: hydrateQuiz(parsed.quiz),
       },
       drafts: filterDrafts(normalizeDrafts(parsed.drafts), changesets, validHunkIds),
     };
@@ -243,7 +254,7 @@ export function loadSession(changesets: ChangeSet[]): HydratedSession {
     state: {
       cursor,
       dismissedGuides: new Set(legacy.dismissedGuides),
-      quiz: legacy.quiz,
+      quiz: hydrateQuiz(legacy.quiz),
     },
     drafts: filterDrafts(normalizeDrafts(legacy.drafts), changesets, validHunkIds),
   };
@@ -390,13 +401,13 @@ function isPersistedSnapshot(x: unknown): x is PersistedSnapshot {
   if (!x || typeof x !== "object") return false;
   const o = x as Record<string, unknown>;
   return (
-    (o.v === 9 || o.v === 10) &&
+    (o.v === 9 || o.v === 10 || o.v === 11) &&
     typeof o.cursor === "object" &&
     o.cursor !== null &&
     Array.isArray(o.dismissedGuides) &&
     typeof o.drafts === "object" &&
     o.drafts !== null &&
-    isQuizState(o.quiz)
+    isPersistedQuiz(o.quiz)
   );
 }
 
@@ -413,7 +424,7 @@ function isLegacySnapshot(x: unknown): x is LegacySnapshot {
     typeof o.reviewedChangesets !== "object" || o.reviewedChangesets === null ||
     !Array.isArray(o.dismissedGuides) ||
     typeof o.drafts !== "object" ||
-    !isQuizState(o.quiz)
+    !isPersistedQuiz(o.quiz)
   ) {
     return false;
   }
@@ -424,23 +435,23 @@ function isLegacySnapshot(x: unknown): x is LegacySnapshot {
   return true;
 }
 
-function isQuizState(x: unknown): x is QuizState {
+function hydrateQuiz(q: PersistedQuiz): QuizState {
+  return { questions: {}, answers: {}, active: q.active, asked: q.asked };
+}
+
+function isPersistedQuiz(x: unknown): x is PersistedQuiz {
   if (!x || typeof x !== "object") return false;
   const q = x as Record<string, unknown>;
-  if (
-    !q.questions || typeof q.questions !== "object" ||
-    !q.answers || typeof q.answers !== "object" ||
-    !Array.isArray(q.asked)
-  ) {
+  if (!Array.isArray(q.asked) || !q.asked.every((id) => typeof id === "string")) {
     return false;
   }
+  if (q.active === undefined) return false;
   if (q.active !== null) {
     if (typeof q.active !== "object") return false;
     const a = q.active as Record<string, unknown>;
     if (typeof a.questionId !== "string") return false;
     if (a.mode !== "single" && a.mode !== "sequence") return false;
   }
-  for (const id of q.asked) if (typeof id !== "string") return false;
   return true;
 }
 

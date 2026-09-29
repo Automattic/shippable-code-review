@@ -87,11 +87,15 @@ export function QuizPanel({ changesetId, quiz, onSubmit, onDismiss, onSelfEval }
 }
 
 function targetLabel(q: Question): string {
-  switch (q.target.kind) {
+  const t = q.target;
+  switch (t.type) {
     case "changeset": return "About: this changeset";
-    case "file": return `About: ${q.target.path}`;
-    case "hunk": return `About: hunk ${q.target.hunkId}`;
-    case "symbol": return `About: ${q.target.name} (${q.target.definedIn})`;
+    case "file": return `About: ${t.file}`;
+    case "block":
+      return t.lo === t.hi
+        ? `About: ${t.file}:${t.lo}`
+        : `About: ${t.file}:${t.lo}-${t.hi}`;
+    case "symbol": return `About: ${t.symbol} (${t.file})`;
   }
 }
 
@@ -184,8 +188,8 @@ function Reveal({ q, answer, onSelfEval, onBack }: {
       <div className="quiz-panel__prompt">{q.prompt}</div>
       <div className="quiz-panel__reveal-label">Your answer:</div>
       <blockquote className="quiz-panel__quote">{answer.answer}</blockquote>
-      <div className="quiz-panel__reveal-label">Claude's answer:</div>
-      <blockquote className="quiz-panel__quote">{q.claudeAnswer}</blockquote>
+      <div className="quiz-panel__reveal-label">Expected answer:</div>
+      <blockquote className="quiz-panel__quote">{q.expectedAnswer}</blockquote>
       <div className="quiz-panel__reveal-label">How did you do?</div>
       <div className="quiz-panel__actions">
         <button

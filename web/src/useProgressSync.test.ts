@@ -10,7 +10,9 @@ import type { ChangeSet, DiffFile, DiffLine, Hunk, ReviewState, WorktreeSource }
 const postFileSignOff = vi.fn();
 const postChangesetSignOff = vi.fn();
 const postReadLines = vi.fn();
+const postQuizResponse = vi.fn();
 vi.mock("./progressClient", () => ({
+  postQuizResponse: (...args: unknown[]) => postQuizResponse(...args),
   postFileSignOff: (...args: unknown[]) => postFileSignOff(...args),
   postChangesetSignOff: (...args: unknown[]) => postChangesetSignOff(...args),
   postReadLines: (...args: unknown[]) => postReadLines(...args),
@@ -76,6 +78,7 @@ beforeEach(() => {
   postFileSignOff.mockReset().mockResolvedValue(undefined);
   postChangesetSignOff.mockReset().mockResolvedValue(undefined);
   postReadLines.mockReset().mockResolvedValue(undefined);
+  postQuizResponse.mockReset().mockResolvedValue(undefined);
   upsertInteraction.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
@@ -183,6 +186,81 @@ describe("useProgressSync — TOGGLE_FILE_REVIEWED", () => {
     expect(dispatch.mock.calls[1][0]).toEqual({ type: "TOGGLE_FILE_REVIEWED", fileId: `${CS_ID}/a.ts` });
     // Exactly one network attempt — the revert must not re-trigger a POST.
     expect(postFileSignOff).toHaveBeenCalledOnce();
+    expect(toastHandler).toHaveBeenCalledOnce();
+    window.removeEventListener("shippable:toast", toastHandler);
+  });
+});
+
+// ── quiz answers ─────────────────────────────────────────────────────────
+
+describe("useProgressSync — quiz answers", () => {
+  it("mirrors a submitted answer to the server, keyed to the plan that asked", () => {
+    const state = baseState(makeChangeset());
+    const dispatch = vi.fn();
+    const { result } = renderHook(() => useProgressSync(state, dispatch, CS_ID));
+    const action: Action = {
+      type: "SUBMIT_QUIZ_ANSWER",
+      planId: "p-1",
+      questionId: "q-cs",
+      answer: "moves presence",
+      now: 1,
+    };
+    act(() => result.current.dispatch(action));
+    expect(dispatch).toHaveBeenCalledWith(action);
+    expect(postQuizResponse).toHaveBeenCalledWith(CS_ID, "p-1", "q-cs", { answer: "moves presence" });
+  });
+
+  it("mirrors a self-eval on its own", () => {
+    const state = baseState(makeChangeset());
+    const dispatch = vi.fn();
+    const { result } = renderHook(() => useProgressSync(state, dispatch, CS_ID));
+    act(() =>
+      result.current.dispatch({
+        type: "SET_QUIZ_SELF_EVAL",
+        planId: "p-1",
+        questionId: "q-cs",
+        selfEval: "missed",
+      }),
+    );
+    expect(postQuizResponse).toHaveBeenCalledWith(CS_ID, "p-1", "q-cs", { selfEval: "missed" });
+  });
+
+  it("does not POST without an active changeset", () => {
+    const state = baseState(makeChangeset());
+    const dispatch = vi.fn();
+    const { result } = renderHook(() => useProgressSync(state, dispatch, null));
+    act(() =>
+      result.current.dispatch({
+        type: "SUBMIT_QUIZ_ANSWER",
+        planId: "p-1",
+        questionId: "q-cs",
+        answer: "x",
+        now: 1,
+      }),
+    );
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(postQuizResponse).not.toHaveBeenCalled();
+  });
+
+  it("on failure: toasts and keeps the typed answer — nothing to toggle back, and losing the text would be worse", async () => {
+    postQuizResponse.mockRejectedValueOnce(new Error("network down"));
+    const state = baseState(makeChangeset());
+    const dispatch = vi.fn();
+    const toastHandler = vi.fn();
+    window.addEventListener("shippable:toast", toastHandler);
+    const { result } = renderHook(() => useProgressSync(state, dispatch, CS_ID));
+    await act(async () => {
+      result.current.dispatch({
+        type: "SUBMIT_QUIZ_ANSWER",
+        planId: "p-1",
+        questionId: "q-cs",
+        answer: "x",
+        now: 1,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(dispatch).toHaveBeenCalledOnce();
     expect(toastHandler).toHaveBeenCalledOnce();
     window.removeEventListener("shippable:toast", toastHandler);
   });
@@ -500,6 +578,7 @@ describe("useProgressSync — seedBaseline", () => {
         readLines: serverFiles,
         fileSignOffs: [],
         reviewedTokens: [],
+        quizResponses: [],
       }),
     });
 

@@ -115,11 +115,13 @@ describe("persist v9 — snapshot carries only client-side slices", () => {
     const state = initialState([cs]);
     const snap = buildSnapshot(state, { "some:key": { body: "draft text", anchor: null } });
 
-    expect(snap.v).toBe(10);
+    expect(snap.v).toBe(11);
     expect(snap.cursor).toEqual(state.cursor);
     expect(snap.dismissedGuides).toBeDefined();
     expect(snap.drafts).toEqual({ "some:key": { body: "draft text", anchor: null } });
-    expect(snap.quiz).toEqual(state.quiz);
+    // Questions come from the server plan and answers from the server's
+    // progress snapshot (step 9) — only the client-side quiz slices persist.
+    expect(snap.quiz).toEqual({ active: state.quiz.active, asked: state.quiz.asked });
     // Progress moved to the server — no trace of it in the snapshot.
     expect("readLines" in snap).toBe(false);
     expect("hunkKeys" in snap).toBe(false);
@@ -128,7 +130,7 @@ describe("persist v9 — snapshot carries only client-side slices", () => {
     expect("reviewedChangesets" in snap).toBe(false);
   });
 
-  it("round-trips cursor, dismissedGuides, drafts, quiz", () => {
+  it("round-trips cursor, dismissedGuides, drafts, and the quiz's active/asked — questions and answers are the server's", () => {
     const cs = makeChangeset();
     const state: ReviewState = {
       ...initialState([cs]),
@@ -139,14 +141,14 @@ describe("persist v9 — snapshot carries only client-side slices", () => {
             {
               id: "q-1",
               type: "q1",
-              target: { kind: "file", path: "cs1/f1.ts" },
+              target: { type: "file", file: "cs1/f1.ts" },
               prompt: "what?",
-              claudeAnswer: "answer",
+              expectedAnswer: "answer",
             },
           ],
         },
         answers: { "q-1": { answer: "my take", submittedAt: 123, selfEval: "got_it" } },
-        active: null,
+        active: { questionId: "q-2", mode: "sequence" },
         asked: ["q-1"],
       },
     };
@@ -157,7 +159,16 @@ describe("persist v9 — snapshot carries only client-side slices", () => {
     expect(hydrated.state).not.toBeNull();
     expect(hydrated.state!.cursor).toEqual(state.cursor);
     expect(hydrated.state!.dismissedGuides).toEqual(new Set(["guide-a"]));
-    expect(hydrated.state!.quiz).toEqual(state.quiz);
+    expect(hydrated.state!.quiz).toEqual({
+      questions: {},
+      answers: {},
+      active: { questionId: "q-2", mode: "sequence" },
+      asked: ["q-1"],
+    });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).quiz).toEqual({
+      active: { questionId: "q-2", mode: "sequence" },
+      asked: ["q-1"],
+    });
     expect(hydrated.drafts).toEqual({ [draftKey]: { body: "my draft", anchor: null } });
     // No progress fields in the hydrated shape.
     expect("readLines" in hydrated.state!).toBe(false);
@@ -231,6 +242,34 @@ describe("persist v9 — fails closed on non-v9 snapshots at the v2 key", () => 
     localStorage.setItem(STORAGE_KEY, "{ not json");
     expect(peekSession()).toBeNull();
     expect(loadSession([])).toEqual({ state: null, drafts: {} });
+  });
+
+  it("a v10 snapshot carries active/asked forward and drops its stored questions and answers", () => {
+    const cs = makeChangeset();
+    const cursor = initialState([cs]).cursor;
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        v: 10,
+        cursor,
+        dismissedGuides: [],
+        drafts: {},
+        quiz: {
+          questions: {
+            cs1: [{ id: "q-1", type: "q1", target: { kind: "changeset" }, prompt: "?", claudeAnswer: "old shape" }],
+          },
+          answers: { "q-1": { answer: "prototype data", submittedAt: 1, selfEval: null } },
+          active: { questionId: "q-1", mode: "single" },
+          asked: ["q-1"],
+        },
+      }),
+    );
+    expect(loadSession([cs]).state!.quiz).toEqual({
+      questions: {},
+      answers: {},
+      active: { questionId: "q-1", mode: "single" },
+      asked: ["q-1"],
+    });
   });
 
   it("rejects a snapshot with a malformed quiz blob", () => {

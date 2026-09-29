@@ -14,7 +14,7 @@ vi.mock("./planClient", async (importOriginal) => {
   const original = await importOriginal<typeof import("./planClient")>();
   return {
     ...original,
-    fetchLatestPlan: vi.fn().mockResolvedValue(null),
+    fetchLatestPlan: vi.fn().mockResolvedValue({ plan: null, quiz: null }),
     queueAgentJob: vi.fn().mockResolvedValue({ id: "q-1" }),
   };
 });
@@ -26,6 +26,7 @@ import {
   useRefetchPlan,
   useRegeneratePlan,
   useSetActivePlanCs,
+  useTriggerPlan,
 } from "./PlanProvider";
 import { fetchLatestPlan, queueAgentJob, type ServerPlan } from "./planClient";
 import type { ChangeSet } from "./types";
@@ -42,6 +43,7 @@ function aiPlan(overrides: Partial<ServerPlan> = {}): ServerPlan {
     structure: { files: [], symbols: [] },
     claims: [],
     entryPoints: [],
+    questions: null,
     generatedBy: null,
     createdAt: "2026-09-04T00:00:00.000Z",
     ...overrides,
@@ -59,6 +61,7 @@ function harness() {
       regenerate: useRegeneratePlan(),
       setActive: useSetActivePlanCs(),
       refetch: useRefetchPlan(),
+      trigger: useTriggerPlan(),
     }),
     { wrapper },
   );
@@ -176,9 +179,10 @@ describe("PlanProvider stream events", () => {
   it("refetch bypasses the once-per-session gate and lands the server's latest ai plan", async () => {
     const h = harness();
     act(() => h.result.current.setActive(CS, "/wt/a"));
-    vi.mocked(fetchLatestPlan).mockResolvedValue(
-      aiPlan({ headline: "Landed while the stream was down" }),
-    );
+    vi.mocked(fetchLatestPlan).mockResolvedValue({
+      plan: aiPlan({ headline: "Landed while the stream was down" }),
+      quiz: null,
+    });
     await act(async () => {
       h.result.current.refetch(CS);
     });
@@ -198,5 +202,67 @@ describe("PlanProvider stream events", () => {
     expect(h.result.current.state.status).toBe("loading");
     act(() => h.result.current.setActive(OTHER_CS, "/wt/b"));
     expect(h.result.current.state.status).toBe("ready");
+  });
+});
+
+describe("PlanProvider quiz (step 9)", () => {
+  const Q_CS = { id: "q-cs", type: "q1" as const, target: { type: "changeset" as const }, prompt: "What does this do?", expectedAnswer: "Moves presence." };
+  const Q_FILE = { id: "q-file", type: "q1" as const, target: { type: "file" as const, file: "a.ts" }, prompt: "And a.ts?", expectedAnswer: "Parses." };
+
+  beforeEach(() => {
+    vi.mocked(fetchLatestPlan).mockReset().mockResolvedValue({ plan: null, quiz: null });
+  });
+
+  it("starts with no quiz", () => {
+    const h = harness();
+    expect(h.result.current.state.questions).toEqual([]);
+    expect(h.result.current.state.quizPlanId).toBeNull();
+  });
+
+  it("the load read lands the visible quiz even when the latest plan is a rule floor", async () => {
+    vi.mocked(fetchLatestPlan).mockResolvedValue({
+      plan: aiPlan({ id: "p-floor", source: "rule" }),
+      quiz: { planId: "p-quiz", questions: [Q_CS] },
+    });
+    const h = harness();
+    act(() => h.result.current.setActive(CS, "/wt/a"));
+    await act(async () => {
+      h.result.current.trigger(CS);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(h.result.current.state.questions).toEqual([Q_CS]);
+    expect(h.result.current.state.quizPlanId).toBe("p-quiz");
+    // The rule floor itself still doesn't replace the rendered plan.
+    expect(h.result.current.state.status).toBe("idle");
+  });
+
+  it("a streamed ai plan with questions replaces the quiz and keys it to that plan", () => {
+    const h = harness();
+    act(() => h.result.current.setActive(CS, "/wt/a"));
+    act(() =>
+      h.result.current.apply({ kind: "plan.created", plan: aiPlan({ id: "p-2", questions: [Q_CS, Q_FILE] }) }),
+    );
+    expect(h.result.current.state.questions.map((q) => q.id)).toEqual(["q-cs", "q-file"]);
+    expect(h.result.current.state.quizPlanId).toBe("p-2");
+  });
+
+  it("a later plan that omits questions keeps the quiz; an explicit [] clears it", () => {
+    const h = harness();
+    act(() => h.result.current.setActive(CS, "/wt/a"));
+    act(() =>
+      h.result.current.apply({ kind: "plan.created", plan: aiPlan({ id: "p-2", questions: [Q_CS] }) }),
+    );
+    act(() =>
+      h.result.current.apply({ kind: "plan.created", plan: aiPlan({ id: "p-3", questions: null }) }),
+    );
+    expect(h.result.current.state.questions.map((q) => q.id)).toEqual(["q-cs"]);
+    expect(h.result.current.state.quizPlanId).toBe("p-2");
+
+    act(() =>
+      h.result.current.apply({ kind: "plan.created", plan: aiPlan({ id: "p-4", questions: [] }) }),
+    );
+    expect(h.result.current.state.questions).toEqual([]);
+    expect(h.result.current.state.quizPlanId).toBe("p-4");
   });
 });

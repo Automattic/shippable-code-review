@@ -381,7 +381,8 @@ export default function App() {
         const hasServerData =
           snap.readLines.length > 0 ||
           snap.fileSignOffs.length > 0 ||
-          snap.reviewedTokens.length > 0;
+          snap.reviewedTokens.length > 0 ||
+          snap.quizResponses.length > 0;
         if (hasServerData) {
           seedBaseline(activeCsId, snap.readLines);
           dispatch({
@@ -390,6 +391,7 @@ export default function App() {
             readLines: snap.readLines,
             fileSignOffs: snap.fileSignOffs,
             reviewedTokens: snap.reviewedTokens,
+            quizResponses: snap.quizResponses,
           });
           return;
         }
@@ -418,6 +420,9 @@ export default function App() {
           readLines: readLineFiles,
           fileSignOffs,
           reviewedTokens,
+          // The legacy blob's quiz answers are prototype data and start
+          // empty (step 9) — nothing to seed.
+          quizResponses: [],
         });
         for (const path of fileSignOffs) {
           postFileSignOff(activeCsId, path, true).catch((err: unknown) => {

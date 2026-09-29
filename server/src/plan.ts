@@ -8,7 +8,6 @@ import type {
   Claim,
   EntryPoint,
   EvidenceRef,
-  Question,
   ReviewPlan,
   StructureMap,
 } from "../../web/src/types.ts";
@@ -57,6 +56,11 @@ const QuestionSchema = z.object({
   prompt: z.string(),
   claudeAnswer: z.string(),
 });
+
+// This deprecated path keeps the question shape it shipped with; the live
+// quiz wire is QuestionWireSchema in plan-wire.ts (step 9). Nothing reads
+// these questions any more — they go when /api/plan does.
+type Question = z.infer<typeof QuestionSchema>;
 
 const PlanResponseSchema = z.object({
   intent: z.array(ClaimSchema),

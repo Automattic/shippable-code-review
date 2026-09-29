@@ -4,9 +4,18 @@
 
 import { getJson, postJson } from "./apiClient";
 import type { FileRanges, Range } from "./readLineRanges";
+import type { QuizSelfEval } from "./types";
 
 export interface ReadLineFile extends FileRanges {
   path: string;
+}
+
+export interface QuizResponse {
+  planId: string;
+  questionId: string;
+  answer: string;
+  selfEval: QuizSelfEval | null;
+  submittedAt: string;
 }
 
 /** GET /api/progress response — the current user's rows for one changeset. */
@@ -14,6 +23,8 @@ export interface ProgressSnapshot {
   readLines: ReadLineFile[];
   fileSignOffs: string[];
   reviewedTokens: string[];
+  /** Answers to the changeset's visible quiz. */
+  quizResponses: QuizResponse[];
 }
 
 /** Fetch the current user's progress for `changesetId`. */
@@ -57,6 +68,22 @@ export async function postChangesetSignOff(
     changesetId,
     reviewToken,
     signedOff,
+  });
+}
+
+/** Store a quiz answer, a self-eval, or both. A self-eval alone updates
+ *  the answer already stored for that question. */
+export async function postQuizResponse(
+  changesetId: string,
+  planId: string,
+  questionId: string,
+  response: { answer: string; selfEval?: QuizSelfEval } | { selfEval: QuizSelfEval },
+): Promise<void> {
+  await postJson<{ ok: true }>("/api/progress/quiz-response", {
+    changesetId,
+    planId,
+    questionId,
+    ...response,
   });
 }
 

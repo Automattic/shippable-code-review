@@ -625,6 +625,7 @@ function ReviewWorkspaceInner({
   const {
     plan,
     questions: planQuestions,
+    quizPlanId,
     status: planStatus,
     error: planError,
     working: planWorking,
@@ -655,10 +656,12 @@ function ReviewWorkspaceInner({
     setRegenWatching(agentWatching);
     if (!agentWatching) setShowRegenConfirm(false);
   }
+  // A known quiz lands as-is — including an empty one, which is the agent
+  // clearing it. No quiz at all (null) leaves the slice untouched.
   useEffect(() => {
-    if (planQuestions.length === 0) return;
+    if (quizPlanId === null) return;
     dispatch({ type: "STORE_QUESTIONS", changesetId: cs.id, questions: planQuestions });
-  }, [planQuestions, cs.id, dispatch]);
+  }, [planQuestions, quizPlanId, cs.id, dispatch]);
   const jumpTo = (c: Cursor) => dispatch({ type: "SET_CURSOR", cursor: c });
 
   async function handlePrRefresh(htmlUrl: string) {
@@ -2042,10 +2045,23 @@ function ReviewWorkspaceInner({
               isTauri() ? () => void openDetachedWindow("sidebar") : undefined
             }
             onQuizSubmit={(id, answer) =>
-              dispatch({ type: "SUBMIT_QUIZ_ANSWER", questionId: id, answer, now: Date.now() })}
+              quizPlanId !== null &&
+              dispatch({
+                type: "SUBMIT_QUIZ_ANSWER",
+                planId: quizPlanId,
+                questionId: id,
+                answer,
+                now: Date.now(),
+              })}
             onQuizDismiss={() => dispatch({ type: "DISMISS_QUIZ" })}
             onQuizSelfEval={(id, e) =>
-              dispatch({ type: "SET_QUIZ_SELF_EVAL", questionId: id, selfEval: e })}
+              quizPlanId !== null &&
+              dispatch({
+                type: "SET_QUIZ_SELF_EVAL",
+                planId: quizPlanId,
+                questionId: id,
+                selfEval: e,
+              })}
           />
         )}
         {showSidebar && !isSidebarDetached && (

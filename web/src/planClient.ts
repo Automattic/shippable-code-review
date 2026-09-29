@@ -1,5 +1,5 @@
 import { getJson, postJson } from "./apiClient";
-import type { ReviewPlan } from "./types";
+import type { QuestionWire, ReviewPlan } from "./types";
 
 // The step-7 plan channel: plans are read from the server (rule floor at
 // ingest, AI generations posted by an agent through the queue), and
@@ -16,17 +16,26 @@ export interface ServerPlan {
   structure: ReviewPlan["map"];
   claims: ReviewPlan["intent"];
   entryPoints: ReviewPlan["entryPoints"];
+  /** The quiz posted with this plan: null when the post carried none
+   *  (rule plans always), [] when the agent cleared it. */
+  questions: QuestionWire[] | null;
   generatedBy: string | null;
   createdAt: string;
 }
 
+/** The changeset's visible quiz: the questions of the newest plan that
+ *  carried any, and that plan's id — what answers are keyed by. */
+export interface ServerQuiz {
+  planId: string;
+  questions: QuestionWire[];
+}
+
 export async function fetchLatestPlan(
   changesetId: string,
-): Promise<ServerPlan | null> {
-  const body = await getJson<{ plan: ServerPlan | null }>(
+): Promise<{ plan: ServerPlan | null; quiz: ServerQuiz | null }> {
+  return getJson<{ plan: ServerPlan | null; quiz: ServerQuiz | null }>(
     `/api/plans?changesetId=${encodeURIComponent(changesetId)}`,
   );
-  return body.plan;
 }
 
 export function serverPlanToReviewPlan(p: ServerPlan): ReviewPlan {

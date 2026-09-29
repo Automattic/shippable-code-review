@@ -2523,6 +2523,7 @@ describe("APPLY_SERVER_PROGRESS", () => {
       readLines: [{ path: "src/a.ts", newRanges: [[10, 11]], oldRanges: [[15, 15]] }],
       fileSignOffs: [],
       reviewedTokens: [],
+      quizResponses: [],
     });
     expect(s1.readLines["csA/fa#h1"]).toEqual(new Set([0, 1]));
     expect(s1.readLines["csA/fa#h2"]).toEqual(new Set([0]));
@@ -2545,6 +2546,7 @@ describe("APPLY_SERVER_PROGRESS", () => {
       readLines: [{ path: "src/b.ts", newRanges: [[1, 1]], oldRanges: [] }],
       fileSignOffs: ["src/b.ts"],
       reviewedTokens: ["fresh-token"],
+      quizResponses: [],
     });
     // csA's slices are replaced wholesale…
     expect(s1.readLines["csA/fa#h1"]).toBeUndefined();
@@ -2571,6 +2573,7 @@ describe("APPLY_SERVER_PROGRESS", () => {
       readLines: [],
       fileSignOffs: [],
       reviewedTokens: [],
+      quizResponses: [],
     });
     expect(s1.readLines["csA/fa#h1"]).toBeUndefined();
     expect(s1.reviewedFiles.size).toBe(0);
@@ -2584,6 +2587,7 @@ describe("APPLY_SERVER_PROGRESS", () => {
       readLines: [{ path: "no/such.ts", newRanges: [[1, 5]], oldRanges: [] }],
       fileSignOffs: ["no/such.ts", "src/a.ts"],
       reviewedTokens: [],
+      quizResponses: [],
     });
     expect(Object.keys(s1.readLines)).not.toContain("no/such.ts");
     expect(s1.reviewedFiles).toEqual(new Set(["csA/fa"]));
@@ -2597,6 +2601,7 @@ describe("APPLY_SERVER_PROGRESS", () => {
       readLines: [{ path: "src/a.ts", newRanges: [[10, 12]], oldRanges: [] }],
       fileSignOffs: ["src/a.ts"],
       reviewedTokens: ["t"],
+      quizResponses: [],
     });
     expect(s1).toBe(s);
   });
@@ -2609,6 +2614,7 @@ describe("APPLY_SERVER_PROGRESS", () => {
       readLines: [{ path: "src/a.ts", newRanges: [[10, 12]], oldRanges: [] }],
       fileSignOffs: [],
       reviewedTokens: [],
+      quizResponses: [],
     });
     expect(s1.cursor).toEqual(s.cursor);
     expect(s1.selection).toEqual(s.selection);
@@ -3126,7 +3132,7 @@ describe("quiz", () => {
     type: "q1",
     target,
     prompt: `Q ${id}`,
-    claudeAnswer: `Claude says ${id}`,
+    expectedAnswer: `Expected ${id}`,
   });
 
   function buildSampleChangeset(): ChangeSet {
@@ -3145,8 +3151,8 @@ describe("quiz", () => {
 
   it("STORE_QUESTIONS lands questions under the changeset id", () => {
     const initial = initialState([], {});
-    const q1 = sampleQuestion("q-1", { kind: "file", path: "a.ts" });
-    const q2 = sampleQuestion("q-2", { kind: "changeset" });
+    const q1 = sampleQuestion("q-1", { type: "file", file: "a.ts" });
+    const q2 = sampleQuestion("q-2", { type: "changeset" });
     const next = reducer(initial, {
       type: "STORE_QUESTIONS",
       changesetId: "cs-1",
@@ -3167,7 +3173,7 @@ describe("quiz", () => {
 
   it("TRIGGER_QUIZ_FOR_FILE no-ops when active is already set", () => {
     const cs = buildSampleChangeset();
-    const q = sampleQuestion("q-1", { kind: "file", path: "a.ts" });
+    const q = sampleQuestion("q-1", { type: "file", file: "a.ts" });
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
@@ -3188,8 +3194,8 @@ describe("quiz", () => {
   it("TRIGGER_QUIZ_FOR_FILE sets active with mode 'single' to the head of the eligible queue", () => {
     const cs = buildSampleChangeset();
     const qs = [
-      sampleQuestion("q-1", { kind: "file", path: "a.ts" }),
-      sampleQuestion("q-2", { kind: "hunk", hunkId: "h-a-1" }),
+      sampleQuestion("q-1", { type: "file", file: "a.ts" }),
+      sampleQuestion("q-2", { type: "block", file: "a.ts", lo: 1, hi: 1, origin: { type: "committed", sha: "abc123" } }),
     ];
     const initial: ReviewState = {
       ...withChangeset(cs),
@@ -3206,8 +3212,8 @@ describe("quiz", () => {
   it("TRIGGER_QUIZ_FOR_FILE skips asked questions", () => {
     const cs = buildSampleChangeset();
     const qs = [
-      sampleQuestion("q-1", { kind: "file", path: "a.ts" }),
-      sampleQuestion("q-2", { kind: "hunk", hunkId: "h-a-1" }),
+      sampleQuestion("q-1", { type: "file", file: "a.ts" }),
+      sampleQuestion("q-2", { type: "block", file: "a.ts", lo: 1, hi: 1, origin: { type: "committed", sha: "abc123" } }),
     ];
     const initial: ReviewState = {
       ...withChangeset(cs),
@@ -3226,7 +3232,7 @@ describe("quiz", () => {
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
-        questions: { "cs-1": [sampleQuestion("q-cs", { kind: "changeset" })] },
+        questions: { "cs-1": [sampleQuestion("q-cs", { type: "changeset" })] },
         answers: {},
         active: null,
         asked: [],
@@ -3243,8 +3249,8 @@ describe("quiz", () => {
   it("TRIGGER_QUIZ_FOR_CHANGESET prefers a changeset-level question", () => {
     const cs = buildSampleChangeset();
     const qs = [
-      sampleQuestion("q-file", { kind: "file", path: "a.ts" }),
-      sampleQuestion("q-cs", { kind: "changeset" }),
+      sampleQuestion("q-file", { type: "file", file: "a.ts" }),
+      sampleQuestion("q-cs", { type: "changeset" }),
     ];
     const initial: ReviewState = {
       ...withChangeset(cs),
@@ -3260,8 +3266,8 @@ describe("quiz", () => {
   it("TRIGGER_QUIZ_FOR_CHANGESET falls back to any unanswered question when the changeset Q is asked", () => {
     const cs = buildSampleChangeset();
     const qs = [
-      sampleQuestion("q-cs", { kind: "changeset" }),
-      sampleQuestion("q-file", { kind: "file", path: "a.ts" }),
+      sampleQuestion("q-cs", { type: "changeset" }),
+      sampleQuestion("q-file", { type: "file", file: "a.ts" }),
     ];
     const initial: ReviewState = {
       ...withChangeset(cs),
@@ -3279,7 +3285,7 @@ describe("quiz", () => {
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
-        questions: { "cs-1": [sampleQuestion("q-cs", { kind: "changeset" })] },
+        questions: { "cs-1": [sampleQuestion("q-cs", { type: "changeset" })] },
         answers: {},
         active: null,
         asked: ["q-cs"],
@@ -3294,7 +3300,7 @@ describe("quiz", () => {
 
   it("SUBMIT_QUIZ_ANSWER stores answer, adds to asked, keeps active (same mode)", () => {
     const cs = buildSampleChangeset();
-    const q = sampleQuestion("q-1", { kind: "file", path: "a.ts" });
+    const q = sampleQuestion("q-1", { type: "file", file: "a.ts" });
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
@@ -3306,6 +3312,7 @@ describe("quiz", () => {
     };
     const next = reducer(initial, {
       type: "SUBMIT_QUIZ_ANSWER",
+      planId: "p-1",
       questionId: "q-1",
       answer: "my answer",
       now: 5000,
@@ -3321,7 +3328,7 @@ describe("quiz", () => {
 
   it("DISMISS_QUIZ in 'single' mode clears active and adds to asked", () => {
     const cs = buildSampleChangeset();
-    const q = sampleQuestion("q-1", { kind: "file", path: "a.ts" });
+    const q = sampleQuestion("q-1", { type: "file", file: "a.ts" });
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
@@ -3339,8 +3346,8 @@ describe("quiz", () => {
   it("DISMISS_QUIZ in 'sequence' mode advances to the next unanswered question", () => {
     const cs = buildSampleChangeset();
     const qs = [
-      sampleQuestion("q-cs", { kind: "changeset" }),
-      sampleQuestion("q-file", { kind: "file", path: "a.ts" }),
+      sampleQuestion("q-cs", { type: "changeset" }),
+      sampleQuestion("q-file", { type: "file", file: "a.ts" }),
     ];
     const initial: ReviewState = {
       ...withChangeset(cs),
@@ -3358,7 +3365,7 @@ describe("quiz", () => {
 
   it("DISMISS_QUIZ in 'sequence' mode clears active when nothing remains", () => {
     const cs = buildSampleChangeset();
-    const q = sampleQuestion("q-cs", { kind: "changeset" });
+    const q = sampleQuestion("q-cs", { type: "changeset" });
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
@@ -3375,7 +3382,7 @@ describe("quiz", () => {
 
   it("SET_QUIZ_SELF_EVAL writes the bucket without touching active", () => {
     const cs = buildSampleChangeset();
-    const q = sampleQuestion("q-1", { kind: "file", path: "a.ts" });
+    const q = sampleQuestion("q-1", { type: "file", file: "a.ts" });
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
@@ -3387,6 +3394,7 @@ describe("quiz", () => {
     };
     const next = reducer(initial, {
       type: "SET_QUIZ_SELF_EVAL",
+      planId: "p-1",
       questionId: "q-1",
       selfEval: "got_it",
     });
@@ -3396,7 +3404,7 @@ describe("quiz", () => {
 
   it("CLEAR_QUIZ_ACTIVE clears active without touching asked", () => {
     const cs = buildSampleChangeset();
-    const q = sampleQuestion("q-1", { kind: "file", path: "a.ts" });
+    const q = sampleQuestion("q-1", { type: "file", file: "a.ts" });
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: { questions: { "cs-1": [q] }, answers: {}, active: { questionId: "q-1", mode: "single" }, asked: [] },
@@ -3405,4 +3413,55 @@ describe("quiz", () => {
     expect(next.quiz.active).toBeNull();
     expect(next.quiz.asked).toEqual([]);
   });
+
+  it("APPLY_SERVER_PROGRESS hydrates quiz answers from the server and marks them asked", () => {
+    const initial = withChangeset(buildSampleChangeset());
+    const next = reducer(initial, {
+      type: "APPLY_SERVER_PROGRESS",
+      changesetId: "cs-1",
+      readLines: [],
+      fileSignOffs: [],
+      reviewedTokens: [],
+      quizResponses: [
+        {
+          planId: "p-1",
+          questionId: "q-1",
+          answer: "moves presence onto the capability event",
+          selfEval: "got_it",
+          submittedAt: "2026-09-29T00:01:00.000Z",
+        },
+      ],
+    });
+    expect(next.quiz.answers).toEqual({
+      "q-1": {
+        answer: "moves presence onto the capability event",
+        submittedAt: Date.UTC(2026, 8, 29, 0, 1, 0),
+        selfEval: "got_it",
+      },
+    });
+    // An answered question must not be surfaced again after a reload.
+    expect(next.quiz.asked).toEqual(["q-1"]);
+  });
+
+  it("APPLY_SERVER_PROGRESS with no quiz responses leaves local answers alone", () => {
+    const initial: ReviewState = {
+      ...withChangeset(buildSampleChangeset()),
+      quiz: {
+        questions: {},
+        answers: { "q-9": { answer: "typed a moment ago", submittedAt: 5, selfEval: null } },
+        active: null,
+        asked: ["q-9"],
+      },
+    };
+    const next = reducer(initial, {
+      type: "APPLY_SERVER_PROGRESS",
+      changesetId: "cs-1",
+      readLines: [],
+      fileSignOffs: [],
+      reviewedTokens: [],
+      quizResponses: [],
+    });
+    expect(next.quiz).toEqual(initial.quiz);
+  });
 });
+

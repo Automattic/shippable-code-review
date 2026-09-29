@@ -108,6 +108,7 @@ vi.mock("../usePlan", () => ({
   usePlan: () => ({
     plan: { entryPoints: [] },
     questions: [],
+    quizPlanId: null,
     status: "idle",
     error: undefined,
     generate: () => undefined,

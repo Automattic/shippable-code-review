@@ -15,7 +15,7 @@
 //   everything else → pass through untouched.
 
 import { useCallback, useEffect, useRef } from "react";
-import { postChangesetSignOff, postFileSignOff, postReadLines, type ReadLineFile } from "./progressClient";
+import { postChangesetSignOff, postFileSignOff, postQuizResponse, postReadLines, type ReadLineFile } from "./progressClient";
 import { fromFileRanges, toFileRanges, type FileRanges } from "./readLineRanges";
 import { getChangesetReviewToken } from "./state";
 import type { Action } from "./state";
@@ -229,6 +229,28 @@ export function useProgressSync(
             progressSyncDispatch(action);
             revertingRef.current = false;
             emitToast("Couldn't save review status — try again");
+          });
+        }
+        return;
+      }
+
+      if (action.type === "SUBMIT_QUIZ_ANSWER" || action.type === "SET_QUIZ_SELF_EVAL") {
+        const csId = changesetIdRef.current;
+        dispatch(action);
+        if (csId) {
+          // No revert on failure, unlike sign-offs: there is no toggle to
+          // flip back, and dropping the text the reviewer just typed would
+          // be worse than keeping it for the session.
+          postQuizResponse(
+            csId,
+            action.planId,
+            action.questionId,
+            action.type === "SUBMIT_QUIZ_ANSWER"
+              ? { answer: action.answer }
+              : { selfEval: action.selfEval },
+          ).catch((err: unknown) => {
+            console.error("[shippable] quiz answer sync failed:", err);
+            emitToast("Couldn't save your quiz answer — it won't survive a reload");
           });
         }
         return;
