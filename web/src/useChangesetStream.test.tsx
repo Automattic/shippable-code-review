@@ -56,7 +56,7 @@ function harness(changesetId: string | null = "cs-1") {
   const onResync = vi.fn();
   const onPlanCreated = vi.fn();
   const onQueueUpdated = vi.fn();
-  const onPresenceChanged = vi.fn();
+  const onCapabilityChanged = vi.fn();
   const hook = renderHook(
     ({ id }: { id: string | null }) =>
       useChangesetStream({
@@ -65,7 +65,7 @@ function harness(changesetId: string | null = "cs-1") {
         onResync,
         onPlanCreated,
         onQueueUpdated,
-        onPresenceChanged,
+        onCapabilityChanged,
         factory: (url) => new FakeEventSource(url),
       }),
     { initialProps: { id: changesetId } },
@@ -76,7 +76,7 @@ function harness(changesetId: string | null = "cs-1") {
     onResync,
     onPlanCreated,
     onQueueUpdated,
-    onPresenceChanged,
+    onCapabilityChanged,
   };
 }
 
@@ -168,15 +168,19 @@ describe("useChangesetStream", () => {
     );
   });
 
-  it("hands presence flips to onPresenceChanged", async () => {
-    const { onPresenceChanged } = harness();
+  it("hands capability flips to onCapabilityChanged", async () => {
+    const { onCapabilityChanged } = harness();
     await flush();
+    const off = { available: false, reason: "no agent is watching this worktree" };
     act(() => {
-      FakeEventSource.instances[0].push("presence.changed", { watching: true });
-      FakeEventSource.instances[0].push("presence.changed", { watching: false });
+      FakeEventSource.instances[0].push("capability.changed", {
+        key: "ai.mcp",
+        cap: { available: true },
+      });
+      FakeEventSource.instances[0].push("capability.changed", { key: "ai.mcp", cap: off });
     });
-    expect(onPresenceChanged).toHaveBeenNthCalledWith(1, true);
-    expect(onPresenceChanged).toHaveBeenNthCalledWith(2, false);
+    expect(onCapabilityChanged).toHaveBeenNthCalledWith(1, "ai.mcp", { available: true });
+    expect(onCapabilityChanged).toHaveBeenNthCalledWith(2, "ai.mcp", off);
   });
 
   it("invokes onResync when the server signals the gap can't be bridged", async () => {

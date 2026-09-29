@@ -1329,6 +1329,18 @@ function handleChangesetStream(
   // An immediate comment flushes the headers so EventSource `open` fires
   // without waiting for the first real event.
   res.write(`: connected\n\n`);
+  // The subscribe-time snapshot of `ai.mcp` (step 9): presence is
+  // per-channel state the client can't get anywhere else now that the
+  // replies snapshot no longer carries it. Un-stamped on purpose — it is
+  // not a bus event and must not be replayed as one.
+  if (typeof workdir === "string" && workdir.length > 0) {
+    res.write(
+      `event: capability.changed\ndata: ${JSON.stringify({
+        key: "ai.mcp",
+        cap: agentQueue.aiMcpCapability(workdir),
+      })}\n\n`,
+    );
+  }
   if (sub.resync) {
     writeFrame({ id: sub.latestId, event: "resync", data: {} });
   } else {
@@ -1848,7 +1860,7 @@ async function handleAgentListReplies(
   const replies = agentQueue.listReplies(wtPath);
   writeCorsHeaders(res, origin);
   res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify({ replies, watching: agentQueue.isWatching(wtPath) }));
+  res.end(JSON.stringify({ replies }));
 }
 
 function parseOrigin(value: string): string | null {

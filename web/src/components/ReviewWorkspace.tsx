@@ -493,18 +493,24 @@ function ReviewWorkspaceInner({
     setReviewJob(null);
   }
 
-  // One snapshot per worktree; queue stream events call refresh() and
-  // presence.changed drives the watching flag (step 8 — the 2s poll is
-  // gone).
+  // One snapshot per worktree; queue stream events call refresh() (step 8
+  // — the 2s poll is gone).
   const {
     delivered: deliveredComments,
     agentReplies: polledAgentReplies,
-    watching: agentWatching,
     lastSyncAt: deliveredLastSuccessAt,
     error: deliveredErrorState,
     refresh: refreshDelivered,
-    applyPresence,
   } = useDelivered({ worktreePath: wtPath });
+  // Watcher presence is the `ai.mcp` capability, seeded by the stream's
+  // subscribe-time frame and flipped by capability.changed. Reset on a
+  // worktree switch — the new stream re-seeds it.
+  const [agentWatching, setAgentWatching] = useState(false);
+  const [watchingWtPath, setWatchingWtPath] = useState(wtPath);
+  if (watchingWtPath !== wtPath) {
+    setWatchingWtPath(wtPath);
+    setAgentWatching(false);
+  }
 
   // The changeset stream (step 8). Only worktree-ingested changesets exist
   // server-side — a pasted diff has no row, so its stream would just 404.
@@ -542,7 +548,9 @@ function ReviewWorkspaceInner({
         refreshDelivered();
       }
     },
-    onPresenceChanged: applyPresence,
+    onCapabilityChanged: (key, cap) => {
+      if (key === "ai.mcp") setAgentWatching(cap.available);
+    },
   });
 
   // Reconcile polled agent entries into state.interactions through the

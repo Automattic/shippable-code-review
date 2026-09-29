@@ -25,20 +25,12 @@ export interface DeliveredResult {
    * arrivals ride the changeset stream directly.
    */
   agentReplies: PolledAgentReply[];
-  /**
-   * True while an agent is in watch mode for this worktree. Seeded by the
-   * snapshot fetch, then driven by presence.changed stream events via
-   * `applyPresence`.
-   */
-  watching: boolean;
   /** ISO of the last successful fetch; null until the first one lands. */
   lastSyncAt: string | null;
   /** True iff the most recent fetch errored. */
   error: boolean;
   /** Refetch both endpoints now — called on queue stream events. */
   refresh: () => void;
-  /** Apply a presence.changed stream event. */
-  applyPresence: (watching: boolean) => void;
 }
 
 export interface UseDeliveredArgs {
@@ -56,7 +48,6 @@ export function useDelivered({
 }: UseDeliveredArgs): DeliveredResult {
   const [delivered, setDelivered] = useState<DeliveredInteraction[]>([]);
   const [agentReplies, setAgentReplies] = useState<PolledAgentReply[]>([]);
-  const [watching, setWatching] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [error, setError] = useState(false);
   // Bumped by refresh(); the fetch effect keys on it.
@@ -71,7 +62,6 @@ export function useDelivered({
     setLastResetWorktree(worktreePath);
     setDelivered([]);
     setAgentReplies([]);
-    setWatching(false);
     setLastSyncAt(null);
     setError(false);
   }
@@ -103,7 +93,6 @@ export function useDelivered({
       }
       if (repliesResult.status === "fulfilled") {
         setAgentReplies(repliesResult.value.replies);
-        setWatching(repliesResult.value.watching);
         anyOk = true;
       }
       if (anyOk) setLastSyncAt(new Date().toISOString());
@@ -118,15 +107,12 @@ export function useDelivered({
   }, [worktreePath, fetchTick]);
 
   const refresh = useCallback(() => setFetchTick((t) => t + 1), []);
-  const applyPresence = useCallback((w: boolean) => setWatching(w), []);
 
   return {
     delivered,
     agentReplies,
-    watching,
     lastSyncAt,
     error,
     refresh,
-    applyPresence,
   };
 }

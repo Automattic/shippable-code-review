@@ -669,27 +669,6 @@ describe("GET /api/agent/replies", () => {
     expect(r.body.replies).toEqual([]);
   });
 
-  it("reports `watching` true only after a wait-for-work poll", async () => {
-    // Every claim poll stamps presence, and the marker is in-memory per
-    // process — use a dedicated channel so earlier tests' polls don't bleed
-    // into this one.
-    const watchedPath = await fs.mkdtemp(
-      path.join(os.tmpdir(), "shippable-watch-"),
-    );
-    try {
-      await execFileAsync("git", ["init"], { cwd: watchedPath });
-      const repliesUrl = `${baseUrl}/api/agent/replies?worktreePath=${encodeURIComponent(watchedPath)}`;
-
-      const before = await getJson(repliesUrl);
-      expect(before.body.watching).toBe(false);
-
-      await claimOnce(watchedPath);
-      const after = await getJson(repliesUrl);
-      expect(after.body.watching).toBe(true);
-    } finally {
-      await fs.rm(watchedPath, { recursive: true, force: true });
-    }
-  });
 });
 
 describe("legacy /api/agent/enqueue + /api/agent/unenqueue routes are gone", () => {

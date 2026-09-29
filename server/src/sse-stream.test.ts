@@ -7,6 +7,7 @@ import {
   resetForTests as resetBus,
   subscriberCountForTests,
 } from "./sse.ts";
+import { markWatchPoll, resetForTests as resetQueue } from "./agent-queue.ts";
 
 // Socket-bound coverage of GET /api/changesets/:id/stream — the open-stream
 // behavior the inject harness can't exercise (its promise resolves on
@@ -87,6 +88,7 @@ let streamUrl: string;
 beforeEach(async () => {
   server = await startTestServer();
   resetBus();
+  resetQueue();
   insertChangeset(
     {
       id: CS,
@@ -114,13 +116,32 @@ describe("GET /api/changesets/:id/stream", () => {
     s.close();
   });
 
+  it("sends the current ai.mcp capability as the first frame, un-stamped, so it never replays", async () => {
+    const s = openStream(streamUrl);
+    await until(() => s.frames.length === 1, "the capability frame");
+    expect(s.frames[0]).toEqual({
+      event: "capability.changed",
+      data: {
+        key: "ai.mcp",
+        cap: { available: false, reason: "no agent is watching this worktree" },
+      },
+    });
+    s.close();
+
+    markWatchPoll("/tmp/wt");
+    const watched = openStream(streamUrl);
+    await until(() => watched.frames.length >= 1, "the capability frame");
+    expect(watched.frames[0].data).toEqual({ key: "ai.mcp", cap: { available: true } });
+    watched.close();
+  });
+
   it("delivers bus events emitted after subscribe as id-stamped frames", async () => {
     const s = openStream(streamUrl);
-    await until(() => s.comments.length > 0, "stream open");
+    await until(() => s.frames.length === 1, "stream open");
     emit(CS, "plan.created", { planId: "p-1" });
     emit(CS, "agent_queue.updated", { id: "q-1", status: "claimed" });
-    await until(() => s.frames.length === 2, "two frames");
-    expect(s.frames).toEqual([
+    await until(() => s.frames.length === 3, "two frames");
+    expect(s.frames.slice(1)).toEqual([
       { id: "1", event: "plan.created", data: { planId: "p-1" } },
       {
         id: "2",
@@ -136,26 +157,26 @@ describe("GET /api/changesets/:id/stream", () => {
     emit(CS, "b", { n: 2 });
     emit(CS, "c", { n: 3 });
     const s = openStream(streamUrl, "1");
-    await until(() => s.frames.length === 2, "replayed frames");
-    expect(s.frames.map((f) => f.event)).toEqual(["b", "c"]);
+    await until(() => s.frames.length === 3, "replayed frames");
+    expect(s.frames.slice(1).map((f) => f.event)).toEqual(["b", "c"]);
     s.close();
   });
 
   it("sends a resync frame carrying the latest id when the gap can't be bridged", async () => {
     for (let i = 0; i < 300; i++) emit(CS, "x", { i });
     const s = openStream(streamUrl, "1");
-    await until(() => s.frames.length === 1, "the resync frame");
-    expect(s.frames[0]).toEqual({ id: "300", event: "resync", data: {} });
+    await until(() => s.frames.length === 2, "the resync frame");
+    expect(s.frames[1]).toEqual({ id: "300", event: "resync", data: {} });
     s.close();
   });
 
   it("binds the changeset to its worktree at subscribe, so channel-scoped emits arrive", async () => {
     const s = openStream(streamUrl);
-    await until(() => s.comments.length > 0, "stream open");
-    emitToChannelPath("/tmp/wt", "presence.changed", { watching: true });
-    await until(() => s.frames.length === 1, "the presence frame");
-    expect(s.frames[0].event).toBe("presence.changed");
-    expect(s.frames[0].data).toEqual({ watching: true });
+    await until(() => s.frames.length === 1, "stream open");
+    emitToChannelPath("/tmp/wt", "plan.created", { planId: "p-2" });
+    await until(() => s.frames.length === 2, "the channel-routed frame");
+    expect(s.frames[1].event).toBe("plan.created");
+    expect(s.frames[1].data).toEqual({ planId: "p-2" });
     s.close();
   });
 

@@ -35,14 +35,14 @@ function delivered(
   };
 }
 
-function repliesResult(watching: boolean): AgentRepliesResult {
-  return { replies: [], watching };
+function repliesResult(): AgentRepliesResult {
+  return { replies: [] };
 }
 
-function fetchers(watching = false) {
+function fetchers() {
   return {
     fetcher: vi.fn(async () => [delivered("r-1")]),
-    repliesFetcher: vi.fn(async () => repliesResult(watching)),
+    repliesFetcher: vi.fn(async () => repliesResult()),
   };
 }
 
@@ -82,18 +82,6 @@ describe("useDelivered", () => {
     });
     await waitFor(() => expect(f.fetcher).toHaveBeenCalledTimes(2));
     expect(f.repliesFetcher).toHaveBeenCalledTimes(2);
-  });
-
-  it("takes the initial watching flag from the snapshot and lets presence events override it", async () => {
-    const f = fetchers(true);
-    const hook = renderHook(() =>
-      useDelivered({ worktreePath: "/wt/a", ...f }),
-    );
-    await waitFor(() => expect(hook.result.current.watching).toBe(true));
-    act(() => hook.result.current.applyPresence(false));
-    expect(hook.result.current.watching).toBe(false);
-    act(() => hook.result.current.applyPresence(true));
-    expect(hook.result.current.watching).toBe(true);
   });
 
   it("a failed fetch flips error and freezes the last-known data", async () => {

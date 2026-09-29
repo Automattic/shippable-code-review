@@ -298,23 +298,30 @@ describe("sign-off writes", () => {
   });
 });
 
-describe("presence", () => {
+describe("watcher presence as the ai.mcp capability", () => {
   // Distinct per-test paths: watch stamps are module state in agent-queue.ts
-  // and other tests in this file poll "/wt/a".
-  it("emits watching:true on the first poll, nothing on refreshes, and watching:false after the TTL lapses", () => {
+  // and other tests in this file poll "/wt/a". Step 9: presence.changed is
+  // gone; the flip is capability.changed for ai.mcp (§1.4, §3b).
+  const WATCHING = { key: "ai.mcp", cap: { available: true } };
+  const NOT_WATCHING = {
+    key: "ai.mcp",
+    cap: { available: false, reason: "no agent is watching this worktree" },
+  };
+
+  it("emits available on the first poll, nothing on refreshes, and unavailable after the TTL lapses", () => {
     vi.useFakeTimers();
     bindChannelPath("cs-1", "/wt/presence-flip");
     markWatchPoll("/wt/presence-flip");
-    expect(names()).toEqual(["presence.changed"]);
-    expect(last().data).toEqual({ watching: true });
+    expect(names()).toEqual(["capability.changed"]);
+    expect(last().data).toEqual(WATCHING);
 
     vi.advanceTimersByTime(WATCH_TTL_MS / 2);
     markWatchPoll("/wt/presence-flip");
-    expect(names()).toEqual(["presence.changed"]);
+    expect(names()).toEqual(["capability.changed"]);
 
     vi.advanceTimersByTime(WATCH_TTL_MS);
-    expect(names()).toEqual(["presence.changed", "presence.changed"]);
-    expect(last().data).toEqual({ watching: false });
+    expect(names()).toEqual(["capability.changed", "capability.changed"]);
+    expect(last().data).toEqual(NOT_WATCHING);
   });
 
   it("a refresh postpones the expiry flip", () => {
@@ -324,8 +331,8 @@ describe("presence", () => {
     vi.advanceTimersByTime(WATCH_TTL_MS - 1000);
     markWatchPoll("/wt/presence-refresh");
     vi.advanceTimersByTime(WATCH_TTL_MS - 1000);
-    expect(names()).toEqual(["presence.changed"]);
+    expect(names()).toEqual(["capability.changed"]);
     vi.advanceTimersByTime(1000);
-    expect(last().data).toEqual({ watching: false });
+    expect(last().data).toEqual(NOT_WATCHING);
   });
 });

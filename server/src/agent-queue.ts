@@ -10,6 +10,7 @@ import { listCompletedInteractions } from "./db/queue-store.ts";
 import { latestPlanForChangeset } from "./db/plan-store.ts";
 import { resetForTests as resetDb } from "./db/index.ts";
 import { emitToChannelPath } from "./sse.ts";
+import type { Capability } from "../../web/src/primitives/capability.ts";
 
 /**
  * Mint a fresh agent-authored interaction id. `a-` prefix mirrors the
@@ -533,23 +534,38 @@ export const WATCH_TTL_MS = 90_000;
 const watchPolls = new Map<string, number>();
 
 // One expiry timer per worktree (step 8): when the TTL lapses without a
-// refresh, the watching:false flip is pushed instead of waiting to be
+// refresh, the flip to unavailable is pushed instead of waiting to be
 // polled. Unref'd so a pending timer never holds the process open.
 const watchExpiryTimers = new Map<string, NodeJS.Timeout>();
+
+/** Watcher presence as the `ai.mcp` capability (§1.4, §3b) — the shape the
+ *  stream's `capability.changed` frames carry, and the subscribe-time
+ *  snapshot the stream endpoint sends. */
+export function aiMcpCapability(worktreePath: string): Capability {
+  return isWatching(worktreePath)
+    ? { available: true }
+    : { available: false, reason: "no agent is watching this worktree" };
+}
 
 /** Stamp a watch poll for `worktreePath` — called when a pull carries `watch: true`. */
 export function markWatchPoll(worktreePath: string): void {
   const wasWatching = isWatching(worktreePath);
   watchPolls.set(worktreePath, Date.now());
   if (!wasWatching) {
-    emitToChannelPath(worktreePath, "presence.changed", { watching: true });
+    emitToChannelPath(worktreePath, "capability.changed", {
+      key: "ai.mcp",
+      cap: aiMcpCapability(worktreePath),
+    });
   }
   const pending = watchExpiryTimers.get(worktreePath);
   if (pending) clearTimeout(pending);
   const timer = setTimeout(() => {
     watchExpiryTimers.delete(worktreePath);
     if (!isWatching(worktreePath)) {
-      emitToChannelPath(worktreePath, "presence.changed", { watching: false });
+      emitToChannelPath(worktreePath, "capability.changed", {
+        key: "ai.mcp",
+        cap: aiMcpCapability(worktreePath),
+      });
     }
   }, WATCH_TTL_MS);
   timer.unref?.();
