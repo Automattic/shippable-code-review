@@ -6,6 +6,7 @@ import { initDb, resetForTests } from "./db/index.ts";
 import { attachRequestIdentity, type RequestIdentity } from "./identity.ts";
 import { getProgress, setFileSignOff } from "./db/progress-store.ts";
 import { getPrefs, setPref } from "./db/prefs-store.ts";
+import { insertPlan } from "./db/plan-store.ts";
 import {
   handleProgressGet,
   handleProgressReadLines,
@@ -13,6 +14,7 @@ import {
   handleProgressChangesetSignOff,
   handlePrefsGet,
   handlePrefsSet,
+  handleProgressQuizResponse,
   validateId,
   validatePath,
   validateRanges,
@@ -305,7 +307,7 @@ describe("GET /api/progress", () => {
     const res = mockRes();
     await handleProgressGet(req, res, null);
     expect(res.statusCode).toBe(200);
-    expect(res.jsonBody).toEqual({ readLines: [], fileSignOffs: [], reviewedTokens: [] });
+    expect(res.jsonBody).toEqual({ readLines: [], fileSignOffs: [], reviewedTokens: [], quizResponses: [] });
   });
 
   it("returns stored progress for the caller's identity", async () => {
@@ -319,6 +321,7 @@ describe("GET /api/progress", () => {
       readLines: [],
       fileSignOffs: ["a.ts"],
       reviewedTokens: [],
+      quizResponses: [],
     });
   });
 
@@ -328,7 +331,7 @@ describe("GET /api/progress", () => {
     identifyAs(req, "u1");
     const res = mockRes();
     await handleProgressGet(req, res, null);
-    expect(res.jsonBody).toEqual({ readLines: [], fileSignOffs: [], reviewedTokens: [] });
+    expect(res.jsonBody).toEqual({ readLines: [], fileSignOffs: [], reviewedTokens: [], quizResponses: [] });
   });
 });
 
@@ -605,5 +608,71 @@ describe("POST /api/prefs", () => {
     const res = mockRes();
     await handlePrefsSet(req, res, null);
     expect(res.statusCode).toBe(400);
+  });
+});
+
+describe("handleProgressQuizResponse", () => {
+  function quizPlan(changesetId = "wt-abc"): string {
+    return insertPlan({
+      changesetId,
+      source: "ai",
+      headline: "h",
+      structure: { files: [], symbols: [] },
+      claims: [],
+      entryPoints: [],
+      questions: [{ id: "q-cs", type: "q1", target: { type: "changeset" }, prompt: "?", expectedAnswer: "!" }],
+    });
+  }
+
+  async function post(body: unknown, userId: string | null = "u-romina") {
+    const req = mockReq({ method: "POST", url: "/api/progress/quiz-response", body: JSON.stringify(body) });
+    if (userId) identifyAs(req, userId);
+    const res = mockRes();
+    await handleProgressQuizResponse(req, res, null);
+    return res;
+  }
+
+  it("requires identity — no anonymous quiz answers (400, like every progress write)", async () => {
+    const res = await post({ changesetId: "wt-abc", planId: "p-1", questionId: "q-cs", answer: "x" }, null);
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("stores an answer and reads it back in the progress snapshot", async () => {
+    const planId = quizPlan();
+    const res = await post({ changesetId: "wt-abc", planId, questionId: "q-cs", answer: "moves presence" });
+    expect(res.statusCode).toBe(200);
+    expect(res.jsonBody).toEqual({ ok: true });
+    const snap = getProgress("u-romina", "wt-abc");
+    expect(snap.quizResponses).toHaveLength(1);
+    expect(snap.quizResponses[0]).toMatchObject({ planId, questionId: "q-cs", answer: "moves presence", selfEval: null });
+    expect(typeof snap.quizResponses[0].submittedAt).toBe("string");
+  });
+
+  it("a self-eval alone updates the existing row", async () => {
+    const planId = quizPlan();
+    await post({ changesetId: "wt-abc", planId, questionId: "q-cs", answer: "moves presence" });
+    const res = await post({ changesetId: "wt-abc", planId, questionId: "q-cs", selfEval: "claude_wrong" });
+    expect(res.statusCode).toBe(200);
+    expect(getProgress("u-romina", "wt-abc").quizResponses[0].selfEval).toBe("claude_wrong");
+  });
+
+  it("404s a self-eval with no answer to evaluate", async () => {
+    const planId = quizPlan();
+    const res = await post({ changesetId: "wt-abc", planId, questionId: "q-cs", selfEval: "missed" });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it("404s a plan that is not a plan of that changeset", async () => {
+    const planId = quizPlan("wt-other");
+    const res = await post({ changesetId: "wt-abc", planId, questionId: "q-cs", answer: "x" });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it("400s a body with neither answer nor selfEval, or an unknown selfEval", async () => {
+    const planId = quizPlan();
+    expect((await post({ changesetId: "wt-abc", planId, questionId: "q-cs" })).statusCode).toBe(400);
+    expect((await post({ changesetId: "wt-abc", planId, questionId: "q-cs", selfEval: "meh" })).statusCode).toBe(400);
+    expect((await post({ changesetId: "wt-abc", planId, questionId: "q-cs", answer: "" })).statusCode).toBe(400);
+    expect((await post({ changesetId: "wt-abc", questionId: "q-cs", answer: "x" })).statusCode).toBe(400);
   });
 });

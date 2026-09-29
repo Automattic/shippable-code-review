@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { initDb, resetForTests } from "./index.ts";
-import { insertPlan, latestPlanForChangeset } from "./plan-store.ts";
+import { insertPlan, latestPlanForChangeset, latestQuizPlanForChangeset } from "./plan-store.ts";
 
 beforeEach(async () => {
   await initDb({ SHIPPABLE_DB_PATH: ":memory:" });
@@ -64,5 +64,46 @@ describe("insertPlan / latestPlanForChangeset", () => {
 
   it("returns null for a changeset with no plan", () => {
     expect(latestPlanForChangeset("wt-none")).toBeNull();
+  });
+});
+
+describe("questions on the plan row (step 9, §12)", () => {
+  const Q = [
+    {
+      id: "q-cs",
+      type: "q1",
+      target: { type: "changeset" },
+      prompt: "What does this change do end to end?",
+      expectedAnswer: "Moves watcher presence onto the capability event.",
+    },
+  ];
+
+  it("a plan posted without questions stores null; one with [] stores []; latestPlan returns them parsed", () => {
+    insertPlan(makePlan({ createdAt: "2026-09-29T00:00:00.000Z" }));
+    expect(latestPlanForChangeset("wt-abc")!.questions).toBeNull();
+    insertPlan(makePlan({ source: "ai", questions: [], createdAt: "2026-09-29T00:00:01.000Z" }));
+    expect(latestPlanForChangeset("wt-abc")!.questions).toEqual([]);
+    insertPlan(makePlan({ source: "ai", questions: Q, createdAt: "2026-09-29T00:00:02.000Z" }));
+    expect(latestPlanForChangeset("wt-abc")!.questions).toEqual(Q);
+  });
+
+  it("latestQuizPlanForChangeset skips plans without questions — an omitted field never wipes a quiz", () => {
+    insertPlan(makePlan({ source: "ai", questions: Q, createdAt: "2026-09-29T00:00:00.000Z" }));
+    const quizPlanId = latestPlanForChangeset("wt-abc")!.id;
+    insertPlan(makePlan({ source: "ai", createdAt: "2026-09-29T00:00:01.000Z" }));
+    insertPlan(makePlan({ createdAt: "2026-09-29T00:00:02.000Z" }));
+    expect(latestPlanForChangeset("wt-abc")!.questions).toBeNull();
+    expect(latestQuizPlanForChangeset("wt-abc")!.id).toBe(quizPlanId);
+  });
+
+  it("latestQuizPlanForChangeset honors an explicit empty quiz — [] is the newest quiz, not a gap", () => {
+    insertPlan(makePlan({ source: "ai", questions: Q, createdAt: "2026-09-29T00:00:00.000Z" }));
+    insertPlan(makePlan({ source: "ai", questions: [], createdAt: "2026-09-29T00:00:01.000Z" }));
+    expect(latestQuizPlanForChangeset("wt-abc")!.questions).toEqual([]);
+  });
+
+  it("returns null when no plan ever carried questions", () => {
+    insertPlan(makePlan());
+    expect(latestQuizPlanForChangeset("wt-abc")).toBeNull();
   });
 });

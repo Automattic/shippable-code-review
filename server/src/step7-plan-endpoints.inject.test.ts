@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import * as agentQueue from "./agent-queue.ts";
 import { getDb, resetForTests } from "./db/index.ts";
-import { insertPlan, latestPlanForChangeset } from "./db/plan-store.ts";
+import { getPlan, insertPlan, latestPlanForChangeset } from "./db/plan-store.ts";
 import { claimNext, enqueueJob } from "./db/queue-store.ts";
 import { startInjectedApp, type InjectedApp } from "./test-helpers.ts";
 
@@ -327,5 +327,98 @@ describe("POST /api/agent/queue/complete", () => {
       body: { ok: true },
     });
     expect(r.status).toBe(400);
+  });
+});
+
+describe("POST /api/agent/plans — questions (step 9, §12)", () => {
+  const QUESTIONS = [
+    { id: "q-cs", type: "q1", target: { type: "changeset" }, prompt: "What does this do?", expectedAnswer: "Moves presence." },
+    { id: "q-block", type: "q2", target: { type: "block", file: "a.ts", lo: 3, hi: 9 }, prompt: "What if lo > hi?", expectedAnswer: "Rejected." },
+    { id: "q-sym", type: "q2", target: { type: "symbol", file: "a.ts", symbol: "parse" }, prompt: "Who calls parse?", expectedAnswer: "b.ts." },
+    { id: "q-file", type: "q1", target: { type: "file", file: "a.ts" }, prompt: "What does a.ts do?", expectedAnswer: "Parses." },
+  ];
+  function body(over: Record<string, unknown> = {}) {
+    return {
+      changesetId: "wt-abc",
+      headline: "tighten the parser",
+      structure: { files: [{ path: "a.ts" }], symbols: [] },
+      claims: [{ text: "x", evidence: [{ kind: "file", path: "a.ts" }] }],
+      entryPoints: [],
+      ...over,
+    };
+  }
+  const post = (b: unknown) =>
+    app.inject({
+      method: "POST",
+      url: "/api/agent/plans",
+      headers: { "x-shippable-user-id": "agent-1", "x-shippable-user-role": "ai" },
+      body: b,
+    });
+
+  it("stores every target shape and serves them back on GET /api/plans", async () => {
+    const r = await post(body({ questions: QUESTIONS }));
+    expect(r.status).toBe(200);
+    const get = await app.inject({ method: "GET", url: "/api/plans?changesetId=wt-abc" });
+    expect((get.body as { plan: { questions: unknown } }).plan.questions).toEqual(QUESTIONS);
+  });
+
+  it("omitted questions store null; an explicit [] stores []", async () => {
+    const omitted = await post(body());
+    expect(getPlan(omitted.body.id as string)!.questions).toBeNull();
+    const cleared = await post(body({ questions: [] }));
+    expect(getPlan(cleared.body.id as string)!.questions).toEqual([]);
+  });
+
+  it("rejects duplicate question ids within one post", async () => {
+    const r = await post(body({ questions: [QUESTIONS[0], { ...QUESTIONS[1], id: "q-cs" }] }));
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/question ids/i);
+  });
+
+  it("rejects an empty prompt or expectedAnswer, an unknown target, and an inverted block", async () => {
+    for (const bad of [
+      { ...QUESTIONS[0], prompt: "" },
+      { ...QUESTIONS[0], expectedAnswer: "" },
+      { ...QUESTIONS[0], target: { type: "hunk", hunkId: "h1" } },
+      { ...QUESTIONS[1], target: { type: "block", file: "a.ts", lo: 9, hi: 3 } },
+      { ...QUESTIONS[0], claudeAnswer: "old name", expectedAnswer: undefined },
+    ]) {
+      const r = await post(body({ questions: [bad] }));
+      expect(r.status, JSON.stringify(bad)).toBe(400);
+    }
+  });
+});
+
+describe("GET /api/plans — the visible quiz (step 9, §12)", () => {
+  const Q = [
+    { id: "q-cs", type: "q1" as const, target: { type: "changeset" as const }, prompt: "?", expectedAnswer: "!" },
+  ];
+  const base = {
+    changesetId: "wt-abc",
+    headline: "h",
+    structure: { files: [], symbols: [] },
+    claims: [],
+    entryPoints: [],
+  };
+
+  it("serves the quiz beside the plan, keyed to the plan that carried it", async () => {
+    const quizPlanId = insertPlan({ ...base, source: "ai", questions: Q, createdAt: "2026-09-29T00:00:00.000Z" });
+    const r = await app.inject({ method: "GET", url: "/api/plans?changesetId=wt-abc" });
+    expect((r.body as { quiz: unknown }).quiz).toEqual({ planId: quizPlanId, questions: Q });
+  });
+
+  it("keeps serving the quiz after a newer plan lands without questions — a reload must not lose it", async () => {
+    const quizPlanId = insertPlan({ ...base, source: "ai", questions: Q, createdAt: "2026-09-29T00:00:00.000Z" });
+    const floorId = insertPlan({ ...base, source: "rule", createdAt: "2026-09-29T00:01:00.000Z" });
+    const r = await app.inject({ method: "GET", url: "/api/plans?changesetId=wt-abc" });
+    const body = r.body as { plan: { id: string }; quiz: { planId: string } };
+    expect(body.plan.id).toBe(floorId);
+    expect(body.quiz.planId).toBe(quizPlanId);
+  });
+
+  it("quiz is null when no plan ever carried questions", async () => {
+    insertPlan({ ...base, source: "rule" });
+    const r = await app.inject({ method: "GET", url: "/api/plans?changesetId=wt-abc" });
+    expect((r.body as { quiz: unknown }).quiz).toBeNull();
   });
 });

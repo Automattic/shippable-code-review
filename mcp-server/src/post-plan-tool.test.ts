@@ -45,6 +45,21 @@ describe("handlePostPlan", () => {
     expect(headers["X-Shippable-User-Role"]).toBe("ai");
   });
 
+  it("forwards questions verbatim when the agent supplies them", async () => {
+    const questions = [
+      { id: "q-cs", type: "q1", target: { type: "changeset" }, prompt: "?", expectedAnswer: "!" },
+    ];
+    let sent: Record<string, unknown> = {};
+    await handlePostPlan({ ...PLAN_INPUT, questions }, {
+      port: 9999,
+      fetchFn: async (_url, init) => {
+        sent = JSON.parse(String(init!.body)) as Record<string, unknown>;
+        return jsonResponse({ id: "p-1" });
+      },
+    });
+    expect(sent.questions).toEqual(questions);
+  });
+
   it("surfaces the server's validation message on a 400", async () => {
     const result = await handlePostPlan(PLAN_INPUT, {
       port: 9999,

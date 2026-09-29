@@ -1,4 +1,5 @@
 import { getDb } from "./index.ts";
+import { latestQuizPlanForChangeset } from "./plan-store.ts";
 
 // Data-access layer for the `read_lines` + `sign_offs` + `reviewed_changesets`
 // tables. All three are keyed by user_id first — review progress is
@@ -13,10 +14,31 @@ export interface ReadLineFile {
   oldRanges: Range[];
 }
 
+export type QuizSelfEval = "got_it" | "claude_wrong" | "missed";
+
+export interface QuizResponse {
+  planId: string;
+  questionId: string;
+  answer: string;
+  selfEval: QuizSelfEval | null;
+  submittedAt: string;
+}
+
 export interface ProgressSnapshot {
   readLines: ReadLineFile[];
   fileSignOffs: string[];
   reviewedTokens: string[];
+  /** This user's answers to the changeset's visible quiz (§12) — the
+   *  latest plan that carried questions. */
+  quizResponses: QuizResponse[];
+}
+
+interface QuizResponseRow {
+  plan_id: string;
+  question_id: string;
+  answer: string;
+  self_eval: string | null;
+  submitted_at: string;
 }
 
 interface ReadLineRow {
@@ -75,6 +97,17 @@ export function getProgress(userId: string, changesetId: string): ProgressSnapsh
     .prepare("SELECT review_token FROM reviewed_changesets WHERE user_id = ? AND changeset_id = ?")
     .all(userId, changesetId) as { review_token: string }[];
 
+  const quizPlan = latestQuizPlanForChangeset(changesetId);
+  const quizRows = quizPlan
+    ? (db
+        .prepare(
+          `SELECT plan_id, question_id, answer, self_eval, submitted_at
+             FROM quiz_responses WHERE user_id = ? AND plan_id = ?
+             ORDER BY submitted_at, question_id`,
+        )
+        .all(userId, quizPlan.id) as QuizResponseRow[])
+    : [];
+
   return {
     readLines: readLineRows.map((row) => {
       const ranges = JSON.parse(row.ranges_json) as { new: Range[]; old: Range[] };
@@ -82,7 +115,57 @@ export function getProgress(userId: string, changesetId: string): ProgressSnapsh
     }),
     fileSignOffs: fileSignOffRows.map((row) => row.path),
     reviewedTokens: reviewedTokenRows.map((row) => row.review_token),
+    quizResponses: quizRows.map((row) => ({
+      planId: row.plan_id,
+      questionId: row.question_id,
+      answer: row.answer,
+      selfEval: row.self_eval as QuizSelfEval | null,
+      submittedAt: row.submitted_at,
+    })),
   };
+}
+
+/**
+ * One row per (plan, question, user). A submit writes the answer and its
+ * timestamp; a later self-eval updates that row. A self-eval with no answer
+ * to evaluate is `not_found` — there is nothing to attach it to.
+ */
+export function upsertQuizResponse(
+  userId: string,
+  r: {
+    planId: string;
+    questionId: string;
+    answer?: string;
+    selfEval?: QuizSelfEval;
+    submittedAt?: string;
+  },
+): "ok" | "not_found" {
+  const db = getDb();
+  if (r.answer !== undefined) {
+    db.prepare(
+      `INSERT INTO quiz_responses (plan_id, question_id, user_id, answer, self_eval, submitted_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(plan_id, question_id, user_id) DO UPDATE SET
+         answer = excluded.answer,
+         self_eval = COALESCE(excluded.self_eval, quiz_responses.self_eval),
+         submitted_at = excluded.submitted_at`,
+    ).run(
+      r.planId,
+      r.questionId,
+      userId,
+      r.answer,
+      r.selfEval ?? null,
+      r.submittedAt ?? new Date().toISOString(),
+    );
+    return "ok";
+  }
+  const result = db
+    .prepare(
+      `UPDATE quiz_responses SET self_eval = ?
+        WHERE plan_id = ? AND question_id = ? AND user_id = ?`,
+    )
+    .run(r.selfEval ?? null, r.planId, r.questionId, userId);
+  return result.changes === 0 ? "not_found" : "ok";
 }
 
 /** Signs off (or un-signs) a single file. Idempotent both ways. */

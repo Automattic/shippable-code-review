@@ -587,6 +587,7 @@ describe("persistIngestedChangeset: carry-forward at ingest", () => {
       readLines: [],
       fileSignOffs: [],
       reviewedTokens: [],
+      quizResponses: [],
     });
   });
 
@@ -871,6 +872,7 @@ describe("persistIngestedChangeset: carry-forward at ingest", () => {
       readLines: [],
       fileSignOffs: [],
       reviewedTokens: [],
+      quizResponses: [],
     });
   });
 

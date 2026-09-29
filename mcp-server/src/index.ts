@@ -125,6 +125,25 @@ async function main(): Promise<void> {
           .describe(
             "Up to three 'start here' pointers, in order: { fileId, hunkId?, reason: { text, evidence } }.",
           ),
+        questions: z
+          .array(z.unknown())
+          .optional()
+          .describe(
+            "Optional comprehension quiz for the reviewer — not graded; the " +
+              "reviewer answers, then sees your expectedAnswer and self-evaluates. " +
+              "Omit to keep the previous quiz; pass [] to clear it. Each question: " +
+              "{ id (unique within this post), type: 'q1' | 'q2', target, prompt " +
+              "(one sentence ending in ?), expectedAnswer (what a reviewer would say, " +
+              "not a doc) }. Targets: {type:'changeset'} | {type:'file', file} | " +
+              "{type:'symbol', file, symbol} | {type:'block', file, lo, hi} with " +
+              "head-side line numbers. Count: 2–10, at most (files in the diff + 1); " +
+              "size to cognitive load, not LOC — more for new APIs, abstractions, " +
+              "cross-module flow, or risky surfaces (auth, persistence, parsing input, " +
+              "schema); fewer for mechanical sweeps. Exactly one changeset-level q1 " +
+              "('what does this do?'), the rest file-level q1s plus 0–2 block/symbol " +
+              "q2s ('will this break if…?') on the richest files. Only ask what the " +
+              "diff itself answers.",
+          ),
       },
     },
     async (input) => {

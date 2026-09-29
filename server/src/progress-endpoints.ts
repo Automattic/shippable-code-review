@@ -11,9 +11,12 @@ import {
   getProgress,
   setFileSignOff,
   setChangesetSignOff,
+  upsertQuizResponse,
+  type QuizSelfEval,
   type ReadLineFile,
   type Range,
 } from "./db/progress-store.ts";
+import { getPlan } from "./db/plan-store.ts";
 import { getPrefs, setPref } from "./db/prefs-store.ts";
 import { emit } from "./sse.ts";
 
@@ -336,6 +339,90 @@ export async function handleProgressChangesetSignOff(
 }
 
 /** GET /api/prefs → { prefs: Record<key, unknown> } */
+const QUIZ_SELF_EVALS: readonly QuizSelfEval[] = ["got_it", "claude_wrong", "missed"];
+const MAX_ANSWER_BYTES = 16 * 1024;
+
+// POST /api/progress/quiz-response — body { changesetId, planId, questionId,
+// answer?, selfEval? }. A submit carries `answer` (with or without an eval);
+// a later eval carries `selfEval` alone and updates the existing row (§12).
+// `planId` must be a plan of `changesetId`: question ids are only unique
+// within one post, so the plan is what the answer is keyed to.
+export async function handleProgressQuizResponse(
+  req: IncomingMessage,
+  res: ServerResponse,
+  origin: string | null,
+): Promise<void> {
+  const userId = requireIdentity(req, res, origin);
+  if (userId === null) return;
+
+  const raw = await readJson(req);
+  if (!raw || typeof raw !== "object") {
+    writeJson(res, origin, 400, { error: "invalid JSON body" });
+    return;
+  }
+  const b = raw as Record<string, unknown>;
+
+  const changesetId = validateId(b.changesetId, "changesetId");
+  if (!changesetId.ok) {
+    writeJson(res, origin, 400, { error: changesetId.error });
+    return;
+  }
+  const planId = validateId(b.planId, "planId");
+  if (!planId.ok) {
+    writeJson(res, origin, 400, { error: planId.error });
+    return;
+  }
+  const questionId = validateId(b.questionId, "questionId");
+  if (!questionId.ok) {
+    writeJson(res, origin, 400, { error: questionId.error });
+    return;
+  }
+  const answer =
+    b.answer === undefined
+      ? undefined
+      : typeof b.answer === "string" &&
+          b.answer.trim() !== "" &&
+          Buffer.byteLength(b.answer) <= MAX_ANSWER_BYTES
+        ? b.answer
+        : null;
+  if (answer === null) {
+    writeJson(res, origin, 400, { error: "answer must be a non-empty string ≤ 16 KiB" });
+    return;
+  }
+  const selfEval =
+    b.selfEval === undefined
+      ? undefined
+      : QUIZ_SELF_EVALS.includes(b.selfEval as QuizSelfEval)
+        ? (b.selfEval as QuizSelfEval)
+        : null;
+  if (selfEval === null) {
+    writeJson(res, origin, 400, { error: `selfEval must be one of ${QUIZ_SELF_EVALS.join(", ")}` });
+    return;
+  }
+  if (answer === undefined && selfEval === undefined) {
+    writeJson(res, origin, 400, { error: "expected answer and/or selfEval" });
+    return;
+  }
+
+  const plan = getPlan(planId.value);
+  if (!plan || plan.changesetId !== changesetId.value) {
+    writeJson(res, origin, 404, { error: "no such plan for this changeset" });
+    return;
+  }
+
+  const result = upsertQuizResponse(userId, {
+    planId: planId.value,
+    questionId: questionId.value,
+    answer,
+    selfEval,
+  });
+  if (result === "not_found") {
+    writeJson(res, origin, 404, { error: "no answer to evaluate yet" });
+    return;
+  }
+  writeJson(res, origin, 200, { ok: true });
+}
+
 export async function handlePrefsGet(
   req: IncomingMessage,
   res: ServerResponse,

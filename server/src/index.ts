@@ -35,6 +35,7 @@ import {
   handleProgressReadLines,
   handleProgressFileSignOff,
   handleProgressChangesetSignOff,
+  handleProgressQuizResponse,
   handlePrefsGet,
   handlePrefsSet,
 } from "./progress-endpoints.ts";
@@ -49,7 +50,7 @@ import {
   type AgentQueueRequestType,
 } from "./db/queue-store.ts";
 import { PostPlanSchema } from "./plan-wire.ts";
-import { insertPlan } from "./db/plan-store.ts";
+import { insertPlan, latestQuizPlanForChangeset } from "./db/plan-store.ts";
 import { getPrefs } from "./db/prefs-store.ts";
 import { latestPlanForChangeset } from "./db/plan-store.ts";
 import { upsertUser } from "./db/user-store.ts";
@@ -246,6 +247,9 @@ export function createApp(): Server {
     }
     if (req.method === "POST" && req.url === "/api/progress/changeset-sign-off") {
       return await handleProgressChangesetSignOff(req, res, origin);
+    }
+    if (req.method === "POST" && req.url === "/api/progress/quiz-response") {
+      return await handleProgressQuizResponse(req, res, origin);
     }
     if (req.method === "GET" && req.url === "/api/prefs") {
       return await handlePrefsGet(req, res, origin);
@@ -1225,10 +1229,13 @@ function isAgentResponseIntent(value: unknown): value is AgentResponseIntent {
   );
 }
 
-// GET /api/plans?changesetId=<id> → { plan: StoredPlan | null }. The
+// GET /api/plans?changesetId=<id> → { plan: StoredPlan | null, quiz }. The
 // latest-wins reader (§7); null means the changeset never had an ingest
 // that wrote a floor — pre-step-4 loads and pasted diffs — and the client
-// falls back to its own rule plan.
+// falls back to its own rule plan. `quiz` is the visible quiz (§12): the
+// questions of the newest plan that carried any, with that plan's id —
+// served beside the plan because the latest plan is usually a rule floor
+// that carries none, and a reload must not lose the quiz.
 function handlePlansGet(
   req: IncomingMessage,
   res: ServerResponse,
@@ -1246,7 +1253,13 @@ function handlePlansGet(
   }
   writeCorsHeaders(res, origin);
   res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify({ plan: latestPlanForChangeset(changesetId) }));
+  const quizPlan = latestQuizPlanForChangeset(changesetId);
+  res.end(
+    JSON.stringify({
+      plan: latestPlanForChangeset(changesetId),
+      quiz: quizPlan ? { planId: quizPlan.id, questions: quizPlan.questions } : null,
+    }),
+  );
 }
 
 // GET /api/changesets/:id/stream — the SSE feed the web client's
@@ -1434,6 +1447,7 @@ async function handleAgentPostPlan(
     structure: b.structure,
     claims: b.claims,
     entryPoints: b.entryPoints,
+    questions: b.questions ?? null,
     generatedBy: getRequestIdentity(req)?.userId ?? null,
   });
   completePlanJobForChangeset(b.changesetId, planId);

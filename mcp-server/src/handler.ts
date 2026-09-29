@@ -219,6 +219,9 @@ export interface PostPlanInput {
   structure: unknown;
   claims: unknown[];
   entryPoints: unknown[];
+  /** Comprehension quiz for the reviewer (§12). Omit to keep the previous
+   *  quiz; [] clears it. */
+  questions?: unknown[];
 }
 
 /**

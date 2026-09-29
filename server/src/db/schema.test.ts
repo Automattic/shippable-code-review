@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 13", () => {
-      expect(SCHEMA_HEAD).toBe(13);
+    it("is 14", () => {
+      expect(SCHEMA_HEAD).toBe(14);
     });
   });
 
@@ -890,6 +890,62 @@ describe("schema migrations", () => {
       db = openDb(":memory:");
       runMigrations(db);
       db.exec("UPDATE schema_meta SET value = '12' WHERE key = 'schema_version'");
+      expect(() => runMigrations(db)).not.toThrow();
+      expect(getSchemaVersion(db)).toBe(SCHEMA_HEAD);
+    });
+  });
+
+  describe("schema v14 - quiz: plans.questions_json + quiz_responses", () => {
+    it("adds a nullable questions_json column to plans and creates quiz_responses", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+      db.prepare(
+        `INSERT INTO plans
+           (id, changeset_id, source, headline, structure_json, claims_json,
+            entry_points_json, generated_by, created_at, questions_json)
+         VALUES ('p-1', 'wt-abc', 'ai', 'add the thing',
+                 '{"files":[],"symbols":[]}', '[]', '[]', 'agent-1',
+                 '2026-09-29T00:00:00.000Z', '[{"id":"q-cs"}]')`,
+      ).run();
+      db.prepare(
+        `INSERT INTO plans
+           (id, changeset_id, source, headline, structure_json, claims_json,
+            entry_points_json, generated_by, created_at)
+         VALUES ('p-0', 'wt-abc', 'rule', 'floor',
+                 '{"files":[],"symbols":[]}', '[]', '[]', NULL,
+                 '2026-09-28T00:00:00.000Z')`,
+      ).run();
+      const rows = db
+        .prepare("SELECT id, questions_json FROM plans ORDER BY id")
+        .all() as Array<Record<string, unknown>>;
+      expect(rows).toEqual([
+        { id: "p-0", questions_json: null },
+        { id: "p-1", questions_json: '[{"id":"q-cs"}]' },
+      ]);
+
+      db.prepare(
+        `INSERT INTO quiz_responses
+           (plan_id, question_id, user_id, answer, self_eval, submitted_at)
+         VALUES ('p-1', 'q-cs', 'u-romina', 'moves presence onto the capability event', NULL,
+                 '2026-09-29T00:01:00.000Z')`,
+      ).run();
+      // (plan_id, question_id, user_id) is the primary key: a second answer
+      // to the same question by the same user is a conflict, not a row.
+      expect(() =>
+        db
+          .prepare(
+            `INSERT INTO quiz_responses
+               (plan_id, question_id, user_id, answer, self_eval, submitted_at)
+             VALUES ('p-1', 'q-cs', 'u-romina', 'again', NULL, '2026-09-29T00:02:00.000Z')`,
+          )
+          .run(),
+      ).toThrow();
+    });
+
+    it("is re-runnable — a rewind across v14 does not throw", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+      db.exec("UPDATE schema_meta SET value = '13' WHERE key = 'schema_version'");
       expect(() => runMigrations(db)).not.toThrow();
       expect(getSchemaVersion(db)).toBe(SCHEMA_HEAD);
     });

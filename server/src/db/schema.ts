@@ -3,7 +3,7 @@ import type { SqliteDb } from "./adapter.ts";
 // The `interactions` table and a `schema_meta` version row. `runMigrations`
 // applies ordered forward steps from the stored version up to `SCHEMA_HEAD`.
 
-export const SCHEMA_HEAD = 13;
+export const SCHEMA_HEAD = 14;
 
 type Migration = (db: SqliteDb) => void;
 
@@ -396,6 +396,33 @@ const MIGRATIONS: Migration[] = [
     db.exec(
       "CREATE INDEX IF NOT EXISTS plans_by_changeset ON plans(changeset_id, created_at DESC)"
     );
+  },
+  // v13 → v14: the quiz (v1-architecture §12; step-9 plan
+  // docs/superpowers/plans/2026-09-28-migration-step9-capabilities.md).
+  // Questions ride the plan post, so they live on the plan row —
+  // `questions_json` is NULL for rule plans and for AI plans posted without
+  // the field, `[]` when the agent explicitly cleared the quiz. Answers are
+  // per user in `quiz_responses`, keyed by the plan they answered (question
+  // ids are only unique within one post); `plan_id`/`user_id` are soft
+  // references per the step-6 precedent. Idempotent forms — rewinds cross
+  // this step, and ALTER TABLE has no IF NOT EXISTS, so the column add is
+  // guarded by a pragma lookup.
+  (db) => {
+    const cols = db.prepare("PRAGMA table_info(plans)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "questions_json")) {
+      db.exec("ALTER TABLE plans ADD COLUMN questions_json TEXT");
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS quiz_responses (
+        plan_id      TEXT NOT NULL,   -- soft reference to plans.id
+        question_id  TEXT NOT NULL,   -- Question.id within that plan
+        user_id      TEXT NOT NULL,   -- soft reference to users.id
+        answer       TEXT NOT NULL,
+        self_eval    TEXT,            -- 'got_it' | 'claude_wrong' | 'missed' | NULL
+        submitted_at TEXT NOT NULL,
+        PRIMARY KEY (plan_id, question_id, user_id)
+      )
+    `);
   },
 ];
 

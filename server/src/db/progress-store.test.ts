@@ -8,8 +8,11 @@ import {
   replaceReadLines,
   setChangesetSignOff,
   setFileSignOff,
+  upsertQuizResponse,
   type Range,
 } from "./progress-store.ts";
+import { insertPlan } from "./plan-store.ts";
+import type { QuestionWire } from "../plan-wire.ts";
 
 beforeEach(async () => {
   await initDb({ SHIPPABLE_DB_PATH: ":memory:" });
@@ -20,12 +23,60 @@ afterEach(() => {
 });
 
 describe("getProgress", () => {
-  it("returns empty readLines, fileSignOffs, reviewedTokens for an unknown user/changeset", () => {
+  it("returns empty readLines, fileSignOffs, reviewedTokens, quizResponses for an unknown user/changeset", () => {
     expect(getProgress("u1", "wt-abc123")).toEqual({
       readLines: [],
       fileSignOffs: [],
       reviewedTokens: [],
+      quizResponses: [],
     });
+  });
+});
+
+describe("quiz responses (step 9, §12)", () => {
+  const Q: QuestionWire[] = [
+    { id: "q-cs", type: "q1", target: { type: "changeset" }, prompt: "?", expectedAnswer: "!" },
+  ];
+
+  function quizPlan(createdAt: string, questions: QuestionWire[] | null = Q): string {
+    return insertPlan({
+      changesetId: "wt-abc",
+      source: "ai",
+      headline: "h",
+      structure: { files: [], symbols: [] },
+      claims: [],
+      entryPoints: [],
+      questions,
+      createdAt,
+    });
+  }
+
+  it("upserts one row per (plan, question, user): submit writes the answer, a later self-eval keeps it", () => {
+    const planId = quizPlan("2026-09-29T00:00:00.000Z");
+    upsertQuizResponse("u1", { planId, questionId: "q-cs", answer: "moves presence", submittedAt: "2026-09-29T00:01:00.000Z" });
+    upsertQuizResponse("u1", { planId, questionId: "q-cs", selfEval: "got_it" });
+    expect(getProgress("u1", "wt-abc").quizResponses).toEqual([
+      { planId, questionId: "q-cs", answer: "moves presence", selfEval: "got_it", submittedAt: "2026-09-29T00:01:00.000Z" },
+    ]);
+  });
+
+  it("a self-eval with no prior answer is refused — there is nothing to evaluate", () => {
+    const planId = quizPlan("2026-09-29T00:00:00.000Z");
+    expect(upsertQuizResponse("u1", { planId, questionId: "q-cs", selfEval: "missed" })).toBe("not_found");
+  });
+
+  it("the snapshot carries only the latest quiz plan's responses, per user", () => {
+    const old = quizPlan("2026-09-29T00:00:00.000Z");
+    upsertQuizResponse("u1", { planId: old, questionId: "q-cs", answer: "old answer", submittedAt: "2026-09-29T00:00:30.000Z" });
+    const current = quizPlan("2026-09-29T00:01:00.000Z");
+    upsertQuizResponse("u1", { planId: current, questionId: "q-cs", answer: "new answer", submittedAt: "2026-09-29T00:01:30.000Z" });
+    upsertQuizResponse("u2", { planId: current, questionId: "q-cs", answer: "someone else", submittedAt: "2026-09-29T00:01:31.000Z" });
+    const snap = getProgress("u1", "wt-abc").quizResponses;
+    expect(snap.map((r) => r.answer)).toEqual(["new answer"]);
+    // A regenerate without questions does not move the quiz — the old
+    // answers stay visible.
+    quizPlan("2026-09-29T00:02:00.000Z", null);
+    expect(getProgress("u1", "wt-abc").quizResponses.map((r) => r.answer)).toEqual(["new answer"]);
   });
 });
 
@@ -41,6 +92,7 @@ describe("replaceReadLines", () => {
       ],
       fileSignOffs: [],
       reviewedTokens: [],
+      quizResponses: [],
     });
   });
 
