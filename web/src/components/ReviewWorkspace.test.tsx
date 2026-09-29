@@ -10,6 +10,8 @@ import type { ChangeSet, PrSource, ReviewState } from "../types";
 import { parseReplyKey } from "../types";
 import { initialState, reducer } from "../state";
 import { CredentialsProvider } from "../auth/useCredentials";
+import { CapabilityProvider } from "../CapabilityProvider";
+import type { Capabilities } from "../primitives/capability";
 import type { DraftComment } from "../persist";
 
 const {
@@ -23,6 +25,24 @@ const {
 const { loadGithubPrMock } = vi.hoisted(() => ({
   loadGithubPrMock: vi.fn(),
 }));
+
+
+// Every server-side capability lit: the workspace tests exercise review
+// behavior, not gating. Gating has its own tests in CapabilityProvider.test.tsx.
+const ALL_CAPABLE: Capabilities = {
+  "lsp.typescript": { available: true },
+  "lsp.php": { available: true },
+  "ai.mcp": { available: false, reason: "no worktree loaded" },
+  "picker.directory": { available: true },
+};
+
+function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <CredentialsProvider>
+      <CapabilityProvider base={ALL_CAPABLE}>{children}</CapabilityProvider>
+    </CredentialsProvider>
+  );
+}
 
 vi.mock("../githubPrClient", () => ({
   loadGithubPr: loadGithubPrMock,
@@ -245,7 +265,7 @@ describe("ReviewWorkspace symbol navigation", () => {
     const dispatch = vi.fn();
 
     render(
-      <CredentialsProvider>
+      <Providers>
         <ReviewWorkspace
           state={state}
           dispatch={dispatch}
@@ -257,7 +277,7 @@ describe("ReviewWorkspace symbol navigation", () => {
           onLoadChangeset={() => undefined}
           currentSource={{ kind: "worktree", path: "/repo", branch: "feat/nav" }}
         />
-      </CredentialsProvider>,
+      </Providers>,
     );
 
     await waitFor(() =>
@@ -342,7 +362,7 @@ function renderPrWorkspace(over: Partial<{ dispatch: Dispatch<Action> }> = {}) {
   const dispatch: Dispatch<Action> = over.dispatch ?? vi.fn();
 
   const { container } = render(
-    <CredentialsProvider>
+    <Providers>
       <ReviewWorkspace
         state={state}
         dispatch={dispatch}
@@ -354,7 +374,7 @@ function renderPrWorkspace(over: Partial<{ dispatch: Dispatch<Action> }> = {}) {
         onLoadChangeset={() => undefined}
         currentSource={{ kind: "pr", prUrl: "https://github.com/owner/repo/pull/1" }}
       />
-    </CredentialsProvider>,
+    </Providers>,
   );
 
   return { state, dispatch, container };
@@ -536,7 +556,7 @@ describe("ReviewWorkspace — PR auth-rejected banner", () => {
     const state = initialState([cs]);
 
     render(
-      <CredentialsProvider>
+      <Providers>
         <ReviewWorkspace
           state={state}
           dispatch={vi.fn() as Dispatch<Action>}
@@ -548,7 +568,7 @@ describe("ReviewWorkspace — PR auth-rejected banner", () => {
           onLoadChangeset={() => undefined}
           currentSource={null}
         />
-      </CredentialsProvider>,
+      </Providers>,
     );
 
     expect(screen.getByText(/truncated by GitHub: too many files/i)).toBeTruthy();
@@ -713,7 +733,7 @@ function StatefulWorkspace({
   onState(state);
   onDrafts?.(drafts);
   return (
-    <CredentialsProvider>
+    <Providers>
       <ReviewWorkspace
         state={state}
         dispatch={dispatch}
@@ -725,7 +745,7 @@ function StatefulWorkspace({
         onLoadChangeset={() => undefined}
         currentSource={{ kind: "pr", prUrl: "https://github.com/owner/repo/pull/1" }}
       />
-    </CredentialsProvider>
+    </Providers>
   );
 }
 

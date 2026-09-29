@@ -30,6 +30,11 @@ import {
   useRefetchPlan,
   useSetActivePlanCs,
 } from "../PlanProvider";
+import {
+  useApplyCapabilityEvent,
+  useCapability,
+  useSetCapabilityScope,
+} from "../CapabilityProvider";
 import { Sidebar } from "./Sidebar";
 import { DiffView } from "./DiffView";
 import { StatusBar, type ReviewJobChip } from "./StatusBar";
@@ -502,15 +507,16 @@ function ReviewWorkspaceInner({
     error: deliveredErrorState,
     refresh: refreshDelivered,
   } = useDelivered({ worktreePath: wtPath });
-  // Watcher presence is the `ai.mcp` capability, seeded by the stream's
-  // subscribe-time frame and flipped by capability.changed. Reset on a
-  // worktree switch — the new stream re-seeds it.
-  const [agentWatching, setAgentWatching] = useState(false);
-  const [watchingWtPath, setWatchingWtPath] = useState(wtPath);
-  if (watchingWtPath !== wtPath) {
-    setWatchingWtPath(wtPath);
-    setAgentWatching(false);
-  }
+  // Watcher presence is the `ai.mcp` capability (§3b): seeded by the
+  // stream's subscribe-time frame, flipped by capability.changed, narrowed
+  // off by the provider when there is no worktree. The scope is this
+  // changeset's worktree, the same channel the stream binds.
+  const setCapabilityScope = useSetCapabilityScope();
+  useEffect(() => {
+    setCapabilityScope({ worktreePath: wtPath });
+  }, [setCapabilityScope, wtPath]);
+  const applyCapabilityEvent = useApplyCapabilityEvent();
+  const agentWatching = useCapability("ai.mcp").available;
 
   // The changeset stream (step 8). Only worktree-ingested changesets exist
   // server-side — a pasted diff has no row, so its stream would just 404.
@@ -548,9 +554,7 @@ function ReviewWorkspaceInner({
         refreshDelivered();
       }
     },
-    onCapabilityChanged: (key, cap) => {
-      if (key === "ai.mcp") setAgentWatching(cap.available);
-    },
+    onCapabilityChanged: applyCapabilityEvent,
   });
 
   // Reconcile polled agent entries into state.interactions through the

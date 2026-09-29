@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { ServerHealthGate } from "./ServerHealthGate";
 import { CredentialsProvider } from "../auth/useCredentials";
+import { useCapability } from "../CapabilityProvider";
 
 vi.mock("../auth/client", () => ({
   authList: vi.fn(),
@@ -44,16 +45,83 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function stubFetch(status: number, body: unknown) {
-  global.fetch = vi.fn().mockResolvedValue({
+const CAPS = {
+  "lsp.typescript": { available: true },
+  "lsp.php": { available: false, reason: "No PHP language server discovered." },
+  "ai.mcp": { available: false, reason: "no worktree loaded" },
+  "picker.directory": { available: true },
+};
+
+function response(status: number, body: unknown): Response {
+  return {
     ok: status >= 200 && status < 300,
     status,
-    statusText: "OK",
+    statusText: status === 200 ? "OK" : "Service Unavailable",
     json: () => Promise.resolve(body),
-  } as Response);
+  } as Response;
+}
+
+/** `/api/health` answers with `status`/`body`; `/api/capabilities` is
+ *  always healthy — the two are separate requests (step 9). */
+function stubFetch(status: number, body: unknown) {
+  global.fetch = vi.fn(async (input: RequestInfo | URL) =>
+    String(input).includes("/api/capabilities")
+      ? response(200, CAPS)
+      : response(status, body),
+  ) as typeof fetch;
+}
+
+/** Health answers in order from `sequence` (the last one repeats);
+ *  capabilities always healthy. Returns the health call count. */
+function stubHealthSequence(sequence: Response[]): () => number {
+  let healthCalls = 0;
+  global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).includes("/api/capabilities")) return response(200, CAPS);
+    const res = sequence[Math.min(healthCalls, sequence.length - 1)];
+    healthCalls += 1;
+    return res;
+  }) as typeof fetch;
+  return () => healthCalls;
 }
 
 describe("ServerHealthGate", () => {
+  it("fetches the base capability set before mounting children, who read it from context", async () => {
+    // URL-aware stub: health and capabilities are separate requests (step
+    // 9 decision), so a one-body stub would hand the gate a health body
+    // where it expects capabilities.
+    const caps = {
+      "lsp.typescript": { available: true },
+      "lsp.php": { available: false, reason: "No PHP language server discovered." },
+      "ai.mcp": { available: false, reason: "no worktree loaded" },
+      "picker.directory": { available: true },
+    };
+    global.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes("/api/capabilities")
+        ? response(200, caps)
+        : response(200, { ok: true }),
+    ) as typeof fetch;
+    vi.mocked(client.authList).mockResolvedValue([{ kind: "anthropic" }]);
+
+    // Only picker.directory is readable outside a worktree scope (lsp.*
+    // and ai.mcp narrow off until the workspace sets one), so it is the
+    // key that tells "real base" apart from the "checking" placeholder.
+    function Probe() {
+      const picker = useCapability("picker.directory");
+      return <span data-testid="content">{picker.available ? "picker" : "no-picker"}</span>;
+    }
+    render(
+      <CredentialsProvider>
+        <ServerHealthGate>
+          <Probe />
+        </ServerHealthGate>
+      </CredentialsProvider>,
+    );
+    // The very first paint of children already has the real values — no
+    // "checking" frame where a hidden button would pop in a beat later.
+    await waitFor(() => expect(screen.getByTestId("content")).toBeTruthy());
+    expect(screen.getByTestId("content").textContent).toBe("picker");
+  });
+
   it("renders children when anthropic is configured", async () => {
     stubFetch(200, { ok: true });
     vi.mocked(client.authList).mockResolvedValue([{ kind: "anthropic" }]);
@@ -195,12 +263,8 @@ describe("ServerHealthGate", () => {
       statusText: "Service Unavailable",
       json: () => Promise.resolve({}),
     } as Response;
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(okResponse) // boot probe
-      .mockResolvedValueOnce(failResponse) // 1st heartbeat: fails (no flip)
-      .mockResolvedValueOnce(failResponse); // 2nd heartbeat: flips state
-    global.fetch = fetchMock;
+    // boot probe ok; 1st heartbeat fails (no flip); 2nd heartbeat flips
+    stubHealthSequence([okResponse, failResponse, failResponse]);
     vi.mocked(client.authList).mockResolvedValue([{ kind: "anthropic" }]);
 
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -250,12 +314,8 @@ describe("ServerHealthGate", () => {
       statusText: "Service Unavailable",
       json: () => Promise.resolve({}),
     } as Response;
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(okResponse()) // boot
-      .mockResolvedValueOnce(failResponse) // 1st heartbeat: fail
-      .mockResolvedValueOnce(okResponse()); // 2nd heartbeat: recover
-    global.fetch = fetchMock;
+    // boot ok; 1st heartbeat fails; 2nd heartbeat recovers
+    const healthCalls = stubHealthSequence([okResponse(), failResponse, okResponse()]);
     vi.mocked(client.authList).mockResolvedValue([{ kind: "anthropic" }]);
 
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -276,9 +336,9 @@ describe("ServerHealthGate", () => {
         await vi.advanceTimersByTimeAsync(30_000);
       });
 
-      // Both heartbeats fired (3 total fetches: boot + 2 heartbeats), and
+      // Both heartbeats fired (3 health probes: boot + 2 heartbeats), and
       // the gate is still on children — the lone failure didn't flip.
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(healthCalls()).toBe(3);
       expect(screen.getByTestId("content")).toBeTruthy();
       expect(screen.queryByText(/server unreachable/i)).toBeNull();
     } finally {

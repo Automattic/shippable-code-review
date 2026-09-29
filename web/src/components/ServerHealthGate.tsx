@@ -2,6 +2,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import "./ServerHealthGate.css";
 import { apiUrl, waitForSidecarReady } from "../apiUrl";
 import { hydratePrefs } from "../prefs";
+import { fetchCapabilities } from "../capabilities";
+import { CapabilityProvider } from "../CapabilityProvider";
+import type { Capabilities } from "../primitives/capability";
 import { CopyButton } from "./CopyButton";
 import { CredentialsPanel } from "./CredentialsPanel";
 import { useCredentials } from "../auth/useCredentials";
@@ -38,6 +41,11 @@ export function ServerHealthGate({ children }: { children: ReactNode }) {
   // surface a clear "server unreachable" panel rather than letting
   // every per-feature API call fail in isolation.
   const [bootResolved, setBootResolved] = useState(false);
+  // The server's base capability set (§1.4). Fetched alongside prefs before
+  // children mount so their first paint hides what isn't available instead
+  // of flashing it in; refetched on every healthy heartbeat so a language
+  // server installed mid-session shows up within 30s.
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
 
   if (attempt !== trackedAttempt) {
     setTrackedAttempt(attempt);
@@ -68,12 +76,14 @@ export function ServerHealthGate({ children }: { children: ReactNode }) {
             setState("db-error");
             setError(body.db.error ?? "database unavailable");
           } else {
-            // Hydrate the prefs cache before letting children mount, so
-            // their first render reads real values (theme, widths, toggles)
-            // instead of flashing defaults. Resolves even on failure —
-            // prefs never block boot.
-            await hydratePrefs();
+            // Hydrate the prefs cache and fetch capabilities before letting
+            // children mount, so their first render reads real values
+            // (theme, widths, toggles, what to hide) instead of flashing
+            // defaults. Prefs resolve even on failure — they never block
+            // boot; capabilities do, the same way health does.
+            const [, caps] = await Promise.all([hydratePrefs(), fetchCapabilities()]);
             if (cancelled) return;
+            setCapabilities(caps);
             setState("ready");
           }
         } else {
@@ -113,6 +123,7 @@ export function ServerHealthGate({ children }: { children: ReactNode }) {
           return;
         }
         consecutiveFailures = 0;
+        setCapabilities(await fetchCapabilities());
       } catch (err) {
         consecutiveFailures += 1;
         if (consecutiveFailures >= 2) {
@@ -179,7 +190,9 @@ export function ServerHealthGate({ children }: { children: ReactNode }) {
   }
 
   if (gateReady) {
-    if (passingThrough) return <>{children}</>;
+    if (passingThrough) {
+      return <CapabilityProvider base={capabilities}>{children}</CapabilityProvider>;
+    }
     return (
       <div className="boot-gate">
         <div
