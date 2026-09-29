@@ -21,6 +21,29 @@ export default defineConfig([
     },
   },
   {
+    // The TUI door (v1-architecture §15): the core imports React zero
+    // times. This guards the five files' own imports; their transitive
+    // closure is walked by src/core-react-free.test.ts.
+    files: ['src/{state,parseDiff,types,view,anchor}.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'react', message: 'The core is React-free (TUI door, v1-architecture §15).' },
+            { name: 'react-dom', message: 'The core is React-free (TUI door, v1-architecture §15).' },
+          ],
+          patterns: [
+            {
+              group: ['react/*', 'react-dom/*'],
+              message: 'The core is React-free (TUI door, v1-architecture §15).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // Playwright e2e specs. `use` is the fixture-callback parameter name in
     // @playwright/test, not a React hook; empty catches are intentional
     // (localStorage may be denied in the test browser).
