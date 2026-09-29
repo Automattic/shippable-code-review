@@ -573,7 +573,8 @@ mcp-server typecheck likewise. The server suite was run in full at the
 commit-2/3 tree and the commit-6 tree, and by affected file otherwise.
 
 **Out-of-sandbox pile** — socket-bound, `listen EPERM` here; run in a
-terminal. Two of these were edited in this step and have never been run:
+terminal. Two of these were edited in this step; both now pass
+out-of-sandbox (see the run notes below):
 
 - `server/src/sse-stream.test.ts` — **edited**: new test for the
   subscribe-time `ai.mcp` frame, and every existing test re-indexed for
@@ -591,7 +592,9 @@ two mistakes in tests edited blind, both fixed in the follow-up commit:
 `startTestServer` — that reset also closes the DB, so every test in the
 file failed at its first insert (the reset moved to `afterEach`); and
 `progress-flow.test.ts` (5) still expected a progress snapshot without
-`quizResponses`. The fixes themselves have not been run on a socket.
+`quizResponses`. A second run confirmed both files green on a real
+socket (13 of 13), which is also the first real execution of the
+subscribe-time `ai.mcp` frame test and the re-indexed stream tests.
 
 **Not done.**
 
