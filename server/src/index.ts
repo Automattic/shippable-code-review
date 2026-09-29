@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { getDefinitionCapabilities, resolveDefinition } from "./definitions.ts";
+import { getCapabilities } from "./capabilities.ts";
 import { resolveCodeGraph, type CodeGraphRequest } from "./codeGraph.ts";
 import { generatePlan } from "./plan.ts";
 import * as library from "./library.ts";
@@ -167,6 +168,9 @@ export function createApp(): Server {
     }
     if (req.method === "GET" && req.url === "/api/definition/capabilities") {
       return await handleDefinitionCapabilities(req, res, origin);
+    }
+    if (req.method === "GET" && req.url === "/api/capabilities") {
+      return handleCapabilities(res, origin);
     }
     if (req.method === "POST" && req.url === "/api/definition") {
       return await handleDefinition(req, res, origin);
@@ -481,6 +485,16 @@ async function handleDefinitionCapabilities(
   writeCorsHeaders(res, origin);
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify(getDefinitionCapabilities()));
+}
+
+// GET /api/capabilities — the base capability set (§1.4, step 9).
+// ServerHealthGate fetches it before mounting and again on its heartbeat;
+// the client narrows it by ChangeSet source and the stream overrides
+// `ai.mcp`.
+function handleCapabilities(res: ServerResponse, origin: string | null) {
+  writeCorsHeaders(res, origin);
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(getCapabilities()));
 }
 
 async function handleDefinition(
