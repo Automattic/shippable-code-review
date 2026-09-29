@@ -88,7 +88,6 @@ let streamUrl: string;
 beforeEach(async () => {
   server = await startTestServer();
   resetBus();
-  resetQueue();
   insertChangeset(
     {
       id: CS,
@@ -104,6 +103,10 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await server?.close();
+  // Clears the watch stamps the ai.mcp test sets. It also closes the DB,
+  // so it has to run here, not in beforeEach after startTestServer has
+  // just opened one.
+  resetQueue();
 });
 
 describe("GET /api/changesets/:id/stream", () => {

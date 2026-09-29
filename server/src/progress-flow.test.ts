@@ -166,6 +166,7 @@ describe("progress persistence flow: ingest -> writes -> GET -> carry-forward ->
       readLines: [],
       fileSignOffs: [],
       reviewedTokens: [],
+      quizResponses: [],
     });
   });
 

@@ -585,6 +585,14 @@ terminal. Two of these were edited in this step and have never been run:
   `identity-flow.test.ts`, `progress-flow.test.ts`,
   `stats/endpoints.test.ts`.
 
+**First out-of-sandbox run (2026-09-29, 894 of 902 passing).** It found
+two mistakes in tests edited blind, both fixed in the follow-up commit:
+`sse-stream.test.ts` reset the agent queue in `beforeEach` right after
+`startTestServer` — that reset also closes the DB, so every test in the
+file failed at its first insert (the reset moved to `afterEach`); and
+`progress-flow.test.ts` (5) still expected a progress snapshot without
+`quizResponses`. The fixes themselves have not been run on a socket.
+
 **Not done.**
 
 - **The in-app browser pass.** The sandbox cannot bind localhost, so the
