@@ -61,4 +61,4 @@ The implication for LSP specifically: it is the **highest-fidelity Tier-1 option
 - `docs/plans/lsp-setup-script.md` — planned `npm run setup:lsp` that installs the recommended LSP per language.
 - `docs/concepts/symbol-graph-and-entry-points.md` — the in-diff symbol graph, which is what answers clicks *before* we ever call an LSP (Step 1 in `plan-symbols.md`).
 - `server/src/languages/` — per-language modules.
-- `server/src/index.ts` — `POST /api/definition` and `GET /api/definition/capabilities`.
+- `server/src/index.ts` — `POST /api/definition`. Availability is reported as the `lsp.typescript` / `lsp.php` capabilities (`server/src/capabilities.ts`, `GET /api/capabilities`).

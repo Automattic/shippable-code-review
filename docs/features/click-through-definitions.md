@@ -6,7 +6,7 @@ Click a symbol in a diff hunk — function, method, class, interface, trait, con
 ## What it does
 - Supports JavaScript / TypeScript (`.js`, `.jsx`, `.ts`, `.tsx`) and PHP (`.php`, `.phtml`).
 - Uses the language server you already have installed. Discovery probes `SHIPPABLE_<lang>_LSP` first, then `PATH`, then project-local `node_modules/.bin` / `vendor/bin`.
-- The `def: …` chip in the diff toolbar shows which languages are reachable in the current changeset. Hover the chip to see why a language reads as unavailable (no binary on PATH, LSP crashed, etc.).
+- The `def: …` chip in the diff toolbar shows whether the current file's language is reachable. Hover it to see why a language reads as unavailable and the command that installs its language server. The chip reads the `lsp.*` capabilities (`docs/concepts/capabilities.md`).
 - Markdown and other non-programming files get no chip — quietly out of scope.
 - Variable lookups, find-references, rename, call-hierarchy, and framework-specific magic (Laravel facades, Symfony DI) are out of scope; the LSP returns what it can natively.
 
@@ -26,4 +26,4 @@ Or point at an explicit binary via `SHIPPABLE_PHP_LSP=/path/to/binary`.
 ## v0 limitations
 
 - **Bundled LSP not yet shipped.** Today you need to install a language server yourself; the desktop app does not bundle one. Tracked in [`docs/plans/lsp-php.md`](../plans/lsp-php.md) for PHP.
-- **Browser-only / memory-only deployments fall through.** When the server has no worktree on disk, click-through is unavailable; the chip reads as unsupported. Memory-only PHP analysis via `@php-wasm` is in [`docs/plans/plan-symbols.md`](../plans/plan-symbols.md).
+- **No worktree, no click-through.** A pasted diff or a PR without a worktree overlay narrows `lsp.*` off; the chip reads `def: worktree only`. Memory-only PHP analysis via `@php-wasm` is in [`docs/plans/plan-symbols.md`](../plans/plan-symbols.md).

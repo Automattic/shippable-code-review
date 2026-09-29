@@ -15,14 +15,18 @@ A snapshot of how the code is laid out, alongside `docs/overview.md`.
 - `POST /api/review` — streams a review. Per-IP rate limit, default 30/60s.
 - `GET  /api/library/prompts` — list prompts.
 - `POST /api/library/refresh` — gated by `SHIPPABLE_ADMIN_TOKEN` (or `SHIPPABLE_DEV_MODE=1`).
-- `GET  /api/definition/capabilities`, `POST /api/definition` — TS/JS via `typescript-language-server`, PHP via `intelephense`/`phpactor`. Per-language module shape in `server/src/languages/`; shared `LspClient` lives in `server/src/lspClient.ts`.
+- `GET  /api/capabilities` — the server's base capability set (`lsp.typescript`, `lsp.php`, `picker.directory`, and an `ai.mcp` placeholder; step 9). Fetched by `ServerHealthGate` before the app mounts and on its heartbeat; narrowed client-side by ChangeSet source. See `docs/concepts/capabilities.md`.
+- `POST /api/definition` — TS/JS via `typescript-language-server`, PHP via `intelephense`/`phpactor`. Per-language module shape in `server/src/languages/`; shared `LspClient` lives in `server/src/lspClient.ts`. Availability is an `lsp.*` capability.
+- `GET  /api/plans?changesetId=<id>` — `{ plan, quiz }`: the latest plan, and the visible quiz (the questions of the newest plan that carried any, with that plan's id).
+- `POST /api/agent/plans` — the edge behind `shippable_post_plan`; optional `questions` carry the comprehension quiz.
+- `GET  /api/progress?changesetId=<id>`, `POST /api/progress/{read-lines, file-sign-off, changeset-sign-off, quiz-response}` — per-user review progress, quiz answers included.
 - `POST /api/code-graph` — derives diagram edges via real LSP `documentSymbol` + `references`, falling back to the regex builder per language. Implementation in `server/src/codeGraph.ts`; per-file LRU keyed on `(workspaceRoot, ref, language, file, contentHash)`.
 - `GET  /api/interactions?changesetId=<id>` — list all interactions for a changeset.
 - `POST /api/interactions` — upsert an interaction (creates or updates by id).
 - `POST /api/interactions/enqueue` — set `worktree_path` + `agent_queue_status = 'pending'` on an existing interaction row.
 - `POST /api/interactions/unenqueue` — clear `agent_queue_status` on an interaction row.
 - `DELETE /api/interactions?id=<id>` — delete an interaction.
-- `GET  /api/changesets/:id/stream` — per-changeset SSE feed (step 8). Every server-side write to a changeset's data — interactions, plans, agent-queue transitions, sign-offs, watcher presence — is pushed as an event; the web client funnels them into one `APPLY_EXTERNAL_UPDATE` reducer action instead of polling. In-memory replay ring + `resync` on unbridgeable gaps; see `docs/concepts/changeset-stream.md`.
+- `GET  /api/changesets/:id/stream` — per-changeset SSE feed (step 8). Every server-side write to a changeset's data — interactions, plans, agent-queue transitions, sign-offs, and the `ai.mcp` capability (watcher presence) — is pushed as an event; the web client funnels them into one `APPLY_EXTERNAL_UPDATE` reducer action instead of polling. In-memory replay ring + `resync` on unbridgeable gaps; see `docs/concepts/changeset-stream.md`.
 - `GET  /api/health` — returns `{ ok: true, db: { status: "ok" | "error", error?: string } }`. `db.status: "error"` triggers a hard-fail boot gate in `ServerHealthGate`.
 - Origin allowlist with explicit handling of opaque origins (`Origin: null`) and `Sec-Fetch-Site`. The "null"-origin case has bitten us before; see comment in source.
 
@@ -41,7 +45,8 @@ One pattern serves the Anthropic API key and per-host GitHub PATs:
 - `ChangeSet` → `DiffFile[]` → `Hunk[]` → `DiffLine[]`. Hunks carry symbol metadata and expand-above/below context. AI annotations and teammate reviews used to ride inline on `DiffLine`/`Hunk`; under the typed-review-interactions migration they ship as `Interaction[]` instead (see § Review interactions).
 - `ReviewPlan` = `headline` + `intent: Claim[]` + `StructureMap` + `entryPoints` (max 3). Every claim carries `EvidenceRef[]`. The UI refuses to render a claim with no evidence.
 - `ReviewState` tracks: cursor, per-hunk read lines, explicitly reviewed files (Shift+M, single verdict gesture), dismissed guides, active skills, expand levels, line selection, plus `interactions` and `detachedInteractions` (see § Review interactions).
-- Persistence: **interactions** live in a server-owned SQLite database (`server/src/db/`), keyed by `changeset_id`, fetched lazily per changeset. **Review progress** (cursor, readLines, reviewedFiles, dismissedGuides, drafts) still goes to localStorage via `persist.ts`.
+- Persistence: **interactions**, **review progress** (read lines, sign-offs, quiz answers), **plans** (with their quiz questions) and **prefs** live in a server-owned SQLite database (`server/src/db/`). localStorage (`persist.ts`, snapshot v11) keeps only client-side UI state: cursor, drafts, dismissed guides, and which quiz question is up / has been surfaced.
+- The core — `state.ts`, `parseDiff.ts`, `types.ts`, `view.ts`, `anchor.ts` and everything they import — is React-free (the "TUI door"); an ESLint rule and `web/src/core-react-free.test.ts` guard it.
 
 ## Review interactions
 

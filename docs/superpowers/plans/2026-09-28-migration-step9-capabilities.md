@@ -1,7 +1,8 @@
 # Migration step 9 — capabilities, quiz, guards, polish
 
-Status: **spec, all nine open questions decided 2026-09-28/29; awaiting
-final sign-off** to begin implementation. Branch
+Status: **landed 2026-09-29** on `feat/migration-step9-capabilities`.
+Subsystem note: `docs/concepts/capabilities.md`. What the build changed
+or left undone is recorded at the end of this document. Branch
 `feat/migration-step9-capabilities`, cut from `feat/migration-step8-sse`
 at `448ce82`.
 
@@ -520,3 +521,86 @@ first.
    **Decided 2026-09-29: the middle path** — widen the unavailable variant
    with `setup?`, the chip reads the context alone, and
    `/api/definition/capabilities` + its client types are deleted now.
+
+## Recorded during the build (2026-09-29)
+
+**Amendments to this spec.**
+
+- **`GET /api/plans` also returns `quiz`** — `{ planId, questions } | null`,
+  the newest plan that carried questions. The spec had the quiz riding
+  `plan.questions` only; but the latest plan is usually a rule floor (one
+  lands on every ingest), so after a reload the client would never see
+  the quiz that "omitted questions keep the previous quiz" promises.
+  `PlanProvider` tracks the quiz apart from the plan entry for the same
+  reason.
+- **A failed answer write toasts and keeps the text; it does not revert.**
+  The spec said "the same revert-and-toast path as sign-offs". A sign-off
+  reverts by re-dispatching its toggle; an answer has no toggle, and
+  dropping what the reviewer just typed is worse than keeping it for the
+  session. The toast says it won't survive a reload.
+- **Quiz actions carry `planId`** (`SUBMIT_QUIZ_ANSWER`,
+  `SET_QUIZ_SELF_EVAL`). The spec had `useProgressSync` reading the plan
+  id from `usePlan`; the sync wrapper lives in `App`, above
+  `PlanProvider`, so the action carries what the mirror needs.
+- **The capability scope is the workspace root**, not only
+  `cs.worktreeSource` — the rule the def chip already used (a worktree
+  load's own path, else the worktree a PR overlay sits on).
+- **`server/src/plan.ts` gained a local `Question` type.** The spec said
+  it would not be touched; it imported the web's `Question`, which
+  changed shape. Its behavior is unchanged.
+- **No-identity progress writes are 400**, the existing convention of
+  `requireIdentity`, not 401.
+- **`CapabilityProvider` gained `useCapabilities()`** for the def chip's
+  computed key.
+
+**Commit shape as landed.** Nine commits, as planned:
+`26d034e` spec · `e7358a3` `GET /api/capabilities` · `8637691`
+`capability.changed` replaces `presence.changed` · `2731a8b` capability
+context · `7ef3923` hide, never disable · `b580588` quiz server ·
+`e47e559` quiz web · `691e430` React-free-core guard · docs.
+
+**TDD, honestly.** Every behavior change has a test that was written
+first. The red step was watched for the capability endpoint, the stream
+event, the provider, the hide-never-disable consumers, the quiz store and
+endpoints, the Anchor-targeted quiz model, and the reducer/provider/sync
+changes. It was *not* watched for persist v11, for the `GET /api/plans`
+`quiz` field, or for the mechanical fixture migrations — those tests and
+their implementation were written in one step.
+
+**Gates.** Web lint, the full web suite (1142 tests at the last code
+commit) and the web build were run green at every code commit; server and
+mcp-server typecheck likewise. The server suite was run in full at the
+commit-2/3 tree and the commit-6 tree, and by affected file otherwise.
+
+**Out-of-sandbox pile** — socket-bound, `listen EPERM` here; run in a
+terminal. Two of these were edited in this step and have never been run:
+
+- `server/src/sse-stream.test.ts` — **edited**: new test for the
+  subscribe-time `ai.mcp` frame, and every existing test re-indexed for
+  that leading frame.
+- `server/src/index.test.ts` — **edited**: the `watching`-on-replies test
+  was deleted with the field.
+- Unchanged, failing only for the socket: `auth/endpoints.test.ts`,
+  `changeset-persist-flow.test.ts`, `db/interaction-endpoints.test.ts`,
+  `identity-flow.test.ts`, `progress-flow.test.ts`,
+  `stats/endpoints.test.ts`.
+
+**Not done.**
+
+- **The in-app browser pass.** The sandbox cannot bind localhost, so the
+  server never ran. Nothing in this step has been seen working in a
+  browser. To check: paste vs worktree affordances; `choose folder…`
+  absent off macOS; the def chip's three states; an agent connecting and
+  disconnecting (the regenerate confirm should close); a quiz posted by
+  an agent, answered, reloaded.
+- **`web/e2e/journey-quiz.spec.ts`.** Stale since step 7 — it mocks
+  `/api/plan`, which the web no longer calls, and the old question shape.
+  Left untouched rather than rewritten unrun.
+
+**Open, for a decision.**
+
+- The self-eval value `claude_wrong` and its button "Claude's off" still
+  name a specific AI, against the reasoning that renamed `expectedAnswer`.
+  They are the signed-off enum, so they were left; renaming is cheapest
+  before `quiz_responses` holds real rows.
+

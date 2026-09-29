@@ -14,8 +14,10 @@ The local state model for an in-progress review session.
   server-owned as of migration step 2: gestures write through
   `/api/progress/*` (`useProgressSync`), changeset load overlays the
   server's rows (`APPLY_SERVER_PROGRESS`), and unchanged files carry their
-  progress forward server-side at ingest. What stays purely local is UI
-  state: cursor, drafts, dismissed guides, quiz.
+  progress forward server-side at ingest. Quiz answers joined them in
+  step 9 (`POST /api/progress/quiz-response`); quiz questions arrive with
+  the server plan. What stays purely local is UI state: cursor, drafts,
+  dismissed guides, and which quiz question is up or already surfaced.
 
 ## Sign-off
 

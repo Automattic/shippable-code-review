@@ -169,12 +169,48 @@ One worktree/branch per step; normal PR to `main`.
    refreshed by stream events — `useDeliveredPolling`'s 2s interval and
    `PlanProvider`'s bounded poll are gone. Amendments recorded at
    sign-off and during the build live in the step-8 plan doc (one
-   `interaction.upsert` event; `presence.changed` added to §4.3; wire
+   `interaction.upsert` event; `presence.changed` added to §4.3 (replaced
+   by `capability.changed` in step 9); wire
    shapes per fetch path; channel-path binding at subscribe). §4.4
    optimistic insert/clientNonce stayed out of scope.
 9. **Capabilities, quiz, guards, polish** — `Capability` context; quiz
    tables/UI; React-free-core ESLint + test guard; AGENTS.md deployment-modes
    update per D2.
+   **Done 2026-09-29** (`feat/migration-step9-capabilities`; decisions and
+   commit shape in
+   `docs/superpowers/plans/2026-09-28-migration-step9-capabilities.md`;
+   subsystem note in `docs/concepts/capabilities.md`).
+   Capabilities: `GET /api/capabilities` serves the base set, fetched by
+   `ServerHealthGate` before mount and on its heartbeat; the client
+   narrows by ChangeSet source; `CapabilityProvider` exposes the
+   effective set and consumers hide. `capability.changed` for `ai.mcp`
+   **replaced** step 8's `presence.changed` (with a subscribe-time
+   snapshot frame), which took `watching` off the replies wire and out of
+   `useDelivered`. Deleted along the way: `GET /api/definition/
+   capabilities` and its client types (the def chip reads the context),
+   and `useWorktreeLoader`'s own `/api/health` probe with the Welcome
+   drop-zone layout it selected.
+   Quiz: dark since step 7, revived on server data — questions on the
+   plan row (v14 `plans.questions_json`), answers in `quiz_responses`
+   keyed by plan, served through the progress snapshot; localStorage
+   snapshot v11 keeps only the quiz's `active`/`asked`.
+   Amendments to the design source, decided at sign-off: key set trimmed
+   to `lsp.typescript | lsp.php | ai.mcp | picker.directory` (§1.4 —
+   runner/python/quiz keys had nothing to compute them); `Capability`'s
+   unavailable variant carries `setup?` (§1.4); `capability.changed`
+   reaches a provider through the stream callback, not
+   `APPLY_EXTERNAL_UPDATE` (§14); no `quizzes` table (§3.1) and answers
+   ride `/api/progress` (§4.1); **no rule-based quiz floor** — a quiz
+   with no agent connected was rejected, not deferred (§12);
+   `acceptableAnswers[]` became a single `expectedAnswer`, renamed from
+   `claudeAnswer` because the product is neutral to which AI posts (§12);
+   `Question.target` is an `Anchor` as §12 says, with the block `origin`
+   derived client-side from a wire shape that omits it. Recorded during
+   the build: `GET /api/plans` also returns the visible `quiz`, because
+   the latest plan is usually a rule floor that carries none.
+   Not done here: the in-app browser pass (the build sandbox cannot bind
+   localhost) and the Playwright quiz journey, which has mocked a dead
+   endpoint since step 7 — both listed in the step-9 plan doc.
 10. **Agent-connection ergonomics** — noted 2026-09-28, the first real use
     from a second repo. The channel is the worktree path and
     `shippable_wait_for_work` binds to the agent's cwd, which makes two

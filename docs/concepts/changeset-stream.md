@@ -30,7 +30,7 @@ data path. Design history and amendments live in
   | `plan.created` | `insertPlan` — rule floor at ingest and agent posts alike |
   | `agent_queue.created` / `agent_queue.updated` | enqueue / claim, complete, fail, boot sweep |
   | `sign_off.changed`, `changeset_sign_off.changed` | progress sign-off writes |
-  | `presence.changed` | watcher flip — including a pushed `watching:false` when the watch TTL lapses |
+  | `capability.changed` | `{ key, cap }` — today only `ai.mcp`, the channel's watcher presence: sent un-stamped as the first frame of every subscribe (the snapshot), then on each flip, including the pushed flip to unavailable when the watch TTL lapses. Replaced step 8's `presence.changed` in step 9. |
 
 - **Channel-path routing** — agent posts and presence know a worktree
   path, not a changeset id. The endpoint binds each subscribed changeset
@@ -44,9 +44,10 @@ data path. Design history and amendments live in
 - **`useChangesetStream`** (`web/src/useChangesetStream.ts`) — opens the
   stream for the active worktree changeset (pasted diffs have no server
   row, so no stream). Reconnects are the platform `EventSource`'s job.
-  Known events dispatch `APPLY_EXTERNAL_UPDATE`; plan/queue/presence
+  Known events dispatch `APPLY_EXTERNAL_UPDATE`; plan/queue/capability
   events go to typed callbacks the workspace wires into `PlanProvider`,
-  the StatusBar review-job chip, and the delivered/presence surface.
+  the StatusBar review-job chip, the delivered surface, and
+  `CapabilityProvider` (`docs/concepts/capabilities.md`).
 - **`APPLY_EXTERNAL_UPDATE`** (`web/src/state.ts`) — the single reducer
   funnel for state written by other actors (§14). Kinds today:
   `interaction.upsert` (agent posts, idempotent by id — a snapshot echo
@@ -59,7 +60,8 @@ data path. Design history and amendments live in
   failed job surfaces its `error_msg`. There is deliberately no timeout.
 - **Snapshots stay** — `useDelivered` fetches the delivered/replies
   snapshot once per worktree and refreshes when a queue event (or
-  `resync`) says to; `ServerHealthGate` (connectivity) and
+  `resync`) says to (it no longer carries the watching flag — that is
+  the `ai.mcp` capability, seeded by the stream's first frame); `ServerHealthGate` (connectivity) and
   `useWorktreeLiveReload` (git HEAD drift, not changeset state) keep
   their own polls by design.
 

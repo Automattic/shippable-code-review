@@ -80,14 +80,18 @@ When you finish a chunk of work that changes how something is built or used, lea
 
 ## Deployment modes (don't forget these exist)
 
-The local Node backend in `server/` is a **hard dependency** in every shape we ship — dev, the Tauri desktop sidecar, anything else. Worktree ingest, the prompt library, and the AI plan all live there. The web app probes `/api/health` at boot and shows a “server unreachable” gate if it can’t reach it; there is no browser-only fallback. Don’t reintroduce one.
+The local Node backend in `server/` is a **hard dependency** in every shape we ship — dev, the Tauri desktop sidecar, anything else. Worktree ingest, the prompt library, plans, the agent queue, and review progress all live there. The web app probes `/api/health` at boot and shows a “server unreachable” gate if it can’t reach it; there is no browser-only fallback. Don’t reintroduce one.
 
-What still varies, and what plans like `docs/plans/plan-symbols.md` and `docs/plans/worktrees.md` are about, is **how the server reaches the source it’s reviewing**:
+**v1 is worktree-only (migration decision D2).** The server reads the diff from a worktree on disk, and agents read that same worktree with their own filesystem tools — no diff bytes cross the MCP boundary. Server-side features may assume a checkout on the host’s disk.
 
-- **Memory-only / can't-clone-to-disk** — a real near-term constraint, not an edge case. Some deployment contexts (finance/healthcare/defense audit) can't materialise a checkout on the host's disk; the server has to stream content over the wire and analyse in memory. Don't assume a clone is on disk.
-- **No-server-side GitHub clone** — code fetched directly from the GitHub API instead of `git clone`. Same constraint, different reason (rate limits, no host permissions). The server is still in the loop; it just talks to GitHub instead of the filesystem.
+Two modes are **deferred past v1, not dropped** (`product-analysis/v1-architecture.md` §18). Don’t build for them speculatively, and don’t foreclose them: “where the source comes from” stays behind the ChangeSet source, never baked into a feature.
 
-Features that depend on a particular workspace mode (worktree ingest needs disk; symbol nav can do either) should hide themselves cleanly via capability flags rather than render disabled. **The flags describe workspace capabilities, not server presence — server presence is assumed.**
+- **PR ingest without a local checkout (v1.5)** — the server fetches the diff from the GitHub API instead of the filesystem. Needs a way for a watching agent to read content it can’t pull from a worktree.
+- **Memory-only / can’t-clone-to-disk** — contexts (finance/healthcare/defense audit) where a checkout can’t be materialised on the host. The server would stream content over the wire and analyse in memory.
+
+A pasted diff, or a PR loaded without a local worktree behind it, still opens in the UI today. It has no worktree, so everything that needs one hides itself.
+
+Features hide via **capabilities** — never render disabled (`docs/concepts/capabilities.md`). The server reports what this host can do (`GET /api/capabilities`), the ChangeSet source narrows it, and a flag flipping off unmounts its consumers. **The flags describe workspace capabilities, not server presence — server presence is assumed.**
 
 ## Things that have bitten us
 

@@ -4,6 +4,33 @@ When the reviewer asks for an AI plan, the server also generates a set of compre
 
 > This plan replaces the first cut (dice + cooldown). Questions are now surfaced **deterministically on sign-off events**, the question count is **sized to the diff (2–10)**, and the cap is **(files in changeset + 1)**. The history doc lives in `git log` under the `feat/quiz-no-dice` branch.
 
+## Where it stands (migration step 9, 2026-09-29)
+
+The surfacing rules, the panel, and the framing below are unchanged. What
+moved is where the data lives and who writes it — the sections on server
+generation (`server/src/plan.ts`, `/api/plan`) describe the pre-step-7
+path and are history.
+
+- **Who asks.** A watching agent, through `shippable_post_plan`'s optional
+  `questions`. The count rubric below is compressed into that tool's
+  description. There is **no quiz without an agent** — a rule-generated
+  floor was rejected: it could write a prompt but not the answer the
+  reveal compares against.
+- **Shape.** `{ id, type, target, prompt, expectedAnswer }`.
+  `expectedAnswer` replaces `claudeAnswer` — the product is neutral to
+  which AI posts. `target` is an `Anchor` (any but `interaction`):
+  `changeset`, `file`, `symbol`, or `block`. The old `hunk` target is gone
+  — agents never see hunk ids. On the wire a `block` is
+  `{ file, lo, hi }` with head-side line numbers; the client derives the
+  anchor's `origin` against the loaded diff.
+- **Surfacing.** Every code anchor carries its file, so a file mark
+  surfaces the questions anchored in that file.
+- **Storage.** Questions ride the plan row (`plans.questions_json`).
+  Omitting `questions` on a later plan keeps the quiz; posting `[]`
+  clears it. Answers are per user in `quiz_responses`, keyed by the plan
+  that asked, and arrive with the progress snapshot. localStorage keeps
+  only `active` and `asked`.
+
 ## Goal
 
 What this enables:

@@ -5,8 +5,11 @@ The app’s local snapshot model for restoring the client-side slice of a
 review session.
 
 ## What it does
-- Serializes cursor, drafts, dismissed guides, and quiz state into one
-  schema-versioned localStorage record (`shippable:review:v2`, snapshot v9).
+- Serializes cursor, drafts, dismissed guides, and the quiz's client
+  slices (`active`, `asked`) into one schema-versioned localStorage record
+  (`shippable:review:v2`, snapshot v11). Quiz questions and answers are the
+  server's as of migration step 9; v9/v10 snapshots still load and drop
+  theirs.
 - Review progress (read lines, sign-offs) moved to the server DB in
   migration step 2 and is fetched per-changeset, like interactions —
   neither rides in this snapshot anymore. Durable prefs (theme, widths,
