@@ -55,10 +55,8 @@ function summariseEmpty(
   if (parentSha === "working tree") {
     return `No uncommitted changes on ${branchLabel}.`;
   }
-  if (parentSha) {
-    return `No new changes on ${branchLabel} since base ${parentSha}.`;
-  }
-  return `No changes on ${branchLabel} (no base detected).`;
+  // The branch view always has a base — HEAD when nothing else resolves.
+  return `No new changes on ${branchLabel} since base ${parentSha ?? "HEAD"}.`;
 }
 
 export interface CommitInfo {

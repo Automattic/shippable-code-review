@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileAt, listCommits, rangeChangeset, stateFor } from "./worktrees.ts";
+import { branchChangeset, fileAt, listCommits, rangeChangeset, stateFor } from "./worktrees.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -262,3 +262,47 @@ describe("stateFor dirtyHash", () => {
     expect(second.dirtyHash).not.toBe(first.dirtyHash);
   });
 });
+
+describe("branchChangeset — what the reviewer sees must be what is in the worktree", () => {
+  it("uses the remote's default branch as the base when it is not main or master", async () => {
+    // A repo whose trunk is called `trunk`: none of the hardcoded names
+    // exist, but git knows the remote's default through origin/HEAD.
+    await git(["checkout", "-b", "trunk"]);
+    await fs.writeFile(path.join(repo, "b.js"), "b one\n");
+    await git(["add", "b.js"]);
+    const base = await commit("a.js", "a one\n", "base");
+    await git(["update-ref", "refs/remotes/origin/trunk", base]);
+    await git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+
+    await git(["checkout", "-b", "feature"]);
+    await commit("a.js", "a two\n", "change a");
+    await fs.writeFile(path.join(repo, "b.js"), "b two\n");
+    await fs.writeFile(path.join(repo, "c.ts"), "export const c = 1;\n");
+
+    const out = await branchChangeset(repo);
+    expect(out.baseSha).toBe(base);
+    expect(out.parentSha).toBe(base.slice(0, 7));
+    // Committed since the base, uncommitted-tracked, and untracked — all three.
+    expect(out.diff).toContain("+++ b/a.js");
+    expect(out.diff).toContain("+++ b/b.js");
+    expect(out.diff).toContain("+++ b/c.ts");
+  });
+
+  it("with no base at all, still shows uncommitted tracked edits beside untracked files", async () => {
+    // No remote, and a branch name the loader doesn't know. There is no
+    // "since" to diff committed work against, but the working tree's own
+    // edits need no base — dropping them while keeping untracked files
+    // showed a partial changeset that looked complete.
+    await git(["checkout", "-b", "work"]);
+    const head = await commit("a.js", "a one\n", "base");
+    await fs.writeFile(path.join(repo, "a.js"), "a two\n");
+    await fs.writeFile(path.join(repo, "c.ts"), "export const c = 1;\n");
+
+    const out = await branchChangeset(repo);
+    expect(out.diff).toContain("+++ b/a.js");
+    expect(out.diff).toContain("+++ b/c.ts");
+    expect(out.parentSha).toBe("working tree");
+    expect(out.baseSha).toBe(head);
+  });
+});
+

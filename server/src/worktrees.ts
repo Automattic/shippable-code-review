@@ -466,9 +466,11 @@ export async function changesetFor(
  * default for the LoadModal because reviewers thinking "what does this
  * worktree contain?" expect everything in flight, not just the latest commit.
  *
- * Base resolution attempts in order: `@{upstream}`, `origin/main`,
- * `origin/master`, `main`, `master`. When none resolve, the diff is empty
- * (branch is at parity and has no work-in-progress).
+ * Base resolution attempts in order: `@{upstream}`, `origin/HEAD` (the
+ * remote's default branch, whatever it is called), `origin/main`,
+ * `origin/master`, `main`, `master`. When none resolve, the base is HEAD:
+ * committed work has no "since" to show, but uncommitted and untracked
+ * work still does.
  *
  * Untracked files are synthesised as new-file diffs because `git diff
  * --no-index` doesn't always emit the `a/`/`b/` prefixes parseDiff expects;
@@ -513,17 +515,19 @@ export async function branchChangeset(
 
   const baseRef = await resolveBaseRef(worktreePath);
   const mergeBase = baseRef ? await resolveMergeBase(worktreePath, baseRef, headSha) : null;
-  const effectiveBase = mergeBase ?? null;
+  // With no base there is no "since" for committed work, but the working
+  // tree's own edits need none — fall back to HEAD so they still show.
+  // Skipping tracked changes while keeping untracked files produced a
+  // partial changeset that looked complete, and an agent reading the same
+  // worktree from disk reviewed something else.
+  const effectiveBase = mergeBase ?? headSha;
 
   // Tracked diff: cumulative committed-since-base + uncommitted-tracked.
   // `git diff <base>` (no `..HEAD`) compares base to working tree.
-  let trackedDiff = "";
-  if (effectiveBase) {
-    trackedDiff = await safeGitDiff(
-      ["diff", "--end-of-options", effectiveBase],
-      worktreePath,
-    );
-  }
+  const trackedDiff = await safeGitDiff(
+    ["diff", "--end-of-options", effectiveBase],
+    worktreePath,
+  );
 
   // Untracked: synthesise new-file diffs so parseDiff handles them uniformly.
   let untrackedDiff = "";
@@ -562,26 +566,18 @@ export async function branchChangeset(
   }
 
   // Topbar label for `<branch> → <base>`:
-  //   - "working tree" when merge-base == HEAD (branch at parity, only
-  //     uncommitted/untracked are interesting)
+  //   - "working tree" when the base is HEAD — the branch is at parity, or
+  //     no base resolved; either way only uncommitted/untracked work shows
   //   - merge-base short-sha when the branch has diverged
-  //   - null when no base could be resolved at all (no upstream/main/master)
-  const baseLabel: string | null = effectiveBase
-    ? effectiveBase === headSha
-      ? "working tree"
-      : effectiveBase.slice(0, 7)
-    : null;
+  const baseLabel = effectiveBase === headSha ? "working tree" : effectiveBase.slice(0, 7);
 
   const state = await stateFor(worktreePath);
-  // Branch view: every commit since divergence from the resolved base. Skip
-  // when no base could be resolved (orphan branch / no upstream) — there's no
-  // meaningful "since" to walk.
-  const commits = effectiveBase
-    ? await listCommitsWithFiles(
-        worktreePath,
-        effectiveBase === headSha ? `${headSha}~..${headSha}` : `${effectiveBase}..${headSha}`,
-      ).catch(() => undefined)
-    : undefined;
+  // Branch view: every commit since divergence from the base; at parity
+  // (or with no base), the latest commit.
+  const commits = await listCommitsWithFiles(
+    worktreePath,
+    effectiveBase === headSha ? `${headSha}~..${headSha}` : `${effectiveBase}..${headSha}`,
+  ).catch(() => undefined);
   return {
     diff,
     sha: headSha,
@@ -946,7 +942,17 @@ export async function rangeChangeset(
 }
 
 async function resolveBaseRef(worktreePath: string): Promise<string | null> {
-  const candidates = ["@{upstream}", "origin/main", "origin/master", "main", "master"];
+  // `origin/HEAD` is the remote's own default branch — the answer for a
+  // repo whose trunk is not called main or master. The hardcoded names
+  // cover clones where it was never set.
+  const candidates = [
+    "@{upstream}",
+    "origin/HEAD",
+    "origin/main",
+    "origin/master",
+    "main",
+    "master",
+  ];
   for (const c of candidates) {
     try {
       const { stdout } = await execFileAsync(

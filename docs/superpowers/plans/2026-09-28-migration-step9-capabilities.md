@@ -610,6 +610,27 @@ subscribe-time `ai.mcp` frame test and the re-indexed stream tests.
 - Confirmed in the app: `GET /api/capabilities`, the Welcome layout, and
   the chip turning green after `typescript-language-server` was installed.
 
+**The loader showed a different changeset than the agent saw
+(2026-10-01).** Outside step 9's scope, fixed on this branch at the
+reviewer's request because it broke the first real quiz. A repo whose
+trunk is called `trunk` matched none of the loader's hardcoded base
+names, so `branchChangeset` skipped every tracked change — committed and
+uncommitted — and showed only the 3 untracked files. The agent, reading
+the same worktree from disk, planned and wrote its quiz about the real
+work in `lib/`; four of five questions targeted files the reviewer could
+not see. The loader now asks git for the remote's default branch
+(`origin/HEAD`) before the hardcoded names, and falls back to HEAD when
+no base resolves, so uncommitted work is never dropped. Run against that
+worktree, it returns 59 files instead of 3.
+
+Still open from the same session, awaiting a decision: rejecting quiz
+targets that name files outside the changeset (reverses "stored, never
+surfaces" above — that is what a silently dead quiz looks like);
+auto-advancing a Shift+S sequence after a self-eval instead of waiting
+for Escape; scoping client-side question ids by plan (`asked`/`answers`
+are keyed by question id alone, but ids are only unique per post); and a
+line in the panel saying when questions are asked.
+
 **Not done.**
 
 - **The rest of the in-app browser pass.** The build sandbox cannot bind

@@ -818,8 +818,8 @@ describe("POST /api/worktrees/commits and range changeset", () => {
   });
 
   it("legacy { path } still hits branchChangeset (regression)", async () => {
-    // No upstream/origin in this temp repo, so branchChangeset returns an
-    // empty diff with parentSha=null. We just verify the call shape works.
+    // The temp repo sits on `main` with a clean tree, so the branch view is
+    // at parity and its diff is empty. We just verify the call shape works.
     const r = await postJson(`${baseUrl}/api/worktrees/changeset`, {
       path: rangeWt,
     });
