@@ -59,6 +59,12 @@ export function QuizPanel({ changesetId, quiz, onSubmit, onDismiss, onSelfEval }
         )}
       </header>
 
+      {!showActive && answered < questions.length && (
+        <div className="quiz-panel__hint">
+          Asked when you mark a file (Shift+M) or the changeset (Shift+S) as reviewed.
+        </div>
+      )}
+
       {showActive && active && (
         <>
           {sequencePosition && (
