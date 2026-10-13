@@ -4,14 +4,16 @@ import {
   pickNextForFile,
   pickNextForChangeset,
   questionFromWire,
+  quizKey,
 } from "./quiz";
-import type { ChangeSet, DiffFile, Question, QuestionTarget } from "./types";
+import type { ChangeSet, DiffFile, Question, QuestionTarget, QuizPlan } from "./types";
 
 const COMMITTED = { type: "committed" as const, sha: "abc123" };
 
 function q(id: string, target: QuestionTarget): Question {
   return { id, type: "q1", target, prompt: "p", expectedAnswer: "c" };
 }
+const plan = (questions: Question[]): QuizPlan => ({ planId: "p-1", questions });
 
 const fileA: DiffFile = {
   id: "cs-1/a.ts",
@@ -95,8 +97,8 @@ describe("questionFromWire — the agent's target becomes an Anchor against the 
   it("a block in a file the changeset doesn't contain keeps its coordinates — it just never surfaces", () => {
     const question = questionFromWire(wire({ type: "block", file: "gone.ts", lo: 1, hi: 2 }), cs);
     expect(question.target).toEqual({ type: "block", file: "gone.ts", lo: 1, hi: 2, origin: COMMITTED });
-    expect(eligibleQuestionsForFile([question], cs, fileA.id, [])).toEqual([]);
-    expect(eligibleQuestionsForFile([question], cs, fileB.id, [])).toEqual([]);
+    expect(eligibleQuestionsForFile(plan([question]), cs, fileA.id, [])).toEqual([]);
+    expect(eligibleQuestionsForFile(plan([question]), cs, fileB.id, [])).toEqual([]);
   });
 
   it("carries id, type, prompt and expectedAnswer through unchanged", () => {
@@ -110,6 +112,13 @@ describe("questionFromWire — the agent's target becomes an Anchor against the 
   });
 });
 
+describe("quizKey", () => {
+  it("scopes a question id by the plan that posted it — ids are only unique within one post", () => {
+    expect(quizKey("p-1", "q-1")).not.toBe(quizKey("p-2", "q-1"));
+    expect(quizKey("p-1", "q-1")).toBe(quizKey("p-1", "q-1"));
+  });
+});
+
 describe("eligibleQuestionsForFile", () => {
   it("matches every code anchor by its file — file, block, symbol alike", () => {
     const all = [
@@ -119,7 +128,7 @@ describe("eligibleQuestionsForFile", () => {
       q("q-file-b", { type: "file", file: "b.ts" }),
       q("q-block-b", { type: "block", file: "b.ts", lo: 1, hi: 1, origin: COMMITTED }),
     ];
-    expect(eligibleQuestionsForFile(all, cs, fileA.id, []).map((x) => x.id)).toEqual([
+    expect(eligibleQuestionsForFile(plan(all), cs, fileA.id, []).map((x) => x.id)).toEqual([
       "q-file-a",
       "q-block-a",
       "q-sym-a",
@@ -128,17 +137,18 @@ describe("eligibleQuestionsForFile", () => {
 
   it("excludes changeset-target questions", () => {
     const all = [q("q-cs", { type: "changeset" })];
-    expect(eligibleQuestionsForFile(all, cs, fileA.id, [])).toEqual([]);
+    expect(eligibleQuestionsForFile(plan(all), cs, fileA.id, [])).toEqual([]);
   });
 
-  it("excludes questions already in `asked`", () => {
+  it("excludes questions already in `asked` — under this plan's key", () => {
     const all = [q("q-1", { type: "file", file: "a.ts" })];
-    expect(eligibleQuestionsForFile(all, cs, fileA.id, ["q-1"])).toEqual([]);
+    expect(eligibleQuestionsForFile(plan(all), cs, fileA.id, ["p-1:q-1"])).toEqual([]);
+    expect(eligibleQuestionsForFile(plan(all), cs, fileA.id, ["p-0:q-1"])).toEqual(all);
   });
 
   it("returns nothing for a file id the changeset doesn't have", () => {
     const all = [q("q-1", { type: "file", file: "a.ts" })];
-    expect(eligibleQuestionsForFile(all, cs, "cs-1/nope.ts", [])).toEqual([]);
+    expect(eligibleQuestionsForFile(plan(all), cs, "cs-1/nope.ts", [])).toEqual([]);
   });
 });
 
@@ -149,15 +159,15 @@ describe("pickNextForFile", () => {
   ];
 
   it("returns the head of the eligible queue in emission order", () => {
-    expect(pickNextForFile(all, cs, fileA.id, [])?.id).toBe("q-file");
+    expect(pickNextForFile(plan(all), cs, fileA.id, [])?.id).toBe("q-file");
   });
 
   it("skips asked questions", () => {
-    expect(pickNextForFile(all, cs, fileA.id, ["q-file"])?.id).toBe("q-block");
+    expect(pickNextForFile(plan(all), cs, fileA.id, ["p-1:q-file"])?.id).toBe("q-block");
   });
 
   it("returns null when nothing eligible remains", () => {
-    expect(pickNextForFile([q("q-cs", { type: "changeset" })], cs, fileA.id, [])).toBeNull();
+    expect(pickNextForFile(plan([q("q-cs", { type: "changeset" })]), cs, fileA.id, [])).toBeNull();
   });
 });
 
@@ -167,7 +177,7 @@ describe("pickNextForChangeset", () => {
       q("q-file", { type: "file", file: "a.ts" }),
       q("q-cs", { type: "changeset" }),
     ];
-    expect(pickNextForChangeset(all, [])?.id).toBe("q-cs");
+    expect(pickNextForChangeset(plan(all), [])?.id).toBe("q-cs");
   });
 
   it("falls back to the first remaining non-changeset question", () => {
@@ -175,10 +185,10 @@ describe("pickNextForChangeset", () => {
       q("q-cs", { type: "changeset" }),
       q("q-file", { type: "file", file: "a.ts" }),
     ];
-    expect(pickNextForChangeset(all, ["q-cs"])?.id).toBe("q-file");
+    expect(pickNextForChangeset(plan(all), ["p-1:q-cs"])?.id).toBe("q-file");
   });
 
   it("returns null when everything is asked", () => {
-    expect(pickNextForChangeset([q("q-cs", { type: "changeset" })], ["q-cs"])).toBeNull();
+    expect(pickNextForChangeset(plan([q("q-cs", { type: "changeset" })]), ["p-1:q-cs"])).toBeNull();
   });
 });

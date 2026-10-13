@@ -413,11 +413,19 @@ export interface QuizActive {
   mode: QuizMode;
 }
 
+/** The quiz a changeset shows: one plan's questions. Question ids are only
+ *  unique within that plan, so `answers`/`asked` key by plan too (quiz.ts
+ *  `quizKey`); `active.questionId` is a plain id within this plan. */
+export interface QuizPlan {
+  planId: string;
+  questions: Question[];
+}
+
 export interface QuizState {
-  questions: Record<string, Question[]>;     // changesetId → questions
-  answers: Record<string, QuizAnswer>;        // questionId → answer record
+  questions: Record<string, QuizPlan>;       // changesetId → the visible quiz
+  answers: Record<string, QuizAnswer>;        // quizKey → answer record
   active: QuizActive | null;
-  asked: string[];                            // question ids already surfaced
+  asked: string[];                            // quizKeys already surfaced
 }
 
 // ── Agent context (Claude Code session matched to a worktree) ────────────

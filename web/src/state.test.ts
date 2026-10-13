@@ -3148,17 +3148,70 @@ describe("quiz", () => {
   function withChangeset(cs: ChangeSet): ReviewState {
     return initialState([cs], {});
   }
+  // Answers and asked are keyed by plan (quizKey): ids are only unique
+  // within one post, and the slices are shared across changesets.
+  const plan = (questions: Question[]) => ({ planId: "p-1", questions });
 
-  it("STORE_QUESTIONS lands questions under the changeset id", () => {
+  it("STORE_QUESTIONS lands the plan's questions under the changeset id", () => {
     const initial = initialState([], {});
     const q1 = sampleQuestion("q-1", { type: "file", file: "a.ts" });
     const q2 = sampleQuestion("q-2", { type: "changeset" });
     const next = reducer(initial, {
       type: "STORE_QUESTIONS",
       changesetId: "cs-1",
+      planId: "p-1",
       questions: [q1, q2],
     });
-    expect(next.quiz.questions["cs-1"]).toEqual([q1, q2]);
+    expect(next.quiz.questions["cs-1"]).toEqual({ planId: "p-1", questions: [q1, q2] });
+  });
+
+  it("STORE_QUESTIONS for a new plan drops the question that was up — its id may mean something else now", () => {
+    const cs = buildSampleChangeset();
+    const initial: ReviewState = {
+      ...withChangeset(cs),
+      quiz: {
+        questions: { "cs-1": plan([sampleQuestion("q-1", { type: "file", file: "a.ts" })]) },
+        answers: {},
+        active: { questionId: "q-1", mode: "single" },
+        asked: ["p-1:q-1"],
+      },
+    };
+    const next = reducer(initial, {
+      type: "STORE_QUESTIONS",
+      changesetId: "cs-1",
+      planId: "p-2",
+      questions: [sampleQuestion("q-1", { type: "changeset" })],
+    });
+    expect(next.quiz.active).toBeNull();
+    expect(next.quiz.asked).toEqual(["p-1:q-1"]);
+
+    // The same plan landing again (a re-fetch) leaves it alone.
+    const same = reducer(initial, {
+      type: "STORE_QUESTIONS",
+      changesetId: "cs-1",
+      planId: "p-1",
+      questions: initial.quiz.questions["cs-1"].questions,
+    });
+    expect(same.quiz.active).toEqual({ questionId: "q-1", mode: "single" });
+  });
+
+  it("a question id asked under an earlier plan does not suppress the same id in a new plan", () => {
+    const cs = buildSampleChangeset();
+    const initial: ReviewState = {
+      ...withChangeset(cs),
+      quiz: {
+        questions: { "cs-1": plan([sampleQuestion("q-1", { type: "file", file: "a.ts" })]) },
+        answers: { "p-0:q-1": { answer: "old plan", submittedAt: 1, selfEval: null } },
+        active: null,
+        asked: ["p-0:q-1"],
+      },
+    };
+    const next = reducer(initial, {
+      type: "TRIGGER_QUIZ_FOR_FILE",
+      changesetId: "cs-1",
+      fileId: "cs-1/a.ts",
+    });
+    expect(next.quiz.active).toEqual({ questionId: "q-1", mode: "single" });
   });
 
   it("TRIGGER_QUIZ_FOR_FILE no-ops when no questions for changeset", () => {
@@ -3177,7 +3230,7 @@ describe("quiz", () => {
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
-        questions: { "cs-1": [q] },
+        questions: { "cs-1": plan([q]) },
         answers: {},
         active: { questionId: "q-1", mode: "single" },
         asked: [],
@@ -3199,7 +3252,7 @@ describe("quiz", () => {
     ];
     const initial: ReviewState = {
       ...withChangeset(cs),
-      quiz: { questions: { "cs-1": qs }, answers: {}, active: null, asked: [] },
+      quiz: { questions: { "cs-1": plan(qs) }, answers: {}, active: null, asked: [] },
     };
     const next = reducer(initial, {
       type: "TRIGGER_QUIZ_FOR_FILE",
@@ -3217,7 +3270,7 @@ describe("quiz", () => {
     ];
     const initial: ReviewState = {
       ...withChangeset(cs),
-      quiz: { questions: { "cs-1": qs }, answers: {}, active: null, asked: ["q-1"] },
+      quiz: { questions: { "cs-1": plan(qs) }, answers: {}, active: null, asked: ["p-1:q-1"] },
     };
     const next = reducer(initial, {
       type: "TRIGGER_QUIZ_FOR_FILE",
@@ -3232,7 +3285,7 @@ describe("quiz", () => {
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
-        questions: { "cs-1": [sampleQuestion("q-cs", { type: "changeset" })] },
+        questions: { "cs-1": plan([sampleQuestion("q-cs", { type: "changeset" })]) },
         answers: {},
         active: null,
         asked: [],
@@ -3254,7 +3307,7 @@ describe("quiz", () => {
     ];
     const initial: ReviewState = {
       ...withChangeset(cs),
-      quiz: { questions: { "cs-1": qs }, answers: {}, active: null, asked: [] },
+      quiz: { questions: { "cs-1": plan(qs) }, answers: {}, active: null, asked: [] },
     };
     const next = reducer(initial, {
       type: "TRIGGER_QUIZ_FOR_CHANGESET",
@@ -3271,7 +3324,7 @@ describe("quiz", () => {
     ];
     const initial: ReviewState = {
       ...withChangeset(cs),
-      quiz: { questions: { "cs-1": qs }, answers: {}, active: null, asked: ["q-cs"] },
+      quiz: { questions: { "cs-1": plan(qs) }, answers: {}, active: null, asked: ["p-1:q-cs"] },
     };
     const next = reducer(initial, {
       type: "TRIGGER_QUIZ_FOR_CHANGESET",
@@ -3285,10 +3338,10 @@ describe("quiz", () => {
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
-        questions: { "cs-1": [sampleQuestion("q-cs", { type: "changeset" })] },
+        questions: { "cs-1": plan([sampleQuestion("q-cs", { type: "changeset" })]) },
         answers: {},
         active: null,
-        asked: ["q-cs"],
+        asked: ["p-1:q-cs"],
       },
     };
     const next = reducer(initial, {
@@ -3304,7 +3357,7 @@ describe("quiz", () => {
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
-        questions: { "cs-1": [q] },
+        questions: { "cs-1": plan([q]) },
         answers: {},
         active: { questionId: "q-1", mode: "single" },
         asked: [],
@@ -3317,12 +3370,12 @@ describe("quiz", () => {
       answer: "my answer",
       now: 5000,
     });
-    expect(next.quiz.answers["q-1"]).toEqual({
+    expect(next.quiz.answers["p-1:q-1"]).toEqual({
       answer: "my answer",
       submittedAt: 5000,
       selfEval: null,
     });
-    expect(next.quiz.asked).toEqual(["q-1"]);
+    expect(next.quiz.asked).toEqual(["p-1:q-1"]);
     expect(next.quiz.active).toEqual({ questionId: "q-1", mode: "single" });
   });
 
@@ -3332,7 +3385,7 @@ describe("quiz", () => {
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
-        questions: { "cs-1": [q] },
+        questions: { "cs-1": plan([q]) },
         answers: {},
         active: { questionId: "q-1", mode: "single" },
         asked: [],
@@ -3340,7 +3393,7 @@ describe("quiz", () => {
     };
     const next = reducer(initial, { type: "DISMISS_QUIZ" });
     expect(next.quiz.active).toBeNull();
-    expect(next.quiz.asked).toEqual(["q-1"]);
+    expect(next.quiz.asked).toEqual(["p-1:q-1"]);
   });
 
   it("DISMISS_QUIZ in 'sequence' mode advances to the next unanswered question", () => {
@@ -3352,7 +3405,7 @@ describe("quiz", () => {
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
-        questions: { "cs-1": qs },
+        questions: { "cs-1": plan(qs) },
         answers: {},
         active: { questionId: "q-cs", mode: "sequence" },
         asked: [],
@@ -3360,7 +3413,7 @@ describe("quiz", () => {
     };
     const next = reducer(initial, { type: "DISMISS_QUIZ" });
     expect(next.quiz.active).toEqual({ questionId: "q-file", mode: "sequence" });
-    expect(next.quiz.asked).toEqual(["q-cs"]);
+    expect(next.quiz.asked).toEqual(["p-1:q-cs"]);
   });
 
   it("DISMISS_QUIZ in 'sequence' mode clears active when nothing remains", () => {
@@ -3369,7 +3422,7 @@ describe("quiz", () => {
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
-        questions: { "cs-1": [q] },
+        questions: { "cs-1": plan([q]) },
         answers: {},
         active: { questionId: "q-cs", mode: "sequence" },
         asked: [],
@@ -3377,7 +3430,7 @@ describe("quiz", () => {
     };
     const next = reducer(initial, { type: "DISMISS_QUIZ" });
     expect(next.quiz.active).toBeNull();
-    expect(next.quiz.asked).toEqual(["q-cs"]);
+    expect(next.quiz.asked).toEqual(["p-1:q-cs"]);
   });
 
   it("SET_QUIZ_SELF_EVAL writes the bucket without touching active", () => {
@@ -3386,10 +3439,10 @@ describe("quiz", () => {
     const initial: ReviewState = {
       ...withChangeset(cs),
       quiz: {
-        questions: { "cs-1": [q] },
-        answers: { "q-1": { answer: "x", submittedAt: 100, selfEval: null } },
+        questions: { "cs-1": plan([q]) },
+        answers: { "p-1:q-1": { answer: "x", submittedAt: 100, selfEval: null } },
         active: { questionId: "q-1", mode: "single" },
-        asked: ["q-1"],
+        asked: ["p-1:q-1"],
       },
     };
     const next = reducer(initial, {
@@ -3398,7 +3451,7 @@ describe("quiz", () => {
       questionId: "q-1",
       selfEval: "got_it",
     });
-    expect(next.quiz.answers["q-1"].selfEval).toBe("got_it");
+    expect(next.quiz.answers["p-1:q-1"].selfEval).toBe("got_it");
     expect(next.quiz.active).toEqual({ questionId: "q-1", mode: "single" });
   });
 
@@ -3407,7 +3460,7 @@ describe("quiz", () => {
     const q = sampleQuestion("q-1", { type: "file", file: "a.ts" });
     const initial: ReviewState = {
       ...withChangeset(cs),
-      quiz: { questions: { "cs-1": [q] }, answers: {}, active: { questionId: "q-1", mode: "single" }, asked: [] },
+      quiz: { questions: { "cs-1": plan([q]) }, answers: {}, active: { questionId: "q-1", mode: "single" }, asked: [] },
     };
     const next = reducer(initial, { type: "CLEAR_QUIZ_ACTIVE" });
     expect(next.quiz.active).toBeNull();
@@ -3433,14 +3486,14 @@ describe("quiz", () => {
       ],
     });
     expect(next.quiz.answers).toEqual({
-      "q-1": {
+      "p-1:q-1": {
         answer: "moves presence onto the capability event",
         submittedAt: Date.UTC(2026, 8, 29, 0, 1, 0),
         selfEval: "got_it",
       },
     });
     // An answered question must not be surfaced again after a reload.
-    expect(next.quiz.asked).toEqual(["q-1"]);
+    expect(next.quiz.asked).toEqual(["p-1:q-1"]);
   });
 
   it("APPLY_SERVER_PROGRESS with no quiz responses leaves local answers alone", () => {
@@ -3448,9 +3501,9 @@ describe("quiz", () => {
       ...withChangeset(buildSampleChangeset()),
       quiz: {
         questions: {},
-        answers: { "q-9": { answer: "typed a moment ago", submittedAt: 5, selfEval: null } },
+        answers: { "p-1:q-9": { answer: "typed a moment ago", submittedAt: 5, selfEval: null } },
         active: null,
-        asked: ["q-9"],
+        asked: ["p-1:q-9"],
       },
     };
     const next = reducer(initial, {

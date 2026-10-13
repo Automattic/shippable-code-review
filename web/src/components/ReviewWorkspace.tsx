@@ -661,7 +661,7 @@ function ReviewWorkspaceInner({
   // clearing it. No quiz at all (null) leaves the slice untouched.
   useEffect(() => {
     if (quizPlanId === null) return;
-    dispatch({ type: "STORE_QUESTIONS", changesetId: cs.id, questions: planQuestions });
+    dispatch({ type: "STORE_QUESTIONS", changesetId: cs.id, planId: quizPlanId, questions: planQuestions });
   }, [planQuestions, quizPlanId, cs.id, dispatch]);
   const jumpTo = (c: Cursor) => dispatch({ type: "SET_CURSOR", cursor: c });
 

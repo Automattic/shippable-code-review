@@ -115,7 +115,7 @@ describe("persist v9 — snapshot carries only client-side slices", () => {
     const state = initialState([cs]);
     const snap = buildSnapshot(state, { "some:key": { body: "draft text", anchor: null } });
 
-    expect(snap.v).toBe(11);
+    expect(snap.v).toBe(12);
     expect(snap.cursor).toEqual(state.cursor);
     expect(snap.dismissedGuides).toBeDefined();
     expect(snap.drafts).toEqual({ "some:key": { body: "draft text", anchor: null } });
@@ -137,19 +137,22 @@ describe("persist v9 — snapshot carries only client-side slices", () => {
       dismissedGuides: new Set(["guide-a"]),
       quiz: {
         questions: {
-          cs1: [
-            {
-              id: "q-1",
-              type: "q1",
-              target: { type: "file", file: "cs1/f1.ts" },
-              prompt: "what?",
-              expectedAnswer: "answer",
-            },
-          ],
+          cs1: {
+            planId: "p-1",
+            questions: [
+              {
+                id: "q-1",
+                type: "q1",
+                target: { type: "file", file: "cs1/f1.ts" },
+                prompt: "what?",
+                expectedAnswer: "answer",
+              },
+            ],
+          },
         },
-        answers: { "q-1": { answer: "my take", submittedAt: 123, selfEval: "got_it" } },
+        answers: { "p-1:q-1": { answer: "my take", submittedAt: 123, selfEval: "got_it" } },
         active: { questionId: "q-2", mode: "sequence" },
-        asked: ["q-1"],
+        asked: ["p-1:q-1"],
       },
     };
     const draftKey = "note:cs1/f1#h1:0";
@@ -163,11 +166,11 @@ describe("persist v9 — snapshot carries only client-side slices", () => {
       questions: {},
       answers: {},
       active: { questionId: "q-2", mode: "sequence" },
-      asked: ["q-1"],
+      asked: ["p-1:q-1"],
     });
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).quiz).toEqual({
       active: { questionId: "q-2", mode: "sequence" },
-      asked: ["q-1"],
+      asked: ["p-1:q-1"],
     });
     expect(hydrated.drafts).toEqual({ [draftKey]: { body: "my draft", anchor: null } });
     // No progress fields in the hydrated shape.
@@ -244,7 +247,28 @@ describe("persist v9 — fails closed on non-v9 snapshots at the v2 key", () => 
     expect(loadSession([])).toEqual({ state: null, drafts: {} });
   });
 
-  it("a v10 snapshot carries active/asked forward and drops its stored questions and answers", () => {
+  it("a v11 snapshot carries active forward but not asked — its ids were not plan-scoped", () => {
+    const cs = makeChangeset();
+    const cursor = initialState([cs]).cursor;
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        v: 11,
+        cursor,
+        dismissedGuides: [],
+        drafts: {},
+        quiz: { active: { questionId: "q-1", mode: "single" }, asked: ["q-1"] },
+      }),
+    );
+    expect(loadSession([cs]).state!.quiz).toEqual({
+      questions: {},
+      answers: {},
+      active: { questionId: "q-1", mode: "single" },
+      asked: [],
+    });
+  });
+
+  it("a v10 snapshot carries active forward and drops its stored questions, answers and asked", () => {
     const cs = makeChangeset();
     const cursor = initialState([cs]).cursor;
     localStorage.setItem(
@@ -268,7 +292,7 @@ describe("persist v9 — fails closed on non-v9 snapshots at the v2 key", () => 
       questions: {},
       answers: {},
       active: { questionId: "q-1", mode: "single" },
-      asked: ["q-1"],
+      asked: [],
     });
   });
 

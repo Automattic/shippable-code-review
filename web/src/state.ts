@@ -39,7 +39,7 @@ import { enrichWithFileContent } from "./expandContext";
 import { newReviewerInteractionId, threadResolution } from "./interactions";
 import { isIngestHead, threadKindFromKey, threadKindOf } from "./interactionKind";
 import { anchorFromInteraction, hunkLineForAnchor } from "./interactionAnchor";
-import { pickNextForFile, pickNextForChangeset } from "./quiz";
+import { pickNextForFile, pickNextForChangeset, quizKey } from "./quiz";
 import { fromFileRanges, type FileRanges, type Range } from "./readLineRanges";
 
 /**
@@ -343,13 +343,12 @@ export type Action =
         submittedAt: string;
       }[];
     }
-  | { type: "STORE_QUESTIONS"; changesetId: string; questions: Question[] }
+  | { type: "STORE_QUESTIONS"; changesetId: string; planId: string; questions: Question[] }
   | { type: "TRIGGER_QUIZ_FOR_FILE"; changesetId: string; fileId: string }
   | { type: "TRIGGER_QUIZ_FOR_CHANGESET"; changesetId: string }
   | { type: "DISMISS_QUIZ" }
   // `planId` is the plan whose quiz the question belongs to — what the
-  // server keys the answer by. The reducer doesn't read it; the progress
-  // sync wrapper does.
+  // server and the client's `answers`/`asked` key the answer by.
   | { type: "SUBMIT_QUIZ_ANSWER"; planId: string; questionId: string; answer: string; now: number }
   | { type: "SET_QUIZ_SELF_EVAL"; planId: string; questionId: string; selfEval: QuizSelfEval }
   | { type: "CLEAR_QUIZ_ACTIVE" };
@@ -641,12 +640,13 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
         const answers = { ...quiz.answers };
         const asked = [...quiz.asked];
         for (const r of action.quizResponses) {
-          answers[r.questionId] = {
+          const key = quizKey(r.planId, r.questionId);
+          answers[key] = {
             answer: r.answer,
             submittedAt: Date.parse(r.submittedAt),
             selfEval: r.selfEval,
           };
-          if (!asked.includes(r.questionId)) asked.push(r.questionId);
+          if (!asked.includes(key)) asked.push(key);
         }
         quiz = { ...quiz, answers, asked };
       }
@@ -723,24 +723,31 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       return { ...state, readLines: next };
     }
     case "STORE_QUESTIONS": {
+      // A new plan replacing the one whose question is up: the id may now
+      // name a different question, or none — drop it rather than show it.
+      const prev = state.quiz.questions[action.changesetId];
+      const replaced = prev !== undefined && prev.planId !== action.planId;
+      const active =
+        replaced && action.changesetId === state.cursor.changesetId ? null : state.quiz.active;
       return {
         ...state,
         quiz: {
           ...state.quiz,
+          active,
           questions: {
             ...state.quiz.questions,
-            [action.changesetId]: action.questions,
+            [action.changesetId]: { planId: action.planId, questions: action.questions },
           },
         },
       };
     }
     case "TRIGGER_QUIZ_FOR_FILE": {
       if (state.quiz.active) return state; // one at a time
-      const questions = state.quiz.questions[action.changesetId];
-      if (!questions || questions.length === 0) return state;
+      const plan = state.quiz.questions[action.changesetId];
+      if (!plan || plan.questions.length === 0) return state;
       const cs = state.changesets.find((c) => c.id === action.changesetId);
       if (!cs) return state;
-      const next = pickNextForFile(questions, cs, action.fileId, state.quiz.asked);
+      const next = pickNextForFile(plan, cs, action.fileId, state.quiz.asked);
       if (!next) return state;
       return {
         ...state,
@@ -749,9 +756,9 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
     }
     case "TRIGGER_QUIZ_FOR_CHANGESET": {
       if (state.quiz.active) return state;
-      const questions = state.quiz.questions[action.changesetId];
-      if (!questions || questions.length === 0) return state;
-      const next = pickNextForChangeset(questions, state.quiz.asked);
+      const plan = state.quiz.questions[action.changesetId];
+      if (!plan || plan.questions.length === 0) return state;
+      const next = pickNextForChangeset(plan, state.quiz.asked);
       if (!next) return state;
       return {
         ...state,
@@ -761,13 +768,14 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
     case "DISMISS_QUIZ": {
       if (!state.quiz.active) return state;
       const active = state.quiz.active;
-      const askedNext = state.quiz.asked.includes(active.questionId)
+      const plan = state.quiz.questions[state.cursor.changesetId];
+      if (!plan) return { ...state, quiz: { ...state.quiz, active: null } };
+      const key = quizKey(plan.planId, active.questionId);
+      const askedNext = state.quiz.asked.includes(key)
         ? state.quiz.asked
-        : [...state.quiz.asked, active.questionId];
+        : [...state.quiz.asked, key];
       if (active.mode === "sequence") {
-        const csId = state.cursor.changesetId;
-        const questions = state.quiz.questions[csId] ?? [];
-        const next = pickNextForChangeset(questions, askedNext);
+        const next = pickNextForChangeset(plan, askedNext);
         return {
           ...state,
           quiz: {
@@ -783,16 +791,17 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       };
     }
     case "SUBMIT_QUIZ_ANSWER": {
-      const askedNext = state.quiz.asked.includes(action.questionId)
+      const key = quizKey(action.planId, action.questionId);
+      const askedNext = state.quiz.asked.includes(key)
         ? state.quiz.asked
-        : [...state.quiz.asked, action.questionId];
+        : [...state.quiz.asked, key];
       return {
         ...state,
         quiz: {
           ...state.quiz,
           answers: {
             ...state.quiz.answers,
-            [action.questionId]: {
+            [key]: {
               answer: action.answer,
               submittedAt: action.now,
               selfEval: null,
@@ -803,7 +812,8 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       };
     }
     case "SET_QUIZ_SELF_EVAL": {
-      const prev = state.quiz.answers[action.questionId];
+      const key = quizKey(action.planId, action.questionId);
+      const prev = state.quiz.answers[key];
       if (!prev) return state;
       return {
         ...state,
@@ -811,7 +821,7 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
           ...state.quiz,
           answers: {
             ...state.quiz.answers,
-            [action.questionId]: { ...prev, selfEval: action.selfEval },
+            [key]: { ...prev, selfEval: action.selfEval },
           },
         },
       };

@@ -70,15 +70,18 @@ export interface DraftComment {
  *  from the server's progress snapshot (step 9). */
 interface PersistedQuiz {
   active: QuizState["active"];
+  /** quizKeys (plan-scoped) from v12; bare question ids before, which no
+   *  longer match anything and are dropped on load. */
   asked: string[];
 }
 
 /** What we actually serialize — Sets become arrays, ephemeral fields drop.
- *  v10 → v11: the quiz contracts to `PersistedQuiz`. v9/v10 snapshots still
- *  load — their quiz blob carries `active`/`asked` too; the stored
- *  questions and answers are dropped (prototype data, starts empty). */
+ *  v10 → v11: the quiz contracts to `PersistedQuiz`. v11 → v12: `asked`
+ *  holds plan-scoped keys. v9–v11 snapshots still load — their quiz blob
+ *  carries `active`/`asked` too; the stored questions and answers (v9/v10)
+ *  and the unscoped `asked` are dropped. */
 interface PersistedSnapshot {
-  v: 11;
+  v: 12;
   cursor: Cursor;
   dismissedGuides: string[];
   drafts: Record<string, DraftComment>;
@@ -131,7 +134,7 @@ export function buildSnapshot(
   drafts: Record<string, DraftComment>,
 ): PersistedSnapshot {
   return {
-    v: 11,
+    v: 12,
     cursor: state.cursor,
     dismissedGuides: Array.from(state.dismissedGuides).sort(),
     drafts,
@@ -235,7 +238,7 @@ export function loadSession(changesets: ChangeSet[]): HydratedSession {
       state: {
         cursor,
         dismissedGuides: new Set(parsed.dismissedGuides),
-        quiz: hydrateQuiz(parsed.quiz),
+        quiz: hydrateQuiz(parsed.quiz, parsed.v === 12),
       },
       drafts: filterDrafts(normalizeDrafts(parsed.drafts), changesets, validHunkIds),
     };
@@ -254,7 +257,7 @@ export function loadSession(changesets: ChangeSet[]): HydratedSession {
     state: {
       cursor,
       dismissedGuides: new Set(legacy.dismissedGuides),
-      quiz: hydrateQuiz(legacy.quiz),
+      quiz: hydrateQuiz(legacy.quiz, false),
     },
     drafts: filterDrafts(normalizeDrafts(legacy.drafts), changesets, validHunkIds),
   };
@@ -401,7 +404,7 @@ function isPersistedSnapshot(x: unknown): x is PersistedSnapshot {
   if (!x || typeof x !== "object") return false;
   const o = x as Record<string, unknown>;
   return (
-    (o.v === 9 || o.v === 10 || o.v === 11) &&
+    (o.v === 9 || o.v === 10 || o.v === 11 || o.v === 12) &&
     typeof o.cursor === "object" &&
     o.cursor !== null &&
     Array.isArray(o.dismissedGuides) &&
@@ -435,8 +438,8 @@ function isLegacySnapshot(x: unknown): x is LegacySnapshot {
   return true;
 }
 
-function hydrateQuiz(q: PersistedQuiz): QuizState {
-  return { questions: {}, answers: {}, active: q.active, asked: q.asked };
+function hydrateQuiz(q: PersistedQuiz, askedIsPlanScoped: boolean): QuizState {
+  return { questions: {}, answers: {}, active: q.active, asked: askedIsPlanScoped ? q.asked : [] };
 }
 
 function isPersistedQuiz(x: unknown): x is PersistedQuiz {
