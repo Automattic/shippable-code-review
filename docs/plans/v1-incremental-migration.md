@@ -193,7 +193,7 @@ One worktree/branch per step; normal PR to `main`.
    Quiz: dark since step 7, revived on server data — questions on the
    plan row (v14 `plans.questions_json`), answers in `quiz_responses`
    keyed by plan, served through the progress snapshot; localStorage
-   snapshot v11 keeps only the quiz's `active`/`asked`.
+   snapshot v12 keeps only the quiz's `active`/`asked`, keyed by plan.
    Amendments to the design source, decided at sign-off: key set trimmed
    to `lsp.typescript | lsp.php | ai.mcp | picker.directory` (§1.4 —
    runner/python/quiz keys had nothing to compute them); `Capability`'s

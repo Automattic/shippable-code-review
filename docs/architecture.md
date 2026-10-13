@@ -45,7 +45,7 @@ One pattern serves the Anthropic API key and per-host GitHub PATs:
 - `ChangeSet` → `DiffFile[]` → `Hunk[]` → `DiffLine[]`. Hunks carry symbol metadata and expand-above/below context. AI annotations and teammate reviews used to ride inline on `DiffLine`/`Hunk`; under the typed-review-interactions migration they ship as `Interaction[]` instead (see § Review interactions).
 - `ReviewPlan` = `headline` + `intent: Claim[]` + `StructureMap` + `entryPoints` (max 3). Every claim carries `EvidenceRef[]`. The UI refuses to render a claim with no evidence.
 - `ReviewState` tracks: cursor, per-hunk read lines, explicitly reviewed files (Shift+M, single verdict gesture), dismissed guides, active skills, expand levels, line selection, plus `interactions` and `detachedInteractions` (see § Review interactions).
-- Persistence: **interactions**, **review progress** (read lines, sign-offs, quiz answers), **plans** (with their quiz questions) and **prefs** live in a server-owned SQLite database (`server/src/db/`). localStorage (`persist.ts`, snapshot v11) keeps only client-side UI state: cursor, drafts, dismissed guides, and which quiz question is up / has been surfaced.
+- Persistence: **interactions**, **review progress** (read lines, sign-offs, quiz answers), **plans** (with their quiz questions) and **prefs** live in a server-owned SQLite database (`server/src/db/`). localStorage (`persist.ts`, snapshot v12) keeps only client-side UI state: cursor, drafts, dismissed guides, and which quiz question is up / has been surfaced (keyed by plan).
 - The core — `state.ts`, `parseDiff.ts`, `types.ts`, `view.ts`, `anchor.ts` and everything they import — is React-free (the "TUI door"); an ESLint rule and `web/src/core-react-free.test.ts` guard it.
 
 ## Review interactions

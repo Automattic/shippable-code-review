@@ -7,9 +7,9 @@ review session.
 ## What it does
 - Serializes cursor, drafts, dismissed guides, and the quiz's client
   slices (`active`, `asked`) into one schema-versioned localStorage record
-  (`shippable:review:v2`, snapshot v11). Quiz questions and answers are the
-  server's as of migration step 9; v9/v10 snapshots still load and drop
-  theirs.
+  (`shippable:review:v2`, snapshot v12). Quiz questions and answers are the
+  server's as of migration step 9; v9–v11 snapshots still load and drop
+  theirs, plus the pre-v12 `asked` list, whose ids were not plan-scoped.
 - Review progress (read lines, sign-offs) moved to the server DB in
   migration step 2 and is fetched per-changeset, like interactions —
   neither rides in this snapshot anymore. Durable prefs (theme, widths,

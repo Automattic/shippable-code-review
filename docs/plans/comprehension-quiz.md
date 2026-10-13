@@ -28,8 +28,13 @@ path and are history.
 - **Storage.** Questions ride the plan row (`plans.questions_json`).
   Omitting `questions` on a later plan keeps the quiz; posting `[]`
   clears it. Answers are per user in `quiz_responses`, keyed by the plan
-  that asked, and arrive with the progress snapshot. localStorage keeps
-  only `active` and `asked`.
+  that asked, and arrive with the progress snapshot. The client keys
+  `answers`/`asked` by `planId:questionId` too (`quiz.ts` `quizKey`) — ids
+  are only unique within one post. localStorage keeps only `active` and
+  `asked` (snapshot v12).
+- **Targets must be in the diff.** A question about a file the changeset
+  doesn't hold is rejected at post time (400): the reviewer never marks
+  that file, so the question could never be asked.
 
 ## Goal
 
@@ -107,8 +112,8 @@ Lives on `ReviewState`. Schema bumps `v: 6 → v: 7`. No migration; per the exis
 
 ```ts
 type QuizState = {
-  questions: Record<string /* changesetId */, Question[]>;
-  answers: Record<string /* questionId */, {
+  questions: Record<string /* changesetId */, { planId: string; questions: Question[] }>;
+  answers: Record<string /* quizKey(planId, questionId) */, {
     answer: string;
     submittedAt: number;
     selfEval: "got_it" | "expected_wrong" | "missed" | null;
@@ -120,7 +125,7 @@ type QuizState = {
      *  unanswered question if any. */
     mode: "single" | "sequence";
   } | null;
-  asked: string[];     // question ids already surfaced
+  asked: string[];     // quizKeys already surfaced
 };
 ```
 
@@ -129,7 +134,7 @@ Shape notes:
 - **No `lastQuizAt`.** Cooldown is gone; the field would always be dead weight.
 - **`mode` on `active`.** Two surfacing rules share one panel; the mode tells the reducer how to behave on Submit/Skip/SelfEval-dismiss. It's load-bearing for the auto-advance.
 - **Keyed by `changesetId`.** Same trade-off as before: stale targets get dropped by the evidence validator on hydration; re-fetch via "Send to Claude".
-- **`asked` semantics unchanged.** A question seen once is not surfaced again.
+- **`asked` semantics unchanged.** A question seen once is not surfaced again. Keyed by plan, so a regenerated plan reusing an id asks afresh.
 - **`selfEval` can stay `null`.** Self-eval is a separate action; the answer survives without it.
 
 ## Server changes — `server/src/plan.ts`
@@ -196,8 +201,8 @@ Off-transition (un-signoff) does **not** trigger.
 
 1. Reviewer types `answer`, hits Submit → `SUBMIT_QUIZ_ANSWER` stores it, adds to `asked`, leaves `active` set with the **same mode**.
 2. Claude's answer reveals beside the reviewer's.
-3. Reviewer picks "Got it", "Expected answer's off", or "Missed it" → `SET_QUIZ_SELF_EVAL` records the bucket. The bucket can stay `null` if the reviewer never picks.
-4. A `DISMISS_QUIZ` (Skip / Esc / panel close) either clears `active` (single mode) or advances to the next (sequence mode).
+3. Reviewer picks "Got it", "Expected answer's off", or "Missed it" → `SET_QUIZ_SELF_EVAL` records the bucket and finishes the question: single mode clears `active`, sequence mode advances to the next unanswered. The bucket can stay `null` if the reviewer never picks. Re-grading an earlier answer from the list leaves whatever is up alone.
+4. A `DISMISS_QUIZ` (Skip / Esc / panel close) on an unanswered or un-graded question does the same: clears `active` (single mode) or advances (sequence mode).
 
 Submit is disabled until the textarea has at least one non-whitespace character.
 
@@ -244,7 +249,8 @@ QuizPanel keeps the expand-to-list affordance (merged in `feat/quiz-panel-histor
 Two additions:
 
 - **Sequence indicator.** When `active.mode === "sequence"`, render "Question N of M" inside the panel body, computed from `asked ∪ {active.questionId}` over the total question list for the changeset. Disappears outside a sequence.
-- **Auto-advance.** Submit → reveal → self-eval → Esc (or Skip) inside a sequence dispatches `DISMISS_QUIZ` which advances; outside a sequence, dismiss just closes. No UI change in the panel for this — the reducer does the work.
+- **Auto-advance.** Submit → reveal → self-eval advances inside a sequence and closes outside one; Esc (or Skip) does the same for a question the reviewer does not answer. No UI change in the panel for this — the reducer does the work.
+- **How-to line.** While questions are pending and none is up, the panel says they are asked on Shift+M / Shift+S — a collapsed "0 / 5" with nothing happening otherwise reads as broken.
 
 ## Error handling
 
@@ -303,5 +309,5 @@ Per `docs/plans/test-strategy.md`: real reducer, real persist, no mocks of the s
 - `web/src/state.ts` — drop `QUIZ_COOLDOWN_MS` / `QUIZ_DICE_THRESHOLD`; replace `MAYBE_TRIGGER_QUIZ` with `TRIGGER_QUIZ_FOR_FILE` and `TRIGGER_QUIZ_FOR_CHANGESET`; teach `DISMISS_QUIZ` / `SUBMIT_QUIZ_ANSWER` to honor `mode`.
 - `web/src/persist.ts` — schema bump v:6 → v:7; drop `lastQuizAt` validation; validate `active.mode`.
 - `web/src/components/ReviewWorkspace.tsx` — replace `dispatchToggleFileReviewedWithQuiz`; add `dispatchToggleChangesetReviewedWithQuiz`. Remove PRNG seam.
-- `web/src/components/QuizPanel.tsx` — add "Question N of M" indicator when `active.mode === "sequence"`.
+- `web/src/components/QuizPanel.tsx` — add "Question N of M" indicator when `active.mode === "sequence"`; the how-to line when nothing is up.
 - `web/src/quiz.test.ts`, `web/src/state.test.ts`, `web/src/persist.test.ts` — update for new actions / shape; drop dice/cooldown tests.

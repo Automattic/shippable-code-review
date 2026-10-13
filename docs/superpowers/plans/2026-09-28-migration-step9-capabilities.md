@@ -239,6 +239,12 @@ snapshot hydrates `active`/`asked` and drops the rest (answers already in
 localStorage are prototype data that consciously starts empty — one
 release-note line, per the plan's data-migration rule).
 
+*Amended 2026-10-13:* `questions[csId]` is `{ planId, questions }` and
+`answers`/`asked` key by `planId:questionId` (`quiz.ts` `quizKey`) — ids
+are only unique within one post and both slices are shared across
+changesets. Snapshot v12; a v11 `asked` was unscoped and is dropped on
+load.
+
 ## Wire shapes
 
 - **`GET /api/capabilities`** → `Capabilities` (§4.1). `/api/health` is
@@ -263,10 +269,11 @@ release-note line, per the plan's data-migration rule).
 - **`POST /api/agent/plans`** body gains `questions?: Question[]` with
   `target: QuestionTargetWire`; validation: ids unique within the post,
   `prompt`/`expectedAnswer` non-empty, `target` one of the four variants,
-  `block` with `1 ≤ lo ≤ hi`. A target naming a file the changeset
-  doesn't contain is stored — the client never surfaces a question whose
-  file isn't in the loaded changeset, and the plan post already trusts
-  the agent's own structure map the same way. Response unchanged.
+  `block` with `1 ≤ lo ≤ hi`. *Amended 2026-10-13:* a target naming a
+  file the changeset doesn't hold is rejected (400, naming each question
+  and file). The first design stored it on the reasoning that the client
+  never surfaces it; the in-app pass showed what that looks like — a quiz
+  counting "0 / 5" that is never asked. Response unchanged.
 - **`shippable_post_plan`** gains the optional `questions` input with the
   count rubric from `docs/plans/comprehension-quiz.md` compressed into the
   description (2–10, ≤ files+1, one changeset-level Q1, the rest file-level
@@ -344,8 +351,7 @@ release-note line, per the plan's data-migration rule).
   outside every hunk still resolves (file-anchored origin) and still
   surfaces on that file's mark — it names unchanged context, which is a
   legitimate thing to ask about. A target naming a file not in the
-  changeset resolves to nothing and never surfaces; QuizPanel still lists
-  it (label only) so the count stays honest.
+  changeset is rejected at post time (amended 2026-10-13, above).
 - Old `v: 10` snapshot: `active`/`asked` carried, `questions`/`answers`
   dropped, re-written as v11 on the next flush. Anything older boots empty
   (existing policy).
@@ -623,13 +629,23 @@ not see. The loader now asks git for the remote's default branch
 no base resolves, so uncommitted work is never dropped. Run against that
 worktree, it returns 59 files instead of 3.
 
-Still open from the same session, awaiting a decision: rejecting quiz
-targets that name files outside the changeset (reverses "stored, never
-surfaces" above — that is what a silently dead quiz looks like);
-auto-advancing a Shift+S sequence after a self-eval instead of waiting
-for Escape; scoping client-side question ids by plan (`asked`/`answers`
-are keyed by question id alone, but ids are only unique per post); and a
-line in the panel saying when questions are asked.
+**Fixed after the pass (2026-10-13),** on the reviewer's call:
+
+- *Quiz targets outside the changeset are rejected* at `POST
+  /api/agent/plans` (400 naming each question and file); the MCP tool
+  description states the rule. Reverses the "stored, never surfaces"
+  decision above.
+- *`answers`/`asked` key by plan* (`quizKey(planId, questionId)`), with
+  `questions[csId] = { planId, questions }`. A new plan landing over the
+  question that is up drops it. Snapshot v12; v11 `asked` is dropped.
+- *Self-eval finishes the question.* A Shift+S sequence advances, a
+  single closes; before, the panel hid the question but left it active
+  until Escape, blocking the next file mark. Re-grading from the list
+  leaves whatever is up alone.
+- *The panel says when questions are asked* while some are pending and
+  none is up.
+- *`claude_wrong` → `expected_wrong`*, button "Expected answer's off".
+  Schema v15 rewrites stored rows.
 
 **Not done.**
 
@@ -642,10 +658,5 @@ line in the panel saying when questions are asked.
   `/api/plan`, which the web no longer calls, and the old question shape.
   Left untouched rather than rewritten unrun.
 
-**Open, for a decision.**
-
-- The self-eval value `claude_wrong` and its button "Claude's off" still
-  name a specific AI, against the reasoning that renamed `expectedAnswer`.
-  They are the signed-off enum, so they were left; renaming is cheapest
-  before `quiz_responses` holds real rows.
+**Open, for a decision.** Nothing at the moment.
 
