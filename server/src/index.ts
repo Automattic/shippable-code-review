@@ -49,7 +49,7 @@ import {
   sweepInFlight,
   type AgentQueueRequestType,
 } from "./db/queue-store.ts";
-import { PostPlanSchema } from "./plan-wire.ts";
+import { PostPlanSchema, type QuestionWire } from "./plan-wire.ts";
 import { insertPlan, latestQuizPlanForChangeset } from "./db/plan-store.ts";
 import { getPrefs } from "./db/prefs-store.ts";
 import { latestPlanForChangeset } from "./db/plan-store.ts";
@@ -74,7 +74,7 @@ import { lookupPrForBranch } from "./github/branch-lookup.ts";
 import { assertGitDir } from "./worktree-validation.ts";
 import type { ChangeSet } from "../../web/src/types.ts";
 import { deriveChangesetId, persistIngestedChangeset } from "./changeset-ingest.ts";
-import { getChangeset } from "./db/changeset-store.ts";
+import { getChangeset, listDiffFilePaths } from "./db/changeset-store.ts";
 import {
   bindChannelPath,
   subscribe as sseSubscribe,
@@ -1440,6 +1440,16 @@ async function handleAgentPostPlan(
     return;
   }
   const b = parsed.data;
+  // A question about a file the changeset doesn't hold can never surface —
+  // the reviewer never marks that file — so it fails here, where the agent
+  // can fix it, instead of landing as a quiz nobody is ever asked.
+  const outside = questionsOutsideChangeset(b.changesetId, b.questions ?? []);
+  if (outside.length > 0) {
+    writeCorsHeaders(res, origin);
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: `invalid plan: ${outside.join("; ")}` }));
+    return;
+  }
   const planId = insertPlan({
     changesetId: b.changesetId,
     source: "ai",
@@ -1454,6 +1464,17 @@ async function handleAgentPostPlan(
   writeCorsHeaders(res, origin);
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ id: planId }));
+}
+
+function questionsOutsideChangeset(changesetId: string, questions: QuestionWire[]): string[] {
+  const targeted = questions.filter((q) => q.target.type !== "changeset");
+  if (targeted.length === 0) return [];
+  const files = new Set(listDiffFilePaths(changesetId));
+  return targeted.flatMap((q) =>
+    q.target.type !== "changeset" && !files.has(q.target.file)
+      ? [`question ${q.id} targets ${q.target.file}, which is not a file in changeset ${changesetId}`]
+      : [],
+  );
 }
 
 // POST /api/agent/queue/complete — body { id, ok, errorMsg? }. The agent's

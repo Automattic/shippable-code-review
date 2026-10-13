@@ -136,7 +136,9 @@ async function main(): Promise<void> {
               "(one sentence ending in ?), expectedAnswer (what a reviewer would say, " +
               "not a doc) }. Targets: {type:'changeset'} | {type:'file', file} | " +
               "{type:'symbol', file, symbol} | {type:'block', file, lo, hi} with " +
-              "head-side line numbers. Count: 2–10, at most (files in the diff + 1); " +
+              "head-side line numbers. A file target must be a file in this changeset's " +
+              "diff — the post is rejected otherwise, since the reviewer never marks a " +
+              "file they cannot see. Count: 2–10, at most (files in the diff + 1); " +
               "size to cognitive load, not LOC — more for new APIs, abstractions, " +
               "cross-module flow, or risky surfaces (auth, persistence, parsing input, " +
               "schema); fewer for mechanical sweeps. Exactly one changeset-level q1 " +

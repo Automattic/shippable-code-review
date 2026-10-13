@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import * as agentQueue from "./agent-queue.ts";
+import { insertChangeset } from "./db/changeset-store.ts";
 import { getDb, resetForTests } from "./db/index.ts";
 import { getPlan, insertPlan, latestPlanForChangeset } from "./db/plan-store.ts";
 import { claimNext, enqueueJob } from "./db/queue-store.ts";
@@ -354,6 +355,20 @@ describe("POST /api/agent/plans — questions (step 9, §12)", () => {
       headers: { "x-shippable-user-id": "agent-1", "x-shippable-user-role": "ai" },
       body: b,
     });
+
+  // File-targeted questions must name files the changeset holds.
+  beforeEach(() => {
+    insertChangeset(
+      {
+        id: "wt-abc",
+        parentChangesetId: null,
+        sourceType: "worktree",
+        source: { workdir: "/tmp/wt", branch: "main", identifier: "abc", dirty: false },
+        ingestedAt: "2026-01-01T00:00:00.000Z",
+      },
+      [{ path: "a.ts", status: "modified", file: {} }],
+    );
+  });
 
   it("stores every target shape and serves them back on GET /api/plans", async () => {
     const r = await post(body({ questions: QUESTIONS }));

@@ -140,6 +140,14 @@ export function listDiffFiles(changesetId: string): StoredDiffFile[] {
   return rows.map(rowToDiffFile);
 }
 
+/** Just the paths, for checks that need to know what the changeset holds. */
+export function listDiffFilePaths(changesetId: string): string[] {
+  const rows = getDb()
+    .prepare("SELECT path FROM diff_files WHERE changeset_id = ?")
+    .all(changesetId) as Array<{ path: string }>;
+  return rows.map((row) => row.path);
+}
+
 /**
  * Raw (path, file_json) pairs for a changeset — file_json as the stored TEXT,
  * no JSON.parse/re-stringify round-trip. Carry-forward needs byte-equality
