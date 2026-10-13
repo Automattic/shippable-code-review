@@ -3433,7 +3433,7 @@ describe("quiz", () => {
     expect(next.quiz.asked).toEqual(["p-1:q-cs"]);
   });
 
-  it("SET_QUIZ_SELF_EVAL writes the bucket without touching active", () => {
+  it("SET_QUIZ_SELF_EVAL writes the bucket and, in 'single' mode, closes the question", () => {
     const cs = buildSampleChangeset();
     const q = sampleQuestion("q-1", { type: "file", file: "a.ts" });
     const initial: ReviewState = {
@@ -3452,7 +3452,81 @@ describe("quiz", () => {
       selfEval: "got_it",
     });
     expect(next.quiz.answers["p-1:q-1"].selfEval).toBe("got_it");
-    expect(next.quiz.active).toEqual({ questionId: "q-1", mode: "single" });
+    // Picking a bucket is the last step; nothing is left to do on the
+    // question, so the next file mark can surface another.
+    expect(next.quiz.active).toBeNull();
+    expect(next.quiz.asked).toEqual(["p-1:q-1"]);
+  });
+
+  it("SET_QUIZ_SELF_EVAL in 'sequence' mode advances to the next unanswered question", () => {
+    const cs = buildSampleChangeset();
+    const qs = [
+      sampleQuestion("q-cs", { type: "changeset" }),
+      sampleQuestion("q-file", { type: "file", file: "a.ts" }),
+    ];
+    const initial: ReviewState = {
+      ...withChangeset(cs),
+      quiz: {
+        questions: { "cs-1": plan(qs) },
+        answers: { "p-1:q-cs": { answer: "x", submittedAt: 100, selfEval: null } },
+        active: { questionId: "q-cs", mode: "sequence" },
+        asked: ["p-1:q-cs"],
+      },
+    };
+    const next = reducer(initial, {
+      type: "SET_QUIZ_SELF_EVAL",
+      planId: "p-1",
+      questionId: "q-cs",
+      selfEval: "missed",
+    });
+    expect(next.quiz.answers["p-1:q-cs"].selfEval).toBe("missed");
+    expect(next.quiz.active).toEqual({ questionId: "q-file", mode: "sequence" });
+  });
+
+  it("SET_QUIZ_SELF_EVAL in 'sequence' mode clears active when nothing remains", () => {
+    const cs = buildSampleChangeset();
+    const q = sampleQuestion("q-cs", { type: "changeset" });
+    const initial: ReviewState = {
+      ...withChangeset(cs),
+      quiz: {
+        questions: { "cs-1": plan([q]) },
+        answers: { "p-1:q-cs": { answer: "x", submittedAt: 100, selfEval: null } },
+        active: { questionId: "q-cs", mode: "sequence" },
+        asked: ["p-1:q-cs"],
+      },
+    };
+    const next = reducer(initial, {
+      type: "SET_QUIZ_SELF_EVAL",
+      planId: "p-1",
+      questionId: "q-cs",
+      selfEval: "got_it",
+    });
+    expect(next.quiz.active).toBeNull();
+  });
+
+  it("SET_QUIZ_SELF_EVAL on a question that is not up (re-grading from the list) leaves active alone", () => {
+    const cs = buildSampleChangeset();
+    const qs = [
+      sampleQuestion("q-1", { type: "file", file: "a.ts" }),
+      sampleQuestion("q-2", { type: "changeset" }),
+    ];
+    const initial: ReviewState = {
+      ...withChangeset(cs),
+      quiz: {
+        questions: { "cs-1": plan(qs) },
+        answers: { "p-1:q-1": { answer: "x", submittedAt: 100, selfEval: "got_it" } },
+        active: { questionId: "q-2", mode: "single" },
+        asked: ["p-1:q-1"],
+      },
+    };
+    const next = reducer(initial, {
+      type: "SET_QUIZ_SELF_EVAL",
+      planId: "p-1",
+      questionId: "q-1",
+      selfEval: "missed",
+    });
+    expect(next.quiz.answers["p-1:q-1"].selfEval).toBe("missed");
+    expect(next.quiz.active).toEqual({ questionId: "q-2", mode: "single" });
   });
 
   it("CLEAR_QUIZ_ACTIVE clears active without touching asked", () => {

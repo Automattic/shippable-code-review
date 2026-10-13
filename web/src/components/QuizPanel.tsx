@@ -25,7 +25,7 @@ export function QuizPanel({ changesetId, quiz, onSubmit, onDismiss, onSelfEval }
     ? questions.find((q) => q.id === quiz.active!.questionId) ?? null
     : null;
   const activeAnswer = active ? answerFor(active) : null;
-  const showActive = !!active && !(activeAnswer && activeAnswer.selfEval);
+  const showActive = !!active;
   const inSequence = !!quiz.active && quiz.active.mode === "sequence";
   const sequencePosition = inSequence
     ? `Question ${answered + 1} of ${questions.length}`

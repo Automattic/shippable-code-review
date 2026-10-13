@@ -815,14 +815,23 @@ export function reducer(state: ReviewState, action: Action): ReviewState {
       const key = quizKey(action.planId, action.questionId);
       const prev = state.quiz.answers[key];
       if (!prev) return state;
+      const answers = { ...state.quiz.answers, [key]: { ...prev, selfEval: action.selfEval } };
+      // Picking a bucket is the last step on a question. When it is the
+      // one up, finish it: a sequence moves on, a single closes. Re-grading
+      // an earlier answer from the list touches nothing else.
+      const active = state.quiz.active;
+      if (!active || active.questionId !== action.questionId) {
+        return { ...state, quiz: { ...state.quiz, answers } };
+      }
+      const plan = state.quiz.questions[state.cursor.changesetId];
+      const next =
+        active.mode === "sequence" && plan ? pickNextForChangeset(plan, state.quiz.asked) : null;
       return {
         ...state,
         quiz: {
           ...state.quiz,
-          answers: {
-            ...state.quiz.answers,
-            [key]: { ...prev, selfEval: action.selfEval },
-          },
+          answers,
+          active: next ? { questionId: next.id, mode: "sequence" } : null,
         },
       };
     }
