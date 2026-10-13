@@ -192,8 +192,8 @@ describe("schema migrations", () => {
   });
 
   describe("SCHEMA_HEAD", () => {
-    it("is 14", () => {
-      expect(SCHEMA_HEAD).toBe(14);
+    it("is 15", () => {
+      expect(SCHEMA_HEAD).toBe(15);
     });
   });
 
@@ -946,6 +946,40 @@ describe("schema migrations", () => {
       db = openDb(":memory:");
       runMigrations(db);
       db.exec("UPDATE schema_meta SET value = '13' WHERE key = 'schema_version'");
+      expect(() => runMigrations(db)).not.toThrow();
+      expect(getSchemaVersion(db)).toBe(SCHEMA_HEAD);
+    });
+  });
+
+  describe("schema v15 - self_eval 'claude_wrong' becomes 'expected_wrong'", () => {
+    it("rewrites rows stored under the old value and leaves the others alone", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+      // Land a row as the v14 code would have, then replay the step over it.
+      db.exec("UPDATE schema_meta SET value = '14' WHERE key = 'schema_version'");
+      db.prepare(
+        `INSERT INTO quiz_responses
+           (plan_id, question_id, user_id, answer, self_eval, submitted_at)
+         VALUES ('p-1', 'q-1', 'u-romina', 'a', 'claude_wrong', '2026-09-29T00:01:00.000Z'),
+                ('p-1', 'q-2', 'u-romina', 'b', 'got_it', '2026-09-29T00:02:00.000Z'),
+                ('p-1', 'q-3', 'u-romina', 'c', NULL, '2026-09-29T00:03:00.000Z')`,
+      ).run();
+      runMigrations(db);
+      expect(getSchemaVersion(db)).toBe(SCHEMA_HEAD);
+      const rows = db
+        .prepare("SELECT question_id, self_eval FROM quiz_responses ORDER BY question_id")
+        .all();
+      expect(rows).toEqual([
+        { question_id: "q-1", self_eval: "expected_wrong" },
+        { question_id: "q-2", self_eval: "got_it" },
+        { question_id: "q-3", self_eval: null },
+      ]);
+    });
+
+    it("is re-runnable — a rewind across v15 does not throw", () => {
+      db = openDb(":memory:");
+      runMigrations(db);
+      db.exec("UPDATE schema_meta SET value = '14' WHERE key = 'schema_version'");
       expect(() => runMigrations(db)).not.toThrow();
       expect(getSchemaVersion(db)).toBe(SCHEMA_HEAD);
     });

@@ -148,7 +148,7 @@ CREATE TABLE quiz_responses (
   question_id  TEXT NOT NULL,   -- Question.id within that plan
   user_id      TEXT NOT NULL,   -- soft reference to users.id
   answer       TEXT NOT NULL,
-  self_eval    TEXT,            -- 'got_it' | 'claude_wrong' | 'missed' | NULL
+  self_eval    TEXT,            -- 'got_it' | 'expected_wrong' | 'missed' | NULL
   submitted_at TEXT NOT NULL,
   PRIMARY KEY (plan_id, question_id, user_id)
 );

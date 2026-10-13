@@ -38,7 +38,7 @@ What this enables:
 - A reviewer who clicked "Send to Claude" gets a set of questions sized to the diff (2–10), distributed across changeset, per-file, per-hunk, and per-symbol scope.
 - On **Shift+M (file mark)**, the first unanswered question targeting that file (file/hunk-in-file/symbol-defined-in-file) surfaces. **One** per file mark — any extras for the same file are held.
 - On **Shift+S (changeset sign-off)**, every remaining unanswered question surfaces sequentially: the changeset-level question first, then all held-over file/hunk/symbol questions.
-- The reviewer types an answer, submits, and sees Claude's expected answer beside their own. Three self-eval buttons ("Got it", "Claude's off", "Missed it") record how it went.
+- The reviewer types an answer, submits, and sees the agent's expected answer beside their own. Three self-eval buttons ("Got it", "Expected answer's off", "Missed it") record how it went.
 - Per-changeset progress (`2 / 6 answered`) persists across reloads.
 - Inside a Shift+S sequence, the panel shows "Question N of M" and auto-advances on Submit / Skip / dismiss.
 
@@ -111,7 +111,7 @@ type QuizState = {
   answers: Record<string /* questionId */, {
     answer: string;
     submittedAt: number;
-    selfEval: "got_it" | "claude_wrong" | "missed" | null;
+    selfEval: "got_it" | "expected_wrong" | "missed" | null;
   }>;
   active: {
     questionId: string;
@@ -196,7 +196,7 @@ Off-transition (un-signoff) does **not** trigger.
 
 1. Reviewer types `answer`, hits Submit → `SUBMIT_QUIZ_ANSWER` stores it, adds to `asked`, leaves `active` set with the **same mode**.
 2. Claude's answer reveals beside the reviewer's.
-3. Reviewer picks "Got it", "Claude's off", or "Missed it" → `SET_QUIZ_SELF_EVAL` records the bucket. The bucket can stay `null` if the reviewer never picks.
+3. Reviewer picks "Got it", "Expected answer's off", or "Missed it" → `SET_QUIZ_SELF_EVAL` records the bucket. The bucket can stay `null` if the reviewer never picks.
 4. A `DISMISS_QUIZ` (Skip / Esc / panel close) either clears `active` (single mode) or advances to the next (sequence mode).
 
 Submit is disabled until the textarea has at least one non-whitespace character.

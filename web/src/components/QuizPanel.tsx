@@ -112,7 +112,7 @@ function targetLabel(q: Question): string {
 function selfEvalGlyph(e: QuizSelfEval | null | undefined): string {
   switch (e) {
     case "got_it": return "✓";
-    case "claude_wrong": return "≈";
+    case "expected_wrong": return "≈";
     case "missed": return "✗";
     default: return "•";
   }
@@ -207,9 +207,9 @@ function Reveal({ q, answer, onSelfEval, onBack }: {
           onClick={() => onSelfEval(q.id, "got_it")}
         >Got it</button>
         <button
-          aria-pressed={answer.selfEval === "claude_wrong"}
-          onClick={() => onSelfEval(q.id, "claude_wrong")}
-        >Claude's off</button>
+          aria-pressed={answer.selfEval === "expected_wrong"}
+          onClick={() => onSelfEval(q.id, "expected_wrong")}
+        >Expected answer's off</button>
         <button
           aria-pressed={answer.selfEval === "missed"}
           onClick={() => onSelfEval(q.id, "missed")}

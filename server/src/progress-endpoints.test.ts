@@ -651,9 +651,9 @@ describe("handleProgressQuizResponse", () => {
   it("a self-eval alone updates the existing row", async () => {
     const planId = quizPlan();
     await post({ changesetId: "wt-abc", planId, questionId: "q-cs", answer: "moves presence" });
-    const res = await post({ changesetId: "wt-abc", planId, questionId: "q-cs", selfEval: "claude_wrong" });
+    const res = await post({ changesetId: "wt-abc", planId, questionId: "q-cs", selfEval: "expected_wrong" });
     expect(res.statusCode).toBe(200);
-    expect(getProgress("u-romina", "wt-abc").quizResponses[0].selfEval).toBe("claude_wrong");
+    expect(getProgress("u-romina", "wt-abc").quizResponses[0].selfEval).toBe("expected_wrong");
   });
 
   it("404s a self-eval with no answer to evaluate", async () => {

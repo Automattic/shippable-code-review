@@ -339,7 +339,7 @@ export async function handleProgressChangesetSignOff(
 }
 
 /** GET /api/prefs → { prefs: Record<key, unknown> } */
-const QUIZ_SELF_EVALS: readonly QuizSelfEval[] = ["got_it", "claude_wrong", "missed"];
+const QUIZ_SELF_EVALS: readonly QuizSelfEval[] = ["got_it", "expected_wrong", "missed"];
 const MAX_ANSWER_BYTES = 16 * 1024;
 
 // POST /api/progress/quiz-response — body { changesetId, planId, questionId,

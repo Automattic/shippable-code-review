@@ -395,7 +395,7 @@ export type QuestionTargetWire =
 
 export type QuestionWire = Omit<Question, "target"> & { target: QuestionTargetWire };
 
-export type QuizSelfEval = "got_it" | "claude_wrong" | "missed";
+export type QuizSelfEval = "got_it" | "expected_wrong" | "missed";
 
 export interface QuizAnswer {
   answer: string;

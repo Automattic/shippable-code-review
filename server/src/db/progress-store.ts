@@ -14,7 +14,7 @@ export interface ReadLineFile {
   oldRanges: Range[];
 }
 
-export type QuizSelfEval = "got_it" | "claude_wrong" | "missed";
+export type QuizSelfEval = "got_it" | "expected_wrong" | "missed";
 
 export interface QuizResponse {
   planId: string;
