@@ -58,5 +58,8 @@
     "typescript-eslint": "^8.58.2",
     "vite": "^8.0.11",
     "vitest": "^4.1.5"
+  },
+  "allowScripts": {
+    "fs-ext-extra-prebuilt@2.2.17": true
   }
 }
