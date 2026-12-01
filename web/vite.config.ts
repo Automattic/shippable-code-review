@@ -14,6 +14,9 @@ export default defineConfig({
     // *.test.tsx files under web/src/components/ for examples.
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     environment: 'node',
+    // Node 25+ ships a global `localStorage` that is undefined unless
+    // --localstorage-file is set, and it shadows jsdom's implementation.
+    execArgv: ['--no-experimental-webstorage'],
   },
   server: {
     proxy: {
